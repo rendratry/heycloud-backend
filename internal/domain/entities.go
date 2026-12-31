@@ -251,7 +251,11 @@ type Invoice struct {
 	UserID           int64   `db:"user_id" json:"user_id"`
 	DeploymentID     int64   `db:"deployment_id" json:"deployment_id"`
 	Description      string  `db:"description" json:"description"`
-	AmountIDR        int64   `db:"amount_idr" json:"amount_idr"`
+	SubtotalIDR      int64   `db:"subtotal_idr" json:"subtotal_idr"`
+	DiscountIDR      int64   `db:"discount_idr" json:"discount_idr"`
+	AmountIDR        int64   `db:"amount_idr" json:"amount_idr"` // to pay, after the discount
+	VoucherID        *int64  `db:"voucher_id" json:"voucher_id"`
+	VoucherCode      *string `db:"voucher_code" json:"voucher_code"`
 	BillingCycle     string  `db:"billing_cycle" json:"billing_cycle"`
 	Status           string  `db:"status" json:"status"`
 	PaymentProvider  string  `db:"payment_provider" json:"payment_provider"`

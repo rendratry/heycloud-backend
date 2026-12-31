@@ -358,7 +358,11 @@ func (a *API) invoices(w http.ResponseWriter, r *http.Request, userID int64) err
 	if err != nil {
 		return err
 	}
-	rows, total, err := a.Store.InvoiceRows(r.Context(), repository.InvoiceFilter{UserID: userID, DeploymentID: deploymentID,
+	voucherID, err := queryInt(r, "voucher_id")
+	if err != nil {
+		return err
+	}
+	rows, total, err := a.Store.InvoiceRows(r.Context(), repository.InvoiceFilter{UserID: userID, DeploymentID: deploymentID, VoucherID: voucherID,
 		Status: r.URL.Query().Get("status"), Limit: p.PerPage, Offset: p.offset()})
 	if err != nil {
 		return err

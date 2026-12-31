@@ -284,7 +284,8 @@ paths:
         the invoice. A landing_page package needs site, a backend needs app and may add database_package_id, and a
         bundle needs both and includes its database. Errors: site_required, app_required, wrong_product,
         hostname_required, invalid_subdomain, subdomain_taken, hostname_taken, invalid_custom_domain,
-        template_unavailable, invalid_image, invalid_repo, too_many_pending_orders.
+        template_unavailable, invalid_image, invalid_repo, too_many_pending_orders,
+        and those of POST /api/v1/vouchers/check. An order that a voucher covers completely is paid at once.
       requestBody:
         required: true
         content:
@@ -321,6 +322,45 @@ paths:
         '409':
           $ref: '#/components/responses/Error'
         '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/vouchers/check:
+    post:
+      tags:
+      - Client
+      summary: Price an order with a voucher
+      operationId: postApiV1VouchersCheck
+      description: >-
+        Does not use the voucher up. Send voucher_code with the order to redeem it. For a database added to an existing
+        backend, package_id is the database package. Errors: voucher_invalid (also for codes that are inactive or not
+        live yet), voucher_expired, voucher_used_up, voucher_already_used, voucher_min_order, voucher_not_applicable.
+        At most 30 calls a minute, shared with placing orders.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoucherCheck'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/VoucherQuote'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
           $ref: '#/components/responses/Error'
   /api/v1/deployments:
     get:
@@ -706,7 +746,7 @@ paths:
       summary: Order a database for an existing backend
       operationId: postApiV1DeploymentsByidDatabase
       description: >-
-        The backend must be active or failed, and is redeployed with the database after payment. Errors: database_exists, wrong_product, invalid_state, too_many_pending_orders.
+        The backend must be active or failed, and is redeployed with the database after payment. Errors: database_exists, wrong_product, invalid_state, too_many_pending_orders, and those of POST /api/v1/vouchers/check. An order that a voucher covers completely is paid at once.
       parameters:
       - name: id
         in: path
@@ -1759,6 +1799,185 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/vouchers:
+    get:
+      tags:
+      - Admin billing
+      summary: Vouchers with their usage, newest first
+      operationId: getApiV1AdminVouchers
+      parameters:
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/VoucherStatus'
+      - name: q
+        in: query
+        description: Part of the code or note.
+        schema:
+          type: string
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Voucher'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Admin billing
+      summary: Create a voucher
+      operationId: postApiV1AdminVouchers
+      description: >-
+        Errors: voucher_code_taken, invalid_voucher_code, invalid_discount, invalid_period.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoucherInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Voucher'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/vouchers/{id}:
+    get:
+      tags:
+      - Admin billing
+      summary: Read a voucher
+      operationId: getApiV1AdminVouchersByid
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Voucher'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - Admin billing
+      summary: Replace a voucher
+      operationId: putApiV1AdminVouchersByid
+      description: >-
+        Existing invoices keep their discount and the code they were ordered with.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoucherInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Voucher'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Admin billing
+      summary: Delete an unused voucher
+      operationId: deleteApiV1AdminVouchersByid
+      description: >-
+        409 voucher_in_use once any order used it. Deactivate it instead.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/invoices:
     get:
       tags:
@@ -1781,6 +2000,11 @@ paths:
           type: integer
           format: int64
       - name: deployment_id
+        in: query
+        schema:
+          type: integer
+          format: int64
+      - name: voucher_id
         in: query
         schema:
           type: integer
@@ -2423,6 +2647,9 @@ components:
           type: integer
           format: int64
           description: Adds a database to a backend.
+        voucher_code:
+          type: string
+          description: Any letter case.
         site:
           allOf:
           - $ref: '#/components/schemas/Address'
@@ -2452,6 +2679,9 @@ components:
           enum:
           - monthly
           - yearly
+        voucher_code:
+          type: string
+          description: Any letter case.
       required:
       - package_id
       - billing_cycle
@@ -2769,9 +2999,27 @@ components:
         description:
           type: string
           description: What was bought, such as Backend Kecil + Database Kecil.
+        subtotal_idr:
+          type: integer
+          format: int64
+          description: The price before the discount.
+        discount_idr:
+          type: integer
+          format: int64
         amount_idr:
           type: integer
           format: int64
+          description: What the client pays, subtotal_idr minus discount_idr.
+        voucher_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        voucher_code:
+          type:
+          - string
+          - 'null'
+          description: The code as it was when ordering.
         billing_cycle:
           type: string
           enum:
@@ -2790,6 +3038,7 @@ components:
           - ipaymu
           - mock
           - manual
+          - voucher
         payment_reference:
           type:
           - string
@@ -2818,7 +3067,11 @@ components:
       - user_id
       - deployment_id
       - description
+      - subtotal_idr
+      - discount_idr
       - amount_idr
+      - voucher_id
+      - voucher_code
       - billing_cycle
       - status
       - payment_provider
@@ -2853,6 +3106,166 @@ components:
         - user_email
         - site_name
         - deployment_status
+    VoucherStatus:
+      type: string
+      description: >-
+        used_up counts unpaid orders too, because they hold their use until they are paid or closed.
+      enum:
+      - active
+      - scheduled
+      - expired
+      - used_up
+      - inactive
+    VoucherInput:
+      type: object
+      properties:
+        code:
+          type: string
+          description: 3 to 32 characters of A-Z, 0-9 and hyphens. Stored in capitals.
+        note:
+          type: string
+          maxLength: 200
+          description: Only for superadmins.
+        discount_type:
+          type: string
+          enum:
+          - percent
+          - fixed
+        discount_value:
+          type: integer
+          format: int64
+          description: 1 to 100 for percent, otherwise rupiah. At least 10000 rupiah stays to be paid, unless the voucher covers everything.
+        max_discount_idr:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Only for percent.
+        min_order_idr:
+          type: integer
+          format: int64
+          description: Compared with the whole order before the discount.
+        products:
+          type: array
+          description: The discount only counts these. Empty means every product.
+          items:
+            type: string
+            enum:
+            - landing_page
+            - backend
+            - database
+            - bundle
+        billing_cycle:
+          type:
+          - string
+          - 'null'
+          enum:
+          - monthly
+          - yearly
+          - null
+        max_uses:
+          type:
+          - integer
+          - 'null'
+          description: Null means unlimited.
+        max_uses_per_user:
+          type:
+          - integer
+          - 'null'
+          description: Null means unlimited.
+        starts_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        ends_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC), inclusive
+        is_active:
+          type: boolean
+      required:
+      - code
+      - discount_type
+      - discount_value
+      - is_active
+    Voucher:
+      allOf:
+      - $ref: '#/components/schemas/VoucherInput'
+      - type: object
+        properties:
+          id:
+            type: integer
+            format: int64
+          status:
+            $ref: '#/components/schemas/VoucherStatus'
+          uses:
+            type: integer
+            description: Paid and unpaid orders.
+          paid_uses:
+            type: integer
+          discount_idr:
+            type: integer
+            format: int64
+            description: Discount given on paid orders.
+          created_at:
+            type: integer
+            format: int64
+            description: Unix epoch milliseconds (UTC)
+          updated_at:
+            type: integer
+            format: int64
+            description: Unix epoch milliseconds (UTC)
+        required:
+        - id
+        - status
+        - uses
+        - paid_uses
+        - discount_idr
+        - created_at
+        - updated_at
+    VoucherCheck:
+      type: object
+      properties:
+        code:
+          type: string
+        package_id:
+          type: integer
+          format: int64
+        database_package_id:
+          type: integer
+          format: int64
+        billing_cycle:
+          type: string
+          enum:
+          - monthly
+          - yearly
+      required:
+      - code
+      - package_id
+      - billing_cycle
+    VoucherQuote:
+      type: object
+      properties:
+        code:
+          type: string
+        subtotal_idr:
+          type: integer
+          format: int64
+        discount_idr:
+          type: integer
+          format: int64
+        amount_idr:
+          type: integer
+          format: int64
+      required:
+      - code
+      - subtotal_idr
+      - discount_idr
+      - amount_idr
     NodeInput:
       type: object
       properties:
