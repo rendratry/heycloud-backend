@@ -6,11 +6,11 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/domain"
 )
 
-// PlaceFiles records that the files now live on the node, which also completes
-// a restore.
-func (s *Store) PlaceFiles(ctx context.Context, deploymentID, nodeID int64) error {
-	_, err := s.exec(ctx, `UPDATE deployments SET files_node_id = ?, files_restore = NULL, files_created_at = COALESCE(files_created_at, ?)
-		WHERE id = ?`, nodeID, Now(), deploymentID)
+// PlaceFiles records that the files now live on the node with this limit, which
+// also completes a restore.
+func (s *Store) PlaceFiles(ctx context.Context, deploymentID, nodeID int64, limitMB int) error {
+	_, err := s.exec(ctx, `UPDATE deployments SET files_node_id = ?, files_limit_mb = ?, files_restore = NULL, files_created_at = COALESCE(files_created_at, ?)
+		WHERE id = ?`, nodeID, limitMB, Now(), deploymentID)
 	return err
 }
 
@@ -19,6 +19,11 @@ func (s *Store) PlaceFiles(ctx context.Context, deploymentID, nodeID int64) erro
 func (s *Store) ForgetFiles(ctx context.Context, deploymentID int64) error {
 	_, err := s.exec(ctx, `UPDATE deployments SET files_node_id = NULL, files_restore = NULL, files_used_mb = 0, files_created_at = NULL
 		WHERE id = ?`, deploymentID)
+	return err
+}
+
+func (s *Store) SetFilesLimit(ctx context.Context, deploymentID int64, limitMB int) error {
+	_, err := s.exec(ctx, `UPDATE deployments SET files_limit_mb = ? WHERE id = ?`, limitMB, deploymentID)
 	return err
 }
 

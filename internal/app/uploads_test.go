@@ -69,7 +69,13 @@ func stored(t *testing.T, e *env) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return len(files)
+	n := 0
+	for _, f := range files {
+		if !f.IsDir() { // photos
+			n++
+		}
+	}
+	return n
 }
 
 func TestDeployFromZip(t *testing.T) {

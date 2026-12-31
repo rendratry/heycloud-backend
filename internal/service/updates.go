@@ -189,7 +189,7 @@ func (s *Deployments) runUpdate(ctx context.Context, id int64) (domain.Deploymen
 		return d, err
 	}
 	if site.Files != nil {
-		if err := s.Store.PlaceFiles(ctx, id, *d.NodeID); err != nil {
+		if err := s.Store.PlaceFiles(ctx, id, *d.NodeID, site.Files.LimitMB); err != nil {
 			slog.Error("cannot save where the files are", "deployment_id", id, "error", err)
 		}
 		s.measureFiles(ctx, next, pkg)

@@ -289,8 +289,10 @@ UNIT
   quiet as_root systemctl enable heycloud-files.service
 }
 
-# Creates the file system, or makes it larger after an upgrade. It never gets
-# smaller. The file only takes the space that is used.
+# Creates the file system, or gives it another limit while the application runs.
+# It gets larger, but never smaller: what is above the limit is taken by a file
+# of root instead. "+" is never part of a kept folder's name. The image only
+# takes the space that is used.
 ensure_files() { # <mb>
   mkdir -p "$ROOT/files/$ID"
   # A little more, because the file system needs some for itself.
@@ -310,6 +312,13 @@ ensure_files() { # <mb>
   device=$(findmnt -no SOURCE "$ROOT/files/$ID")
   as_root losetup -c "$device"
   quiet as_root resize2fs "$device"
+  reserved=$ROOT/files/$ID/hc+reserved
+  as_root rm -f "$reserved"
+  extra=$(($(stat -c %s "$image") / 1048576 - size))
+  # Files above the limit stay, so only what is free can be taken.
+  free=$(df -Pm "$ROOT/files/$ID" | awk 'NR == 2 {print $4}')
+  if [ "$extra" -gt "$free" ]; then extra=$free; fi
+  if [ "$extra" -gt 0 ]; then quiet as_root fallocate -l "${extra}M" "$reserved" || true; fi
 }
 
 # Runs a script in a throwaway container that sees only these files, at /to:
@@ -429,6 +438,7 @@ files_check() { # <id>
   fi
   used=$(df -Pm "$ROOT/files/$1" | awk 'NR == 2 {print $3}')
   case $used in '' | *[!0-9]*) return 1 ;; esac
+  used=$((used - $(stat -c %b "$ROOT/files/$1/hc+reserved" 2>/dev/null || echo 0) / 2048))
   echo "files $1 $used $(sed -n 's/^        target: "\(.*\)"$/\1/p' "$ROOT/sites/$1/files.yml" 2>/dev/null | tr '\n' ' ')"
 }
 
@@ -436,12 +446,12 @@ files_check() { # <id>
 # is normal while the application runs.
 files_dump() {
   mount_files "$ID" >&2
-  as_root tar -C "$ROOT/files/$ID" --format=gnu --numeric-owner --exclude=./lost+found --exclude=./.new -I 'gzip -1' -cf - . || [ $? = 1 ]
+  as_root tar -C "$ROOT/files/$ID" --format=gnu --numeric-owner --exclude=./lost+found --exclude=./hc+reserved --exclude=./.new -I 'gzip -1' -cf - . || [ $? = 1 ]
 }
 
 files_load() { # <mb>
   ensure_files "$1" </dev/null >&2
-  in_files 'find /to -mindepth 1 -maxdepth 1 ! -name lost+found -exec rm -rf {} +; tar -xpzf - -C /to' >&2
+  in_files 'find /to -mindepth 1 -maxdepth 1 ! -name lost+found ! -name hc+reserved -exec rm -rf {} +; tar -xpzf - -C /to' >&2
 }
 
 clone() { # <git url> <target folder in $DIR>
@@ -760,6 +770,17 @@ case $CMD in
     mkdir -p "$DIR/src"
     tar -xzf - -C "$DIR/src" --no-same-owner
     ;;
+  photos) # <id>, lists the photos of a page with their sizes
+    [ ! -d "$DIR/public/photos" ] || find "$DIR/public/photos" -type f -printf '%f %s\n'
+    ;;
+  photos-add) # <id>, reads new ones as a .tar from stdin
+    (umask 022 && mkdir -p "$DIR/public/photos")
+    tar -xf - -C "$DIR/public/photos" --no-same-owner
+    ;;
+  photos-drop) # <id> <name>...
+    shift 2
+    for name in "$@"; do rm -f "$DIR/public/photos/$name"; done
+    ;;
   provision) # <id> <subnet> <port> <image|files|build> <git url or empty> [<mb for files> <folder>...]
     ensure_caddy
     ensure_network "$3"
@@ -940,9 +961,10 @@ case $CMD in
       (files_check "$i") || echo "files of $i could not be measured"
     done
     ;;
+  files-limit) ensure_files "$3" ;; # <id> <mb>
   files-state) # <id>, prints a value that changes with the files
     mount_files "$ID"
-    as_root find "$ROOT/files/$ID" -mindepth 1 -path "$ROOT/files/$ID/lost+found" -prune -o -printf '%P\0%y %s %T@ %U %G %m %l\0' | sort -z | sha256sum
+    as_root find "$ROOT/files/$ID" -mindepth 1 \( -path "$ROOT/files/$ID/lost+found" -o -path "$ROOT/files/$ID/hc+reserved" \) -prune -o -printf '%P\0%y %s %T@ %U %G %m %l\0' | sort -z | sha256sum
     ;;
   files-export) # <id>, writes the files to stdout and stops the site first
     compose stop web >&2

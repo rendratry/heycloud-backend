@@ -247,7 +247,7 @@ type deploymentView struct {
 	Database *databaseView `json:"database"`
 	// Update is nil for websites. The application keeps running during one.
 	Update *updateView `json:"update"`
-	// Storage is nil when the service keeps no files.
+	// Storage is nil when the service keeps no files or photos.
 	Storage *storageView `json:"storage"`
 	// SuspendedUnpaid means that paying the renewal brings the service back.
 	SuspendedUnpaid bool `json:"suspended_unpaid"`
@@ -267,11 +267,12 @@ type updateView struct {
 	Error *string `json:"error"`
 }
 
-// storageView is about the files that a backend keeps between deployments.
+// storageView is about the files that a backend keeps between deployments, or
+// the photos on a landing page.
 type storageView struct {
 	LimitMB int `json:"limit_mb"`
 	UsedMB  int `json:"used_mb"`
-	// Folders are the kept ones, empty until the first deployment.
+	// Folders are the kept ones of a backend, empty until the first deployment.
 	Folders   []string `json:"folders"`
 	CheckedAt *int64   `json:"checked_at"`
 }
@@ -314,7 +315,7 @@ func (a *API) renewals(ctx context.Context, orderIDs []int64) (func(orderID int6
 	if err != nil {
 		return nil, err
 	}
-	items, err := a.Store.OrderItems(ctx, orderIDs...)
+	items, err := a.Store.RenewalItems(ctx, orderIDs...)
 	if err != nil {
 		return nil, err
 	}
@@ -388,8 +389,12 @@ func (a *API) view(d repository.DeploymentRow) deploymentView {
 		Status: d.Status, SSLStatus: d.SSLStatus, SuspendedUnpaid: d.Status == domain.StatusSuspended && d.SuspendedUnpaid,
 		SuspendedMining: d.Status == domain.StatusSuspended && d.SuspendedMining, DNSRecords: []dnsRecord{}, DeployedAt: d.DeployedAt, ExpiresAt: d.ExpiresAt,
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
-	if d.IsApp() && d.Features.StorageGB > 0 {
-		v.Storage = &storageView{d.Features.StorageGB * 1024, d.FilesUsedMB, append([]string{}, d.FilesFolders...), d.FilesCheckedAt}
+	switch limit := d.StorageMB(d.Features); {
+	case limit == 0:
+	case d.IsApp():
+		v.Storage = &storageView{limit, d.FilesUsedMB, append([]string{}, d.FilesFolders...), d.FilesCheckedAt}
+	case d.TemplateType == domain.TemplatePage:
+		v.Storage = &storageView{limit, int((d.PhotoBytes + 1<<20 - 1) >> 20), []string{}, nil}
 	}
 	if hosts := service.Hosts(d.Deployment, a.Config.SitesDomain); len(hosts) > 0 && d.DeployedAt != nil {
 		live := "https://" + hosts[0]

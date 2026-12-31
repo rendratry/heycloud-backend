@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"cmp"
@@ -8,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -289,11 +292,22 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 	log("info", s.preparing(), true)
 	dir := siteDir(s)
 	files := [][2]string{{nodeRoot + "/caddy/Caddyfile", caddyfile}, {dir + "/compose.yml", compose}}
+	var unused []string
 	if s.Page != "" {
+		// A running site shows the new page at once, so its photos come first
+		// and those of the old page go last.
+		if unused, err = c.uploadPhotos(ctx, s); err != nil {
+			return err
+		}
 		files = append(files, [2]string{dir + "/public/index.html", s.Page})
 	}
 	for _, f := range files {
 		if err := c.upload(ctx, f[0], f[1]); err != nil {
+			return err
+		}
+	}
+	if len(unused) > 0 {
+		if err := c.pipe(ctx, nil, io.Discard, append([]string{"photos-drop", id(s)}, unused...)...); err != nil {
 			return err
 		}
 	}
@@ -372,6 +386,58 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 		args = append(append(args, strconv.Itoa(s.Files.LimitMB)), s.Files.Folders...)
 	}
 	return s.explain(c.script(ctx, output(log), args...))
+}
+
+// uploadPhotos sends the photos that the node does not have yet, and returns
+// those that the page no longer shows.
+func (c *connection) uploadPhotos(ctx context.Context, s Site) (unused []string, err error) {
+	var listed bytes.Buffer
+	if err := c.pipe(ctx, nil, &listed, "photos", id(s)); err != nil {
+		return nil, err
+	}
+	there := map[string]string{}
+	for line := range strings.Lines(listed.String()) {
+		name, size, _ := strings.Cut(strings.TrimSpace(line), " ")
+		there[name] = size
+	}
+	var missing []Photo
+	for _, p := range s.Photos {
+		if there[p.Name] != strconv.FormatInt(p.Size, 10) {
+			missing = append(missing, p)
+		}
+		delete(there, p.Name)
+	}
+	unused = slices.Sorted(maps.Keys(there))
+	if len(missing) == 0 {
+		return unused, nil
+	}
+	reader, writer := io.Pipe()
+	go func() { writer.CloseWithError(tarPhotos(writer, missing)) }()
+	err = c.pipe(ctx, reader, io.Discard, "photos-add", id(s))
+	reader.CloseWithError(errors.New("the upload stopped"))
+	return unused, err
+}
+
+func tarPhotos(w io.Writer, photos []Photo) error {
+	archive := tar.NewWriter(w)
+	for _, p := range photos {
+		err := func() error {
+			f, err := p.Open()
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			if err := archive.WriteHeader(&tar.Header{Name: p.Name, Size: p.Size, Mode: 0o644}); err != nil {
+				return err
+			}
+			_, err = io.Copy(archive, f)
+			return err
+		}()
+		if err != nil {
+			return fmt.Errorf("send photo %s: %w", p.Name, err)
+		}
+	}
+	return archive.Close()
 }
 
 // uploadProject sends the client's ZIP, if the site is made from one.
@@ -569,6 +635,12 @@ func (SSHExecutor) CheckFiles(ctx context.Context, t Target, deploymentIDs []int
 		}, args...)
 	})
 	return out, err
+}
+
+func (SSHExecutor) LimitFiles(ctx context.Context, t Target, deploymentID int64, limitMB int) error {
+	return withNode(ctx, t, func(c *connection) error {
+		return c.pipe(ctx, nil, io.Discard, "files-limit", strconv.FormatInt(deploymentID, 10), strconv.Itoa(limitMB))
+	})
 }
 
 func (SSHExecutor) FilesState(ctx context.Context, t Target, deploymentID int64) (string, error) {

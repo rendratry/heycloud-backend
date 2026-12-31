@@ -37,6 +37,7 @@ type App struct {
 	Alerts      *service.Alerts
 	Mining      *service.Mining
 	Uploads     *service.Uploads
+	Photos      *service.Photos
 	wg          sync.WaitGroup
 }
 
@@ -93,7 +94,11 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	if err := uploads.Prepare(); err != nil {
 		return nil, err
 	}
-	deployments := &service.Deployments{Uploads: uploads, Store: store, Nodes: nodes, Executor: executor, DNS: records,
+	photos := &service.Photos{Store: store, Dir: filepath.Join(cfg.UploadDir, "photos")}
+	if err := photos.Prepare(); err != nil {
+		return nil, err
+	}
+	deployments := &service.Deployments{Uploads: uploads, Photos: photos, Store: store, Nodes: nodes, Executor: executor, DNS: records,
 		SitesDomain: cfg.SitesDomain, Workers: cfg.DeployWorkers, SSLAttempts: 6, SSLWait: 5 * time.Second}
 	if err := addBackups(deployments, cfg); err != nil {
 		return nil, err
@@ -118,12 +123,12 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 
 	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Passwords: &service.Passwords{Auth: auth, Mail: mailer},
 		TwoStep:  &service.TwoStep{Auth: auth, Cipher: cipher, Mail: mailer},
-		Accounts: &service.Accounts{Auth: auth, Mail: mailer, Deployments: deployments, Uploads: uploads}, Nodes: nodes, Deployments: deployments, Billing: billing,
-		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring, Alerts: alerts, Mining: mining, Uploads: uploads,
+		Accounts: &service.Accounts{Auth: auth, Mail: mailer, Deployments: deployments, Uploads: uploads, Photos: photos}, Nodes: nodes, Deployments: deployments, Billing: billing,
+		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring, Alerts: alerts, Mining: mining, Uploads: uploads, Photos: photos,
 		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store, Mail: mailer},
 		Registrar: domains, Mock: mock}
 	routes, err := api.Routes()
-	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Mail: mailer, Deployments: deployments, Alerts: alerts, Mining: mining, Uploads: uploads}, err
+	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Mail: mailer, Deployments: deployments, Alerts: alerts, Mining: mining, Uploads: uploads, Photos: photos}, err
 }
 
 // NewSender returns nil when no mail service is configured.
@@ -169,6 +174,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.wg.Go(func() { a.Mining.Run(ctx) })
 	a.wg.Go(func() { a.Mail.Run(ctx) })
 	a.wg.Go(func() { a.Uploads.Run(ctx) })
+	a.wg.Go(func() { a.Photos.Run(ctx) })
 	return nil
 }
 

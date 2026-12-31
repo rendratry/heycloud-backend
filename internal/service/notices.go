@@ -16,6 +16,15 @@ import (
 
 func invoicePath(inv domain.Invoice) string { return "/dashboard/billing?invoice=" + inv.InvoiceNumber }
 
+// addonsOnly tells the purchase of an add-on from an upgrade.
+func addonsOnly(ctx context.Context, tx *repository.Store, inv domain.Invoice) (bool, error) {
+	if inv.UpgradeOf == nil {
+		return false, nil
+	}
+	items, err := tx.OrderItems(ctx, inv.ID)
+	return len(items[inv.ID]) > 0 && items[inv.ID][0].IsAddon(), err
+}
+
 // orderPlaced asks for the payment. An order that a voucher covers has none.
 func (m *Mail) orderPlaced(ctx context.Context, tx *repository.Store, inv domain.Invoice) error {
 	if !m.Enabled() || inv.Status != domain.InvoiceUnpaid {
@@ -28,7 +37,14 @@ func (m *Mail) orderPlaced(ctx context.Context, tx *repository.Store, inv domain
 	l := format.Language(u.Language)
 	line, note := l.Pick("Pesanan Anda sudah kami terima. Layanan mulai disiapkan otomatis begitu pembayaran masuk.", "We have received your order. Setup starts automatically as soon as your payment arrives."),
 		l.Pick("Pesanan yang tidak dibayar sampai batas waktu akan dibatalkan otomatis.", "Orders that are not paid in time are cancelled automatically.")
-	if inv.UpgradeOf != nil {
+	extra, err := addonsOnly(ctx, tx, inv)
+	if err != nil {
+		return err
+	}
+	if extra {
+		line = l.Pick("Tagihan tambahan Anda sudah siap. Tambahannya aktif otomatis begitu pembayaran masuk, tanpa layanan terputus.", "The invoice for your add-on is ready. The add-on is active as soon as your payment arrives, without interrupting the service.")
+		note = l.Pick("Kalau tidak dibayar sampai batas waktu, tagihan ini dibatalkan otomatis dan layanan Anda tetap berjalan seperti sekarang.", "If it is not paid in time, this invoice is cancelled automatically and your service keeps running as it is.")
+	} else if inv.UpgradeOf != nil {
 		line = l.Pick("Tagihan upgrade Anda sudah siap. Paket baru dipasang otomatis begitu pembayaran masuk.", "Your upgrade invoice is ready. The new package is applied automatically as soon as your payment arrives.")
 		note = l.Pick("Kalau tidak dibayar sampai batas waktu, upgrade dibatalkan otomatis dan layanan Anda tetap berjalan dengan paket sekarang.", "If it is not paid in time, the upgrade is cancelled automatically and your service keeps running on its current package.")
 	}
@@ -64,7 +80,17 @@ func (m *Mail) paymentReceived(ctx context.Context, tx *repository.Store, inv do
 	if inv.PeriodStart != nil && inv.PeriodEnd != nil {
 		message.Facts = append(message.Facts, mail.Fact{Label: l.Pick("Masa layanan", "Term"), Value: l.Date(*inv.PeriodStart) + l.Pick(" sampai ", " to ") + l.Date(*inv.PeriodEnd)})
 	}
+	extra, err := addonsOnly(ctx, tx, inv)
+	if err != nil {
+		return err
+	}
 	switch {
+	case extra && !tooLate:
+		message.Lines = []string{l.Pick("Terima kasih, pembayaran Anda sudah kami terima. Tambahannya aktif dalam beberapa menit, tanpa layanan terputus.", "Thank you, we have received your payment. The add-on is active within a few minutes, without interrupting the service.")}
+	case extra:
+		message.Lines = []string{l.Pick("Pembayaran Anda sudah kami terima, tetapi tambahan ini sudah tidak berlaku karena masa aktif layanannya berubah. Layanan Anda tetap berjalan seperti sekarang.", "We have received your payment, but this add-on is no longer valid because the term of the service changed. Your service keeps running as it is."),
+			l.Pick("Hubungi kami lewat tiket bantuan, supaya kami bisa mengembalikan dana Anda.", "Please open a support ticket, so that we can refund you.")}
+		message.Button = &mail.Button{Label: l.Pick("Buat tiket bantuan", "Open a support ticket"), URL: m.Link("/dashboard/support/new")}
 	case inv.UpgradeOf != nil && !tooLate:
 		message.Lines = []string{l.Pick("Terima kasih, pembayaran upgrade Anda sudah kami terima. Paket baru sedang dipasang, dan layanan bisa terputus sebentar.", "Thank you, we have received your upgrade payment. The new package is being applied, and the service may be interrupted briefly.")}
 	case inv.UpgradeOf != nil:
