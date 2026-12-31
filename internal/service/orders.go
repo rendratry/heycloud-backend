@@ -33,8 +33,6 @@ type Billing struct {
 	Mail        *Mail
 	SitesDomain string
 	WebURL      string
-	// Mailer is nil while no email can be sent.
-	Mailer Mailer
 
 	attempts sync.Map // renewalAttempt -> time.Time
 }
@@ -505,9 +503,6 @@ func (b *Billing) settleIn(ctx context.Context, tx *repository.Store, inv domain
 	if err != nil || !first {
 		return nil, err
 	}
-	if err := tx.SetPeriod(ctx, inv.ID, now.UnixMilli(), expires); err != nil {
-		return nil, err
-	}
 	note := func(id int64, level, message string, visible bool) error {
 		return tx.AddLog(ctx, &domain.DeploymentLog{DeploymentID: id, Action: domain.ActionProvision, Level: level, Message: message, IsClientVisible: visible})
 	}
@@ -536,6 +531,12 @@ func (b *Billing) settleIn(ctx context.Context, tx *repository.Store, inv domain
 		return nil, err
 	}
 	tooLate := backend == 0 && len(queued) == 0
+	if !tooLate {
+		inv.PeriodStart, inv.PeriodEnd = new(now.UnixMilli()), &expires
+		if err := tx.SetPeriod(ctx, inv.ID, *inv.PeriodStart, expires); err != nil {
+			return nil, err
+		}
+	}
 	if err := b.Mail.paymentReceived(ctx, tx, inv, provider, now, tooLate); err != nil {
 		return nil, err
 	}

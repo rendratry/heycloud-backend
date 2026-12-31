@@ -8,29 +8,12 @@ import (
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/format"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 )
 
 // retryAfter keeps an unreachable node from filling the log of its services.
 const retryAfter = time.Hour
-
-// Mail is one email with a single button.
-type Mail struct {
-	// Key makes sure that an email is sent once.
-	Key      string
-	To, Name string
-	Subject  string
-	Heading  string
-	Lines    []string
-	Button   string
-	URL      string
-}
-
-// Mailer queues an email in the transaction, so that it is sent only if what
-// it reports was saved.
-type Mailer interface {
-	Queue(ctx context.Context, tx *repository.Store, m Mail) error
-}
 
 // RenewServices moves every service through the end of its term: invoice,
 // reminders, suspension, and back once it is paid.
@@ -95,7 +78,7 @@ func (b *Billing) Renew(ctx context.Context, orderID int64) (domain.Invoice, err
 			return err
 		}
 		return tx.AddLog(ctx, &domain.DeploymentLog{DeploymentID: order.DeploymentID, Action: domain.ActionHealthCheck, Level: domain.LevelInfo,
-			Message: "Tagihan perpanjangan " + inv.InvoiceNumber + " terbit, jatuh tempo " + dateID(inv.DueAt), IsClientVisible: true})
+			Message: "Tagihan perpanjangan " + inv.InvoiceNumber + " terbit, jatuh tempo " + format.Date(inv.DueAt), IsClientVisible: true})
 	})
 	return inv, err
 }
@@ -121,6 +104,10 @@ func (b *Billing) settleRenewal(ctx context.Context, tx *repository.Store, inv d
 		return err
 	}
 	if term == nil {
+		inv.PeriodStart, inv.PeriodEnd = nil, nil
+		if err := b.Mail.paymentReceived(ctx, tx, inv, provider, now, true); err != nil {
+			return err
+		}
 		return logEntry(domain.LevelError, "payment for "+inv.InvoiceNumber+" arrived, but there is nothing left to renew; refund it", false)
 	}
 	start := time.UnixMilli(*term)
@@ -140,7 +127,11 @@ func (b *Billing) settleRenewal(ctx context.Context, tx *repository.Store, inv d
 	if _, err := tx.ExtendOrder(ctx, *inv.RenewalOf, end); err != nil {
 		return err
 	}
-	return logEntry(domain.LevelInfo, "Perpanjangan dibayar, berlaku sampai "+dateID(end), true)
+	inv.PeriodStart, inv.PeriodEnd = new(start.UnixMilli()), &end
+	if err := b.Mail.paymentReceived(ctx, tx, inv, provider, now, false); err != nil {
+		return err
+	}
+	return logEntry(domain.LevelInfo, "Perpanjangan dibayar, berlaku sampai "+format.Date(end), true)
 }
 
 func (b *Billing) sendNotices(ctx context.Context) error {
@@ -156,54 +147,20 @@ func (b *Billing) sendNotices(ctx context.Context) error {
 		}
 		err := b.Store.InTx(ctx, func(tx *repository.Store) error {
 			first, err := tx.SetRenewalNotice(ctx, inv.ID, inv.Notice, notice)
-			if err != nil || !first || b.Mailer == nil {
+			if err != nil || !first {
 				return err
 			}
 			covered, err := tx.DeploymentsByInvoice(ctx, *inv.RenewalOf)
 			if err != nil {
 				return err
 			}
-			return b.Mailer.Queue(ctx, tx, renewalMail(inv, notice, len(covered) == 0, b.WebURL))
+			return b.Mail.renewalDue(ctx, tx, inv, notice, len(covered) == 0)
 		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("remind about %s: %w", inv.InvoiceNumber, err))
 		}
 	}
 	return errors.Join(errs...)
-}
-
-// renewalMail writes the reminder. databaseOnly is an add-on that becomes
-// read-only instead of being suspended.
-func renewalMail(inv repository.InvoiceRow, notice domain.RenewalNotice, databaseOnly bool, webURL string) Mail {
-	end := inv.DueAt + domain.RenewalGrace.Milliseconds()
-	consequence := "layanan ditangguhkan"
-	if databaseOnly {
-		consequence = "database hanya bisa dibaca"
-	}
-	m := Mail{Key: fmt.Sprintf("renewal-%d-%d", inv.ID, notice), To: inv.UserEmail, Name: inv.UserName,
-		Button: "Bayar perpanjangan", URL: webURL + "/dashboard/billing?invoice=" + inv.InvoiceNumber}
-	what := inv.Description + " untuk " + inv.SiteName
-	switch notice {
-	case domain.NoticeOverdue:
-		m.Subject = "Perpanjangan " + inv.SiteName + " sudah jatuh tempo"
-		m.Heading = "Tagihan perpanjangan sudah jatuh tempo"
-		m.Lines = []string{"Layanan Anda masih berjalan. Kalau belum dibayar sampai " + dateID(end) + ", " + consequence + "."}
-	case domain.NoticeCutOff:
-		m.Subject = inv.SiteName + " ditangguhkan"
-		m.Heading = "Layanan Anda ditangguhkan"
-		m.Lines = []string{"Perpanjangan belum kami terima, jadi layanan ini tidak bisa dibuka untuk sementara. Data Anda tetap tersimpan, dan layanan aktif lagi otomatis setelah tagihan dibayar."}
-		if databaseOnly {
-			m.Subject = "Database " + inv.SiteName + " hanya bisa dibaca"
-			m.Heading = "Database Anda hanya bisa dibaca"
-			m.Lines = []string{"Perpanjangan database belum kami terima, jadi datanya tidak bisa ditambah atau diubah. Data Anda tetap tersimpan, dan database bisa ditulis lagi otomatis setelah tagihan dibayar."}
-		}
-	default:
-		m.Subject = "Perpanjang " + inv.SiteName + " sebelum " + dateID(inv.DueAt)
-		m.Heading = "Saatnya memperpanjang layanan"
-		m.Lines = []string{"Bayar sebelum " + dateID(inv.DueAt) + " supaya layanan tetap berjalan."}
-	}
-	m.Lines = append([]string{what + ", " + rupiah(inv.AmountIDR) + ". Nomor tagihan " + inv.InvoiceNumber + "."}, m.Lines...)
-	return m
 }
 
 type renewalAttempt struct {
@@ -265,21 +222,4 @@ func shorten(s string, limit int) string {
 		return string(r[:limit])
 	}
 	return s
-}
-
-var monthNames = [...]string{"Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"}
-
-// dateID writes a date for clients, such as 5 Januari 2027.
-func dateID(ms int64) string {
-	t := time.UnixMilli(ms).In(wib)
-	return fmt.Sprintf("%d %s %d", t.Day(), monthNames[t.Month()-1], t.Year())
-}
-
-// rupiah turns 150000 into "Rp150.000".
-func rupiah(n int64) string {
-	digits := fmt.Sprint(n)
-	for i := len(digits) - 3; i > 0; i -= 3 {
-		digits = digits[:i] + "." + digits[i:]
-	}
-	return "Rp" + digits
 }

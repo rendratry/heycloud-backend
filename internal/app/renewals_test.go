@@ -1,44 +1,13 @@
 package app
 
 import (
-	"context"
 	"fmt"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
-	"github.com/rendratry/heycloud-backend/internal/repository"
-	"github.com/rendratry/heycloud-backend/internal/service"
 )
-
-type outbox struct {
-	mu    sync.Mutex
-	mails []service.Mail
-}
-
-func (o *outbox) Queue(_ context.Context, _ *repository.Store, m service.Mail) error {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.mails = append(o.mails, m)
-	return nil
-}
-
-func (o *outbox) subjects() (out []string) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	for _, m := range o.mails {
-		out = append(out, m.Subject)
-	}
-	return out
-}
-
-func newRenewalEnv(t *testing.T) (*env, *outbox) {
-	box := &outbox{}
-	return newEnvWith(t, func(a *App) { a.Billing.Mailer = box }), box
-}
 
 func (e *env) renew() {
 	e.t.Helper()
@@ -77,7 +46,7 @@ func (s *session) renewal(id int) object {
 }
 
 func TestRenewalCycle(t *testing.T) {
-	e, box := newRenewalEnv(t)
+	e, box := newMailEnv(t)
 	admin, budi, sari := e.admin(), e.client("budi@example.com"), e.client("sari@example.com")
 	admin.want(201, "POST", "/admin/vouchers", voucher("HEMAT10", nil))
 	ids, order := budi.place(withVoucher("tokobudi", "HEMAT10"))
@@ -149,18 +118,18 @@ func TestRenewalCycle(t *testing.T) {
 		t.Fatalf("unexpected deployment %v", d)
 	}
 	e.renew()
-	wantMails := []string{"Perpanjang Toko Budi sebelum", "Perpanjang Toko Budi sebelum", "Perpanjang Toko Budi sebelum", "Perpanjang Toko Budi sebelum",
-		"Perpanjangan Toko Budi sudah jatuh tempo", "Toko Budi ditangguhkan"}
-	got := box.subjects()
-	if len(got) != len(wantMails) || !slices.EqualFunc(got, wantMails, strings.HasPrefix) {
-		t.Fatalf("unexpected mails %q", got)
-	}
-	keys := map[string]bool{}
-	for _, m := range box.mails {
-		if keys[m.Key] || m.To != "budi@example.com" || !strings.Contains(m.URL, "/dashboard/billing?invoice=HC-") {
-			t.Errorf("unexpected mail %+v", m)
+	reminders := 0
+	for _, subject := range []string{"Perpanjang Toko Budi sebelum", "Perpanjangan Toko Budi lewat jatuh tempo", "Layanan Toko Budi ditangguhkan"} {
+		for _, m := range e.mails(box, subject) {
+			reminders++
+			if m.to != "budi@example.com" || !strings.Contains(m.Button.URL, "/dashboard/billing?invoice=HC-") {
+				t.Errorf("unexpected mail %+v", m)
+			}
 		}
-		keys[m.Key] = true
+	}
+	// One about the first renewal, five about the second.
+	if reminders != 6 {
+		t.Fatalf("got %d reminders", reminders)
 	}
 
 	// An admin cannot lift it without a payment. Paying does, and the client
@@ -172,6 +141,11 @@ func TestRenewalCycle(t *testing.T) {
 	admin.awaitStatus(id, "active")
 	if end := time.UnixMilli(expiry(budi, id)); time.Until(end) < 27*24*time.Hour {
 		t.Fatalf("a late payment must start the term now, got %v", end)
+	}
+
+	paid := e.mails(box, "diterima")
+	if m := paid[len(paid)-1]; !strings.Contains(m.Lines[0], "perpanjangan") || m.Facts[len(m.Facts)-1].Label != "Masa layanan" {
+		t.Errorf("unexpected confirmation %+v", m)
 	}
 
 	// The figures count the renewals as landing pages, and the order only once.
@@ -188,7 +162,7 @@ func TestRenewalCycle(t *testing.T) {
 }
 
 func TestAdminSuspensionSurvivesPayment(t *testing.T) {
-	e, _ := newRenewalEnv(t)
+	e, _ := newMailEnv(t)
 	admin, budi := e.admin(), e.client("budi@example.com")
 	id, order := budi.order("tokobudi")
 	budi.pay(order)
@@ -210,7 +184,7 @@ func TestAdminSuspensionSurvivesPayment(t *testing.T) {
 
 // A service whose term ended long before renewals existed gets a warning first.
 func TestOldServicesGetNoticeFirst(t *testing.T) {
-	e, _ := newRenewalEnv(t)
+	e, _ := newMailEnv(t)
 	admin, budi := e.admin(), e.client("budi@example.com")
 	id, order := budi.order("tokobudi")
 	budi.pay(order)
@@ -246,7 +220,7 @@ func TestOldServicesGetNoticeFirst(t *testing.T) {
 }
 
 func TestBundleRenewsAsOne(t *testing.T) {
-	e, _ := newRenewalEnv(t)
+	e, _ := newMailEnv(t)
 	admin, budi := e.admin(), e.client("budi@example.com")
 	ids, order := budi.place(object{"package_id": 10, "site": site("tokobudi", 1), "app": backend("api-budi")})
 	budi.pay(order)
@@ -284,7 +258,7 @@ func TestBundleRenewsAsOne(t *testing.T) {
 }
 
 func TestUnpaidDatabaseBecomesReadOnly(t *testing.T) {
-	e, _ := newRenewalEnv(t)
+	e, _ := newMailEnv(t)
 	admin, budi := e.admin(), e.client("budi@example.com")
 	ids, order := budi.place(object{"package_id": 4, "app": backend("api-budi")})
 	budi.pay(order)
@@ -327,7 +301,7 @@ func TestUnpaidDatabaseBecomesReadOnly(t *testing.T) {
 }
 
 func TestBrokenAppReturnsAsFailed(t *testing.T) {
-	e, _ := newRenewalEnv(t)
+	e, _ := newMailEnv(t)
 	admin, budi := e.admin(), e.client("budi@example.com")
 	id, order := budi.order("tokobudi")
 	budi.pay(order)

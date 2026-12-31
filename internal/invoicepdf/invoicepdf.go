@@ -275,7 +275,7 @@ func (s sheet) items(y float64, d Data) float64 {
 	}
 	if inv.PeriodStart != nil && inv.PeriodEnd != nil {
 		s.font("", 9, muted)
-		y = s.block(left, y+0.6, nameWidth, 4.6, date(*inv.PeriodStart)+" sampai "+date(*inv.PeriodEnd))
+		y = s.block(left, y+0.6, nameWidth, 4.6, format.Date(*inv.PeriodStart)+" sampai "+format.Date(*inv.PeriodEnd))
 	}
 	s.rule(y + 4)
 	return y + 4

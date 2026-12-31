@@ -859,6 +859,74 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/renewal:
+    post:
+      tags:
+      - Client
+      summary: Get or create the renewal invoice of a service
+      operationId: postApiV1DeploymentsByidRenewal
+      description: >-
+        Returns the open renewal, or creates one for the term after the current one. Renewals also appear by themselves,
+        7 days before the end of a monthly term and 30 days before the end of a yearly one. Errors: not_renewable.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/database/renewal:
+    post:
+      tags:
+      - Client
+      summary: Get or create the renewal invoice of a database that was ordered later
+      operationId: postApiV1DeploymentsByidDatabaseRenewal
+      description: >-
+        Returns the open renewal, or creates one for the term after the current one. Renewals also appear by themselves,
+        7 days before the end of a monthly term and 30 days before the end of a yearly one. Errors: not_renewable.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/domain:
     put:
       tags:
@@ -2448,6 +2516,82 @@ paths:
           $ref: '#/components/responses/Error'
         '503':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/deployments/{id}/renewal:
+    post:
+      x-features:
+      - deployments
+      tags:
+      - Admin deployments
+      summary: Get or create the renewal invoice of a service
+      operationId: postApiV1AdminDeploymentsByidRenewal
+      description: >-
+        Returns the open renewal, or creates one for the term after the current one. Renewals also appear by themselves,
+        7 days before the end of a monthly term and 30 days before the end of a yearly one. Errors: not_renewable.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/deployments/{id}/database/renewal:
+    post:
+      x-features:
+      - deployments
+      tags:
+      - Admin deployments
+      summary: Get or create the renewal invoice of a database that was ordered later
+      operationId: postApiV1AdminDeploymentsByidDatabaseRenewal
+      description: >-
+        Returns the open renewal, or creates one for the term after the current one. Renewals also appear by themselves,
+        7 days before the end of a monthly term and 30 days before the end of a yearly one. Errors: not_renewable.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/suspend:
     post:
       x-features:
@@ -2496,7 +2640,7 @@ paths:
       summary: Bring a suspended site back
       operationId: postApiV1AdminDeploymentsByidUnsuspend
       description: Runs in the background. The returned status is the one before the change; poll the site and its
-        logs.
+        logs. Refused with renewal_unpaid while its renewal is overdue; mark that invoice as paid instead.
       parameters:
       - name: id
         in: path
@@ -4182,6 +4326,39 @@ components:
       required:
       - package_id
       - billing_cycle
+    Renewal:
+      type: object
+      description: The next term of a service. Its price is the price of the order, without a voucher.
+      properties:
+        description:
+          type: string
+          description: What is renewed. A bundle is renewed as a whole.
+        amount_idr:
+          type: integer
+          format: int64
+        billing_cycle:
+          type: string
+          enum:
+          - monthly
+          - yearly
+        invoice_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The open renewal invoice. Null while there is none; POST .../renewal creates it.
+        cut_off_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When the service is suspended, or the database becomes read-only, if the renewal stays unpaid. Unix epoch milliseconds (UTC)
+      required:
+      - description
+      - amount_idr
+      - billing_cycle
+      - invoice_id
+      - cut_off_at
     Database:
       type: object
       properties:
@@ -4201,7 +4378,9 @@ components:
           description: Measured every 5 minutes.
         is_over_limit:
           type: boolean
-          description: While true, data can be read and deleted but not added.
+          description: >-
+            While true, data can be read and deleted but not added. Also true while its renewal is overdue past
+            renewal.cut_off_at.
         checked_at:
           type:
           - integer
@@ -4214,7 +4393,13 @@ components:
           - 'null'
           format: int64
           description: Unix epoch milliseconds (UTC)
+        renewal:
+          description: Null when the database is renewed together with its backend, and until it is active.
+          anyOf:
+          - $ref: '#/components/schemas/Renewal'
+          - type: 'null'
       required:
+      - renewal
       - package_name
       - status
       - limit_mb
@@ -4386,6 +4571,14 @@ components:
           anyOf:
           - $ref: '#/components/schemas/Database'
           - type: 'null'
+        suspended_unpaid:
+          type: boolean
+          description: True while suspended for a missed renewal. Paying it brings the service back by itself.
+        renewal:
+          description: Null until the service has been delivered.
+          anyOf:
+          - $ref: '#/components/schemas/Renewal'
+          - type: 'null'
         deployed_at:
           type:
           - integer
@@ -4424,6 +4617,8 @@ components:
       - domain
       - dns_records
       - database
+      - suspended_unpaid
+      - renewal
       - deployed_at
       - expires_at
       - created_at
@@ -4536,6 +4731,12 @@ components:
         deployment_id:
           type: integer
           format: int64
+        renewal_of:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The order that this invoice renews. Null on orders. A renewal can still be paid after due_at.
         description:
           type: string
           description: What was bought, such as Backend Kecil + Database Kecil.
@@ -4565,6 +4766,18 @@ components:
           enum:
           - monthly
           - yearly
+        period_start:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Start of the term this invoice pays for. Null on orders that are not paid. Unix epoch milliseconds (UTC)
+        period_end:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
         status:
           type: string
           enum:
@@ -4606,6 +4819,9 @@ components:
       - invoice_number
       - user_id
       - deployment_id
+      - renewal_of
+      - period_start
+      - period_end
       - description
       - subtotal_idr
       - discount_idr

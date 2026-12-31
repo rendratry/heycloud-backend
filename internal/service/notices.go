@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
@@ -52,7 +53,12 @@ func (m *Mail) paymentReceived(ctx context.Context, tx *repository.Store, inv do
 			{Label: "Jumlah dibayar", Value: format.Rupiah(inv.AmountIDR)}, {Label: "Diterima", Value: format.DateTime(at.UnixMilli())}},
 		Button: &mail.Button{Label: "Lihat tagihan dan unduh PDF", URL: m.Link(invoicePath(inv))},
 	}
+	if inv.PeriodStart != nil && inv.PeriodEnd != nil {
+		message.Facts = append(message.Facts, mail.Fact{Label: "Masa layanan", Value: format.Date(*inv.PeriodStart) + " sampai " + format.Date(*inv.PeriodEnd)})
+	}
 	switch {
+	case inv.RenewalOf != nil && !tooLate:
+		message.Lines = []string{"Terima kasih, pembayaran perpanjangan Anda sudah kami terima. Kalau layanannya sempat ditangguhkan, layanan aktif lagi otomatis dalam beberapa menit."}
 	case provider == "voucher":
 		message.Subject = "Pesanan " + inv.InvoiceNumber + " diterima"
 		message.Lines = []string{"Pesanan Anda sudah kami terima. Voucher Anda menanggung seluruh biayanya, jadi tidak ada yang perlu dibayar."}
@@ -62,6 +68,40 @@ func (m *Mail) paymentReceived(ctx context.Context, tx *repository.Store, inv do
 		message.Button = &mail.Button{Label: "Buat tiket bantuan", URL: m.Link("/dashboard/support/new")}
 	}
 	return m.Queue(ctx, tx, Email{To: u.Email, Key: fmt.Sprintf("payment-received:%d", inv.ID), Message: message})
+}
+
+// renewalDue reminds of an unpaid renewal. databaseOnly is an add-on that
+// becomes read-only instead of being suspended.
+func (m *Mail) renewalDue(ctx context.Context, tx *repository.Store, inv repository.InvoiceRow, notice domain.RenewalNotice, databaseOnly bool) error {
+	end := format.Date(inv.DueAt + domain.RenewalGrace.Milliseconds())
+	service, consequence := "Layanan Anda", "layanan ditangguhkan"
+	if databaseOnly {
+		service, consequence = "Database Anda", "database hanya bisa dibaca"
+	}
+	message := mail.Message{Greeting: inv.UserName,
+		Facts: []mail.Fact{{Label: "Nomor tagihan", Value: inv.InvoiceNumber}, {Label: "Layanan", Value: inv.SiteName}, {Label: "Tagihan", Value: inv.Description},
+			{Label: "Total", Value: format.Rupiah(inv.AmountIDR)}, {Label: "Jatuh tempo", Value: format.DateTime(inv.DueAt)}},
+		Button: &mail.Button{Label: "Lihat dan bayar tagihan", URL: m.Link(invoicePath(inv.Invoice))},
+	}
+	switch notice {
+	case domain.NoticeCutOff:
+		message.Subject = "Layanan " + inv.SiteName + " ditangguhkan"
+		message.Lines = []string{"Pembayaran perpanjangan belum kami terima, jadi layanan ini tidak bisa dibuka untuk sementara.",
+			"Data Anda tetap tersimpan. Layanan aktif lagi otomatis setelah tagihannya dibayar."}
+		if databaseOnly {
+			message.Subject = "Database " + inv.SiteName + " hanya bisa dibaca"
+			message.Lines = []string{"Pembayaran perpanjangan database belum kami terima, jadi datanya masih bisa dibaca, tetapi tidak bisa ditambah atau diubah.",
+				"Data Anda tetap tersimpan. Database bisa ditulis lagi otomatis setelah tagihannya dibayar."}
+		}
+	case domain.NoticeOverdue:
+		message.Subject = "Perpanjangan " + inv.SiteName + " lewat jatuh tempo"
+		message.Lines = []string{service + " masih berjalan, tetapi tagihan perpanjangannya sudah jatuh tempo. Kalau belum dibayar sampai " + end + ", " + consequence + "."}
+	default:
+		message.Subject = "Perpanjang " + inv.SiteName + " sebelum " + format.Date(inv.DueAt)
+		message.Lines = []string{"Masa aktif " + strings.ToLower(service[:1]) + service[1:] + " segera berakhir. Bayar tagihan perpanjangannya supaya tetap berjalan."}
+		message.Notes = []string{"Kalau belum dibayar sampai " + end + ", " + consequence + ". Data Anda tidak dihapus."}
+	}
+	return m.Queue(ctx, tx, Email{To: inv.UserEmail, Key: fmt.Sprintf("renewal:%d:%d", inv.ID, notice), Message: message})
 }
 
 func (m *Mail) ticketAnswered(ctx context.Context, tx *repository.Store, t domain.Ticket, answer domain.TicketMessage) error {
