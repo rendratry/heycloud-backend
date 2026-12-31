@@ -337,6 +337,26 @@ Every minute the API checks each server and each live website from outside, and 
 
 The API cannot report its own outage. Let an external uptime service watch `/healthz` as well.
 
+## Mining guard
+
+Every 5 minutes the API checks each node for services that mine cryptocurrency, and emails staff (`ALERT_EMAILS`, or all superadmins) about new ones. **It never suspends by itself**, because honest work can look the same. Staff decides at `/admin/mining`: suspend, or mark as safe, which ignores the same signals for 30 days.
+
+| Signal | Means |
+| --- | --- |
+| a process, command or environment variable names a miner or pool | certain |
+| the running program contains mining code, also when it was renamed | certain |
+| connections to a known pool | certain |
+| connections to a port that pools use | suspected |
+| 85% or more of its CPU for 6 hours, with 10 seconds of CPU or more per request | suspected |
+
+- **Blocking.** An nftables table of its own (`heycloud_guard`) refuses connections from client containers to known pools and to ports such as 3333 and 14444. An honest service that needs one of those ports cannot reach it. The lists are in `internal/service/mining.go` and `deploy/templates/guard.sh`. Pools behind Cloudflare are not blocked, because other websites share those addresses.
+- **Before a deployment** known miners are refused by image or repository name, pool addresses in environment variables, and words in the code from Git (ZIP uploads have their own checks).
+- **After a suspension for mining** a payment does not bring the service back. Only staff does. The client gets an email with the reason.
+- **On the node** `deploy/templates/guard.sh` runs as root. Existing nodes need nothing: the first check installs nftables. The console shows nodes where the check fails.
+- **Limits.** A miner that is packed or unknown, reaches an unknown pool over port 443 and stays under 85% of its CPU is not noticed. The rules return at most 5 minutes after a server restarts. The CPU limit of the package is what bounds the damage in every case.
+
+With simulated nodes, a service whose address starts with `miner` or `busy` is reported, to try the console.
+
 ## Automatic DNS
 
 With `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` set, the API manages one record per free subdomain:
@@ -446,7 +466,7 @@ internal/app            wiring, full-flow tests
 internal/config         environment
 internal/domain         entities, errors
 internal/repository     MySQL queries
-internal/service        auth, orders, billing, routing, node setup, monitoring, outage alerts, deployment workers
+internal/service        auth, orders, billing, routing, node setup, monitoring, outage alerts, mining guard, deployment workers
 internal/handler        HTTP handlers and middleware
 internal/sitepage       page templates: checks, rendering, built-ins
 internal/projectzip     checks of uploaded ZIPs, tech stack detection, Dockerfiles

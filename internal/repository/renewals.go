@@ -124,16 +124,16 @@ func (s *Store) RenewedDeployments(ctx context.Context) (ids []int64, err error)
 		WHERE d.status = 'suspended' AND d.suspended_unpaid AND NOT `+cutOff("d")+` ORDER BY d.id`, graceStart())
 }
 
-// Suspend records a finished suspension and its reason.
-func (s *Store) Suspend(ctx context.Context, id int64, from domain.DeploymentStatus, unpaid bool) error {
-	_, err := s.exec(ctx, `UPDATE deployments SET status = 'suspended', suspended_unpaid = ?, updated_at = ? WHERE id = ? AND status = ?`,
-		unpaid, Now(), id, from)
+// Suspend records a finished suspension and its reason, if it has one.
+func (s *Store) Suspend(ctx context.Context, id int64, from domain.DeploymentStatus, unpaid, mining bool) error {
+	_, err := s.exec(ctx, `UPDATE deployments SET status = 'suspended', suspended_unpaid = ?, suspended_mining = ?, updated_at = ? WHERE id = ? AND status = ?`,
+		unpaid, mining, Now(), id, from)
 	return err
 }
 
 // Resume ends a suspension.
 func (s *Store) Resume(ctx context.Context, id int64, to domain.DeploymentStatus) error {
-	_, err := s.exec(ctx, `UPDATE deployments SET status = ?, suspended_unpaid = FALSE, updated_at = ? WHERE id = ? AND status = 'suspended'`,
+	_, err := s.exec(ctx, `UPDATE deployments SET status = ?, suspended_unpaid = FALSE, suspended_mining = FALSE, updated_at = ? WHERE id = ? AND status = 'suspended'`,
 		to, Now(), id)
 	return err
 }

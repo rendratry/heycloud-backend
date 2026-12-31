@@ -44,6 +44,9 @@ func (s *Deployments) setSource(ctx context.Context, d *domain.Deployment, in Ap
 	if in.SourceType == domain.TemplateGitApp && !repoPattern.MatchString(source) {
 		return domain.E(domain.KindInvalid, "invalid_repo", "repo_or_image must be a public https Git repository URL")
 	}
+	if domain.NamesMiner(source) {
+		return errMining
+	}
 	d.TemplateType, d.RepoOrImage, d.ContainerPort = in.SourceType, source, in.ContainerPort
 	return nil
 }
@@ -52,6 +55,8 @@ type AppInput struct {
 	AppSource
 	Env []domain.EnvVar `json:"env" validate:"max=100,dive"`
 }
+
+var errMining = domain.E(domain.KindInvalid, "mining_not_allowed", "mining cryptocurrency is not allowed")
 
 var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -62,6 +67,9 @@ func checkEnv(env []domain.EnvVar) error {
 			return domain.E(domain.KindInvalid, "invalid_env", "%q is not a usable variable name: use letters, digits and underscores, each name once, and not PORT", v.Key)
 		}
 		seen[v.Key] = true
+		if domain.NamesPool(v.Value) {
+			return errMining
+		}
 		if strings.ContainsFunc(v.Value, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\r' }) {
 			return domain.E(domain.KindInvalid, "invalid_env", "the value of %q contains control characters", v.Key)
 		}

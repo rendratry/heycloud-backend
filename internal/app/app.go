@@ -35,6 +35,7 @@ type App struct {
 	Mail        *service.Mail
 	Deployments *service.Deployments
 	Alerts      *service.Alerts
+	Mining      *service.Mining
 	Uploads     *service.Uploads
 	wg          sync.WaitGroup
 }
@@ -44,6 +45,7 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	var executor interface {
 		orchestrator.NodeExecutor
 		orchestrator.Monitor
+		orchestrator.MinerScanner
 	} = orchestrator.MockExecutor{StepDelay: 700 * time.Millisecond}
 	if live {
 		executor = orchestrator.SSHExecutor{ACMEEmail: cfg.ACMEEmail}
@@ -100,9 +102,14 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 		// Not the resolver of the C library, which hides the CNAME of a name.
 		deployments.Resolver = &net.Resolver{PreferGo: true}
 	}
+	deployments.Mail = mailer
 	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, Mail: mailer, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
 
 	alerts := &service.Alerts{Store: store, Checker: health, Mail: mailer, SitesDomain: cfg.SitesDomain, Recipients: cfg.AlertEmails}
+	mining := &service.Mining{Store: store, Nodes: nodes, Deployments: deployments, Scanner: executor, Alerts: alerts, SitesDomain: cfg.SitesDomain}
+	if live {
+		mining.Resolver = net.DefaultResolver
+	}
 
 	var google *service.Google
 	if cfg.GoogleClientID != "" {
@@ -111,11 +118,11 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 
 	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Passwords: &service.Passwords{Auth: auth, Mail: mailer},
 		TwoStep: &service.TwoStep{Auth: auth, Cipher: cipher, Mail: mailer}, Nodes: nodes, Deployments: deployments, Billing: billing,
-		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring, Alerts: alerts, Uploads: uploads,
+		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring, Alerts: alerts, Mining: mining, Uploads: uploads,
 		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store, Mail: mailer},
 		Registrar: domains, Mock: mock}
 	routes, err := api.Routes()
-	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Mail: mailer, Deployments: deployments, Alerts: alerts, Uploads: uploads}, err
+	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Mail: mailer, Deployments: deployments, Alerts: alerts, Mining: mining, Uploads: uploads}, err
 }
 
 // NewSender returns nil when no mail service is configured.
@@ -158,6 +165,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.wg.Go(func() { a.Billing.Run(ctx) })
 	a.wg.Go(func() { a.Monitoring.Run(ctx) })
 	a.wg.Go(func() { a.Alerts.Run(ctx) })
+	a.wg.Go(func() { a.Mining.Run(ctx) })
 	a.wg.Go(func() { a.Mail.Run(ctx) })
 	a.wg.Go(func() { a.Uploads.Run(ctx) })
 	return nil

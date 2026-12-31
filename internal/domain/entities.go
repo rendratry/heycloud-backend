@@ -217,7 +217,9 @@ type Deployment struct {
 	EncryptedEnv  *string          `db:"encrypted_env"`
 	Status        DeploymentStatus `db:"status"`
 	// SuspendedUnpaid tells a missed renewal from a suspension by an admin.
-	SuspendedUnpaid bool   `db:"suspended_unpaid"`
+	SuspendedUnpaid bool `db:"suspended_unpaid"`
+	// SuspendedMining is a suspension by an admin because the service mined.
+	SuspendedMining bool   `db:"suspended_mining"`
 	SSLStatus       string `db:"ssl_status"`
 	DeployedAt      *int64 `db:"deployed_at"`
 	ExpiresAt       *int64 `db:"expires_at"`

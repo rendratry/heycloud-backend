@@ -35,6 +35,7 @@ type API struct {
 	Admins      *service.Admins
 	Monitoring  *service.Monitoring
 	Alerts      *service.Alerts
+	Mining      *service.Mining
 	Analytics   *service.Analytics
 	Tickets     *service.Tickets
 	Registrar   registrar.Registrar
@@ -196,6 +197,7 @@ func (a *API) Routes() (http.Handler, error) {
 				monitoring := feature(domain.FeatureMonitoring)
 				deployments := feature(domain.FeatureDeployments)
 				backups := feature(domain.FeatureBackups)
+				security := feature(domain.FeatureSecurity)
 				orders := feature(domain.FeatureOrders)
 				customers := feature(domain.FeatureCustomers)
 				packages := feature(domain.FeaturePackages)
@@ -249,6 +251,12 @@ func (a *API) Routes() (http.Handler, error) {
 				get(backups, "/backups/{id}", a.adminListBackups)
 				post(backups, "/backups/{id}/run", a.adminRunBackup)
 				post(backups, "/backups/{id}/restore", a.adminRestoreDatabase)
+
+				get(security, "/security/mining", a.adminMining)
+				get(security, "/security/mining/summary", a.adminMiningSummary)
+				post(security, "/security/mining/{id}/suspend", a.decideMining(a.Mining.Suspend))
+				post(security, "/security/mining/{id}/safe", a.decideMining(a.Mining.MarkSafe))
+				post(security, "/security/mining/{id}/restore", a.decideMining(a.Mining.Restore))
 
 				get(packages, "/packages", a.adminListPackages)
 				post(packages, "/packages", a.adminCreatePackage)

@@ -2901,6 +2901,155 @@ paths:
           $ref: '#/components/responses/Error'
         '502':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/security/mining:
+    get:
+      x-features:
+      - security
+      tags:
+      - Admin security
+      summary: Services that seem to mine cryptocurrency, the latest 50 decisions, and whether each node is guarded
+      operationId: getAdminSecurityMining
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MiningReport'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/security/mining/summary:
+    get:
+      x-features:
+      - security
+      tags:
+      - Admin security
+      summary: How many cases wait for a decision
+      operationId: getAdminSecurityMiningSummary
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      count:
+                        type: integer
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/security/mining/{id}/suspend:
+    post:
+      x-features:
+      - security
+      tags:
+      - Admin security
+      summary: Suspend the service of a case
+      description: 'Runs in the background. The case closes once the service is stopped. Errors: already_decided, invalid_state (409).'
+      operationId: postAdminSecurityMiningSuspend
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: The case as it is now
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MiningCase'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/security/mining/{id}/safe:
+    post:
+      x-features:
+      - security
+      tags:
+      - Admin security
+      summary: Close a case as harmless
+      description: 'The same signals open no new case for 30 days. Errors: already_decided (409).'
+      operationId: postAdminSecurityMiningSafe
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: The case as it is now
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MiningCase'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/security/mining/{id}/restore:
+    post:
+      x-features:
+      - security
+      tags:
+      - Admin security
+      summary: Bring back a service that was suspended for mining
+      description: 'Runs in the background. Errors: invalid_state, renewal_unpaid (409).'
+      operationId: postAdminSecurityMiningRestore
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: The case as it is now
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MiningCase'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/monitoring/incidents:
     get:
       x-features:
@@ -4835,6 +4984,103 @@ components:
         ram_limit_mb:
           type: number
           description: 0 while the service is stopped.
+    MiningCase:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        deployment_id:
+          type: integer
+          format: int64
+        level:
+          type: string
+          enum: [suspected, certain]
+          description: certain when a known miner or pool was seen, suspected when the service only behaves like one.
+        signals:
+          type: array
+          items:
+            type: object
+            properties:
+              kind:
+                type: string
+                enum: [process, command, setting, program, pool, port, cpu]
+              detail:
+                type: string
+                description: What was seen. It can hold text the client chose.
+              count:
+                type: integer
+                description: Refused connections of a pool or port, percentage of a cpu signal, otherwise 0.
+        status:
+          type: string
+          enum: [open, suspended, safe]
+        detected_at:
+          type: integer
+          format: int64
+        last_seen_at:
+          type: integer
+          format: int64
+        resolved_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        resolved_by_name:
+          type:
+          - string
+          - 'null'
+        site_name:
+          type: string
+        template_type:
+          type: string
+        repo_or_image:
+          type: string
+        deployment_status:
+          type: string
+        still_suspended:
+          type: boolean
+          description: false once staff brought the service back.
+        user_id:
+          type: integer
+          format: int64
+        user_name:
+          type: string
+        user_email:
+          type: string
+        node_name:
+          type:
+          - string
+          - 'null'
+    MiningReport:
+      type: object
+      properties:
+        open:
+          type: array
+          items:
+            $ref: '#/components/schemas/MiningCase'
+        resolved:
+          type: array
+          items:
+            $ref: '#/components/schemas/MiningCase'
+        nodes:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+                format: int64
+              name:
+                type: string
+              scanned_at:
+                type:
+                - integer
+                - 'null'
+                format: int64
+                description: The last complete scan since the API started.
+              problem:
+                type: string
+                description: Why the last scan was not complete, otherwise empty.
     Incident:
       type: object
       properties:
@@ -5076,6 +5322,7 @@ components:
       - nodes
       - monitoring
       - deployments
+      - security
       - backups
       - orders
       - customers
@@ -6105,6 +6352,9 @@ components:
         suspended_unpaid:
           type: boolean
           description: True while suspended for a missed renewal. Paying it brings the service back by itself.
+        suspended_mining:
+          type: boolean
+          description: True while suspended by staff for mining cryptocurrency. Only staff brings the service back.
         renewal:
           description: Null until the service has been delivered.
           anyOf:
@@ -6149,6 +6399,7 @@ components:
       - dns_records
       - database
       - suspended_unpaid
+      - suspended_mining
       - renewal
       - deployed_at
       - expires_at
