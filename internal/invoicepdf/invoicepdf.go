@@ -264,6 +264,9 @@ func (s sheet) items(y float64, d Data) float64 {
 	if inv.BillingCycle == domain.CycleYearly {
 		period = "1 tahun"
 	}
+	if inv.UpgradeOf != nil {
+		period = "Sisa masa aktif"
+	}
 	s.font("", 9.5, ink)
 	s.at(periodX, y, 30, 5, period, "L")
 	s.at(right-40, y, 40, 5, format.Rupiah(inv.SubtotalIDR), "R")

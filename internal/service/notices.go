@@ -25,14 +25,20 @@ func (m *Mail) orderPlaced(ctx context.Context, tx *repository.Store, inv domain
 	if err != nil {
 		return err
 	}
+	line, note := "Pesanan Anda sudah kami terima. Layanan mulai disiapkan otomatis begitu pembayaran masuk.",
+		"Pesanan yang tidak dibayar sampai batas waktu akan dibatalkan otomatis."
+	if inv.UpgradeOf != nil {
+		line = "Tagihan upgrade Anda sudah siap. Paket baru dipasang otomatis begitu pembayaran masuk."
+		note = "Kalau tidak dibayar sampai batas waktu, upgrade dibatalkan otomatis dan layanan Anda tetap berjalan dengan paket sekarang."
+	}
 	return m.Queue(ctx, tx, Email{To: u.Email, Key: fmt.Sprintf("order-placed:%d", inv.ID),
 		ValidFor: time.Until(time.UnixMilli(inv.DueAt)), Message: mail.Message{
 			Subject: "Tagihan " + inv.InvoiceNumber + " menunggu pembayaran", Greeting: u.Name,
-			Lines: []string{"Pesanan Anda sudah kami terima. Layanan mulai disiapkan otomatis begitu pembayaran masuk."},
+			Lines: []string{line},
 			Facts: []mail.Fact{{Label: "Nomor tagihan", Value: inv.InvoiceNumber}, {Label: "Pesanan", Value: inv.Description},
 				{Label: "Total", Value: format.Rupiah(inv.AmountIDR)}, {Label: "Bayar sebelum", Value: format.DateTime(inv.DueAt)}},
 			Button: &mail.Button{Label: "Lihat dan bayar tagihan", URL: m.Link(invoicePath(inv))},
-			Notes:  []string{"Pesanan yang tidak dibayar sampai batas waktu akan dibatalkan otomatis."},
+			Notes:  []string{note},
 		}})
 }
 
@@ -57,6 +63,12 @@ func (m *Mail) paymentReceived(ctx context.Context, tx *repository.Store, inv do
 		message.Facts = append(message.Facts, mail.Fact{Label: "Masa layanan", Value: format.Date(*inv.PeriodStart) + " sampai " + format.Date(*inv.PeriodEnd)})
 	}
 	switch {
+	case inv.UpgradeOf != nil && !tooLate:
+		message.Lines = []string{"Terima kasih, pembayaran upgrade Anda sudah kami terima. Paket baru sedang dipasang, dan layanan bisa terputus sebentar."}
+	case inv.UpgradeOf != nil:
+		message.Lines = []string{"Pembayaran Anda sudah kami terima, tetapi upgrade ini sudah tidak berlaku karena paket atau masa aktif layanannya berubah. Layanan Anda tetap berjalan dengan paket sekarang.",
+			"Hubungi kami lewat tiket bantuan, supaya kami bisa mengembalikan dana Anda."}
+		message.Button = &mail.Button{Label: "Buat tiket bantuan", URL: m.Link("/dashboard/support/new")}
 	case inv.RenewalOf != nil && !tooLate:
 		message.Lines = []string{"Terima kasih, pembayaran perpanjangan Anda sudah kami terima. Kalau layanannya sempat ditangguhkan, layanan aktif lagi otomatis dalam beberapa menit."}
 	case provider == "voucher":

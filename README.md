@@ -87,12 +87,24 @@ Every 5 minutes the API moves each service along. `internal/domain/renewal.go` h
 | 3 days after | the service is suspended; its data stays |
 | 30 days after | the invoice expires; the client can ask for a new one from the service page |
 
-- **Price.** A renewal costs what the order cost before its voucher. Changing a package's price only affects new orders.
+- **Price.** A renewal costs what the order cost before its voucher, or what its bigger package costs after an upgrade. `order_items` holds these prices. Changing a package's price only affects new orders and upgrades.
 - **Term.** Paying before the suspension continues the old term, so no days are lost or given away. Paying after it starts a term at that moment.
 - **Coming back.** Payment lifts the suspension by itself, but never one by an admin (`suspended_unpaid` tells them apart). An admin who confirms a bank transfer marks the invoice as paid.
 - **One invoice per order.** A bundle, or a backend ordered with its database, is renewed as a whole. A database added later has its own term and invoice. If only that one is unpaid, the backend keeps running and the database becomes read-only.
 - **Always a warning first.** Nothing is suspended unless a renewal invoice was due at least 3 days earlier, and an invoice is due no sooner than 3 days after it was created. This also covers services from before renewals existed.
 - **Cancelling** a renewal invoice does not make the service free: it is suspended when the grace period ends.
+
+## Upgrades
+
+Clients move a service to a bigger package of the same product on the service page (`GET` and `POST /api/v1/deployments/{id}/upgrade`, and `.../database/upgrade`). The rules are in `internal/domain/upgrade.go` and `internal/service/upgrades.go`:
+
+- **What counts as bigger.** An active package that costs more than the client pays now, with no limit lower and at least one higher. Smaller packages are not offered, because the data may not fit.
+- **Price.** The difference per term, for the days that are left, and at least Rp10,000 (`domain.MinPaymentIDR`). The end of the term and the billing cycle stay. Vouchers do not apply. The new package has today's price, and the next renewals cost that too.
+- **Paying.** The invoice is open for 24 hours, and nothing changes until it is paid. Choosing another size replaces it. Then the service is deployed again, which interrupts it briefly. A service that is suspended or busy at that moment gets its new size afterwards (`deployments.resized_from`).
+- **Renewal first.** From the moment a renewal is due to be invoiced, or while one is open, the renewal has to be paid before an upgrade. A new renewal closes an open upgrade. So the two invoices never carry prices that contradict each other.
+- **Parts of an order.** A backend and its database are upgraded separately, also when they were ordered together. A bundle is upgraded as a whole.
+- **Servers.** The service stays on its node when the node has enough CPU, memory and disk for it. If not, or if the bigger package has another node tag, it moves like in a migration, with its database. A size that no node can take cannot be ordered. How many services share a node is still up to `max_deployments`, so watch the load in monitoring.
+- **Late money.** A payment for an upgrade that no longer fits, because it was replaced or the term changed, is logged for staff and has to be refunded.
 
 ## Invoices and payment history
 
@@ -200,7 +212,7 @@ Superadmins manage discount codes at `/admin/vouchers`. A voucher takes off a pe
 - Revenue is what clients paid after vouchers, on the day the payment arrived. Days and months are WIB.
 - The current period ends now, so the previous one stops at the same time of its last day or month.
 - An invoice has no lines, so revenue is split by what the order contained. A backend ordered with a database is a kind of its own.
-- `monthly_value_idr` is the list price of everything that runs. It is not income: a client may not renew. Renewals count as revenue of the product they renew, but not as placed orders.
+- `monthly_value_idr` is the list price of everything that runs. It is not income: a client may not renew. Renewals and upgrades count as revenue of the product they belong to, but not as placed orders.
 
 ## Support tickets
 
@@ -373,7 +385,7 @@ Keep in mind:
 - **Builds run on the node that serves clients**, with at most half of its CPU and memory each.
 - **The disk space of a container is not limited.**
 - **Git and Docker sources must be public.** Private code can be uploaded as a ZIP.
-- **Sizes cannot be changed** after ordering, and databases are not sold without a backend.
+- **Packages can only get bigger**, and keep their billing cycle. Databases are not sold without a backend.
 - **No image uploads.** Photos in page templates are links to images hosted elsewhere.
 - **Backups cover client databases only**, not the API's own MySQL (see *Database backups*).
 - **No activity log** of what each admin changed.

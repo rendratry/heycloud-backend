@@ -95,6 +95,11 @@ func (s *Store) DeploymentsByInvoice(ctx context.Context, invoiceID int64) (out 
 	return out, s.list(ctx, &out, `SELECT * FROM deployments WHERE invoice_id = ? ORDER BY id FOR UPDATE`, invoiceID)
 }
 
+// DeploymentsOfOrder is DeploymentsByInvoice without the lock.
+func (s *Store) DeploymentsOfOrder(ctx context.Context, invoiceID int64) (out []domain.Deployment, err error) {
+	return out, s.list(ctx, &out, `SELECT * FROM deployments WHERE invoice_id = ? ORDER BY id`, invoiceID)
+}
+
 // SaveApp stores where a client's application comes from and its settings.
 func (s *Store) SaveApp(ctx context.Context, d domain.Deployment) error {
 	_, err := s.exec(ctx, `UPDATE deployments SET template_type = ?, repo_or_image = ?, upload_id = ?, container_port = ?, encrypted_env = ?, updated_at = ?
@@ -225,9 +230,11 @@ func (s *Store) QueuedDeployments(ctx context.Context) (ids []int64, err error) 
 	return ids, s.list(ctx, &ids, `SELECT id FROM deployments WHERE status = 'queued' ORDER BY updated_at LIMIT 100`)
 }
 
-// RequeueInterrupted recovers work a previous process did not finish.
+// RequeueInterrupted recovers work a previous process did not finish, also an
+// upgrade that was paid but not deployed.
 func (s *Store) RequeueInterrupted(ctx context.Context) (int64, error) {
-	return s.exec(ctx, `UPDATE deployments SET status = 'queued', updated_at = ? WHERE status = 'provisioning'`, Now())
+	return s.exec(ctx, `UPDATE deployments SET status = 'queued', updated_at = ?
+		WHERE status = 'provisioning' OR status = 'active' AND resized_from IS NOT NULL`, Now())
 }
 
 func (s *Store) AwaitingSSL(ctx context.Context) ([]DeploymentRow, error) {

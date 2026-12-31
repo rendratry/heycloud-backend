@@ -262,6 +262,10 @@ func (a *API) renewals(ctx context.Context, orderIDs []int64) (func(orderID int6
 	if err != nil {
 		return nil, err
 	}
+	items, err := a.Store.OrderItems(ctx, orderIDs...)
+	if err != nil {
+		return nil, err
+	}
 	unpaid, err := a.Store.UnpaidRenewals(ctx, orderIDs)
 	return func(orderID int64, expiresAt *int64) *renewalView {
 		i := slices.IndexFunc(orders, func(o domain.Invoice) bool { return o.ID == orderID })
@@ -269,7 +273,8 @@ func (a *API) renewals(ctx context.Context, orderIDs []int64) (func(orderID int6
 			return nil
 		}
 		o := orders[i]
-		v := &renewalView{Description: o.Description, AmountIDR: o.SubtotalIDR, BillingCycle: o.BillingCycle}
+		v := &renewalView{BillingCycle: o.BillingCycle}
+		v.Description, v.AmountIDR = service.Recurring(items[orderID])
 		for _, r := range unpaid {
 			if *r.RenewalOf != orderID || r.PeriodStart == nil || *r.PeriodStart != *expiresAt {
 				continue
@@ -528,6 +533,42 @@ func (a *API) renew(find func(*http.Request) (repository.DeploymentRow, error), 
 			return domain.E(domain.KindConflict, "not_renewable", "this deployment has no order")
 		}
 		inv, err := a.Billing.Renew(r.Context(), *order)
+		if err != nil {
+			return err
+		}
+		return ok(w, http.StatusOK, inv)
+	}
+}
+
+// --- Upgrades --------------------------------------------------------------
+
+func (a *API) upgrades(database bool) endpoint {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		d, err := a.ownDeployment(r)
+		if err != nil {
+			return err
+		}
+		u, err := a.Billing.Upgrades(r.Context(), d.Deployment, database)
+		if err != nil {
+			return err
+		}
+		return ok(w, http.StatusOK, u)
+	}
+}
+
+func (a *API) upgrade(database bool) endpoint {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		d, err := a.ownDeployment(r)
+		if err != nil {
+			return err
+		}
+		in, err := decode[struct {
+			PackageID int64 `json:"package_id" validate:"required"`
+		}](w, r)
+		if err != nil {
+			return err
+		}
+		inv, err := a.Billing.Upgrade(r.Context(), d.Deployment, database, in.PackageID)
 		if err != nil {
 			return err
 		}

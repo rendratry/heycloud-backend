@@ -8,7 +8,7 @@ import (
 func TestVoucherDiscount(t *testing.T) {
 	ptr := func(n int64) *int64 { return &n }
 	yearly := CycleYearly
-	lines := []OrderLine{{ProductBackend, "Backend", 79_000}, {ProductDatabase, "Database", 49_000}}
+	lines := []OrderLine{{Product: ProductBackend, Name: "Backend", PriceIDR: 79_000}, {Product: ProductDatabase, Name: "Database", PriceIDR: 49_000}}
 	for name, c := range map[string]struct {
 		v    Voucher
 		want int64

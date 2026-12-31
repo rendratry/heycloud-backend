@@ -187,9 +187,11 @@ const (
 )
 
 type Deployment struct {
-	ID             int64   `db:"id"`
-	UserID         int64   `db:"user_id"`
-	PackageID      int64   `db:"package_id"`
+	ID        int64 `db:"id"`
+	UserID    int64 `db:"user_id"`
+	PackageID int64 `db:"package_id"`
+	// ResizedFrom is the package that still runs while an upgrade is not deployed.
+	ResizedFrom    *int64  `db:"resized_from"`
 	InvoiceID      *int64  `db:"invoice_id"` // the order that pays for it
 	NodeID         *int64  `db:"vps_node_id"`
 	PreviousNodeID *int64  `db:"previous_node_id"`
@@ -344,7 +346,9 @@ type Invoice struct {
 	UserID        int64  `db:"user_id" json:"user_id"`
 	DeploymentID  int64  `db:"deployment_id" json:"deployment_id"`
 	// RenewalOf is the order whose services get another term. Nil on orders.
-	RenewalOf    *int64  `db:"renewal_of" json:"renewal_of"`
+	RenewalOf *int64 `db:"renewal_of" json:"renewal_of"`
+	// UpgradeOf is the order whose services get a bigger package.
+	UpgradeOf    *int64  `db:"upgrade_of" json:"upgrade_of"`
 	Description  string  `db:"description" json:"description"`
 	SubtotalIDR  int64   `db:"subtotal_idr" json:"subtotal_idr"`
 	DiscountIDR  int64   `db:"discount_idr" json:"discount_idr"`

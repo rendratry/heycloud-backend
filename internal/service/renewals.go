@@ -36,8 +36,9 @@ func (b *Billing) issueRenewals(ctx context.Context) error {
 }
 
 // Renew returns the open renewal of an order, or creates one for the term after
-// the current one. The price is that of the order without its voucher, so a
-// later change to a package does not change what a client pays.
+// the current one. The price is that of the order without its voucher and with
+// its upgrades, so a later change to a package does not change what a client
+// pays.
 func (b *Billing) Renew(ctx context.Context, orderID int64) (domain.Invoice, error) {
 	var inv domain.Invoice
 	err := b.Store.InTx(ctx, func(tx *repository.Store) error {
@@ -49,7 +50,7 @@ func (b *Billing) Renew(ctx context.Context, orderID int64) (domain.Invoice, err
 		if err != nil {
 			return err
 		}
-		if term == nil || order.RenewalOf != nil {
+		if term == nil || order.RenewalOf != nil || order.UpgradeOf != nil {
 			return domain.E(domain.KindConflict, "not_renewable", "only a service that has been delivered can be renewed")
 		}
 		earlier, err := tx.UnpaidRenewals(ctx, []int64{orderID})
@@ -65,9 +66,14 @@ func (b *Billing) Renew(ctx context.Context, orderID int64) (domain.Invoice, err
 			}
 			cutOff = cutOff || r.PeriodStart != nil && *r.PeriodStart == *term && domain.NoticeAt(r.DueAt, now.UnixMilli()) == domain.NoticeCutOff
 		}
+		items, err := tx.OrderItems(ctx, orderID)
+		if err != nil {
+			return err
+		}
+		name, price := Recurring(items[orderID])
 		end := addMonths(time.UnixMilli(*term).In(wib), termMonths(order.BillingCycle)).UnixMilli()
 		inv = domain.Invoice{UserID: order.UserID, DeploymentID: order.DeploymentID, RenewalOf: &order.ID, BillingCycle: order.BillingCycle,
-			Description: shorten("Perpanjangan "+order.Description, 255), SubtotalIDR: order.SubtotalIDR, AmountIDR: order.SubtotalIDR,
+			Description: shorten("Perpanjangan "+name, 255), SubtotalIDR: price, AmountIDR: price,
 			PeriodStart: term, PeriodEnd: &end, Status: domain.InvoiceUnpaid,
 			DueAt: max(*term, now.Add(domain.RenewalMinNotice).UnixMilli())}
 		if cutOff {
@@ -75,6 +81,9 @@ func (b *Billing) Renew(ctx context.Context, orderID int64) (domain.Invoice, err
 			inv.Notice = domain.NoticeCutOff
 		}
 		if err := b.saveInvoice(ctx, tx, &inv); err != nil {
+			return err
+		}
+		if err := b.dropUpgrades(ctx, tx, order); err != nil {
 			return err
 		}
 		return tx.AddLog(ctx, &domain.DeploymentLog{DeploymentID: order.DeploymentID, Action: domain.ActionHealthCheck, Level: domain.LevelInfo,
@@ -88,7 +97,8 @@ func (b *Billing) Renew(ctx context.Context, orderID int64) (domain.Invoice, err
 // term starts now.
 func (b *Billing) settleRenewal(ctx context.Context, tx *repository.Store, inv domain.Invoice, provider, reference string, months int) error {
 	// The same lock as Renew takes.
-	if _, err := tx.LockInvoice(ctx, *inv.RenewalOf); err != nil {
+	order, err := tx.LockInvoice(ctx, *inv.RenewalOf)
+	if err != nil {
 		return err
 	}
 	now := time.Now()
@@ -125,6 +135,9 @@ func (b *Billing) settleRenewal(ctx context.Context, tx *repository.Store, inv d
 		return err
 	}
 	if _, err := tx.ExtendOrder(ctx, *inv.RenewalOf, end); err != nil {
+		return err
+	}
+	if err := b.dropUpgrades(ctx, tx, order); err != nil {
 		return err
 	}
 	inv.PeriodStart, inv.PeriodEnd = new(start.UnixMilli()), &end
