@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.site_name}}</title>
+<meta name="description" content="{{if .tagline}}{{.tagline}}{{else}}Website resmi {{.site_name}}{{end}}">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=Figtree:wght@400;500;600&display=swap">
+<style>
+:root{--ink:#10292a;--muted:#4c6162;--green:#0f4c4a;--line:#d5dfdd;--tint:#eaf1ef}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font:400 1.0625rem/1.65 Figtree,system-ui,sans-serif;color:var(--ink);background:#fff}
+h1,h2,h3,.brand{font-family:"Bricolage Grotesque",system-ui,sans-serif;line-height:1.1;margin:0;overflow-wrap:anywhere;text-wrap:balance}
+p{margin:0}
+a{color:inherit}
+.wrap{max-width:70rem;margin:0 auto;padding:0 1.5rem}
+.text{white-space:pre-line;overflow-wrap:anywhere}
+header .wrap{display:flex;align-items:center;justify-content:space-between;gap:1.5rem;padding-top:1.25rem;padding-bottom:1.25rem}
+.brand{font-size:1.25rem;font-weight:700}
+nav{display:flex;gap:1.75rem;font-weight:500}
+nav a{text-decoration:none}
+nav a:hover{text-decoration:underline;text-underline-offset:.3em}
+.button{display:inline-block;padding:.85rem 1.5rem;background:var(--green);color:#fff;text-decoration:none;font-weight:600;border-radius:4px}
+.button:hover{background:#0a3635}
+.hero{display:grid;gap:3rem;padding-top:4.5rem;padding-bottom:5rem;align-items:end}
+.hero h1{font-size:clamp(2.4rem,6vw,4.25rem);letter-spacing:-.025em}
+.hero .text{margin:1.5rem 0 2rem;color:var(--muted);font-size:1.2rem;max-width:36rem}
+.hero h1+.button{margin-top:2rem}
+.hero img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;display:block}
+section{padding:4.5rem 0;border-top:1px solid var(--line)}
+h2{font-size:clamp(1.75rem,3.5vw,2.5rem);letter-spacing:-.02em}
+.split{display:grid;gap:2rem}
+.services{margin:0;padding:0;list-style:none}
+.services li{padding:1.5rem 0;border-top:1px solid var(--line)}
+.services li:first-child{border-top:0;padding-top:0}
+.services h3{font-size:1.35rem;margin-bottom:.4rem}
+.services p{color:var(--muted);max-width:38rem}
+.about{background:var(--tint);border-top:0}
+.about .text{font-size:1.2rem;max-width:42rem}
+footer{background:var(--green);color:#fff;padding:4.5rem 0 2.5rem}
+.contact{display:grid;gap:2rem;margin:2.5rem 0 3.5rem}
+.contact h3{font:600 1rem/1.5 Figtree,system-ui,sans-serif;opacity:.75;margin-bottom:.25rem}
+footer .button{background:#fff;color:var(--green)}
+footer .button:hover{background:var(--tint)}
+@media(max-width:47.99rem){nav{display:none}}
+@media(min-width:48rem){
+.hero.photo{grid-template-columns:1.1fr 1fr;align-items:center}
+.hero:not(.photo) h1{max-width:17ch}
+.split{grid-template-columns:1fr 2fr}
+.contact{grid-template-columns:repeat(auto-fit,minmax(12rem,1fr))}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<span class="brand">{{.site_name}}</span>
+<nav aria-label="Utama">
+{{if .services}}<a href="#layanan">Layanan</a>{{end}}
+{{if .about}}<a href="#tentang">Tentang</a>{{end}}
+<a href="#kontak">Kontak</a>
+</nav>
+</div></header>
+<main>
+<div class="wrap hero{{if .photo_url}} photo{{end}}">
+<div>
+<h1>{{if .tagline}}{{.tagline}}{{else}}Selamat datang di {{.site_name}}{{end}}</h1>
+{{if .intro}}<p class="text">{{.intro}}</p>{{end}}
+{{if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}">Hubungi lewat WhatsApp</a>{{end}}
+</div>
+{{if .photo_url}}<img src="{{.photo_url}}" alt="{{.site_name}}">{{end}}
+</div>
+{{if .services}}<section id="layanan"><div class="wrap split">
+<h2>Layanan</h2>
+<ul class="services">
+{{range .services}}<li><h3>{{.title}}</h3>{{if .description}}<p class="text">{{.description}}</p>{{end}}</li>
+{{end}}</ul>
+</div></section>{{end}}
+{{if .about}}<section id="tentang" class="about"><div class="wrap split">
+<h2>Tentang kami</h2>
+<p class="text">{{.about}}</p>
+</div></section>{{end}}
+</main>
+<footer id="kontak"><div class="wrap">
+<h2>Hubungi {{.site_name}}</h2>
+{{if or .address .hours .email .instagram_url}}<div class="contact">
+{{if .address}}<div><h3>Alamat</h3><p class="text">{{.address}}</p>{{if .maps_url}}<a href="{{.maps_url}}" target="_blank" rel="noopener">Buka di Google Maps</a>{{end}}</div>{{end}}
+{{if .hours}}<div><h3>Jam buka</h3><p class="text">{{.hours}}</p></div>{{end}}
+{{if .email}}<div><h3>Email</h3><a href="mailto:{{.email}}">{{.email}}</a></div>{{end}}
+{{if .instagram_url}}<div><h3>Media sosial</h3><a href="{{.instagram_url}}" target="_blank" rel="noopener">Instagram</a></div>{{end}}
+</div>{{else}}<br>{{end}}
+{{if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}">Kirim pesan WhatsApp</a>{{end}}
+</div></footer>
+</body>
+</html>

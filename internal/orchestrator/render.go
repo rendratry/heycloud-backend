@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	htmltemplate "html/template"
 	"text/template"
 
 	"github.com/rendratry/heycloud-backend/deploy/templates"
@@ -18,10 +17,7 @@ var funcs = template.FuncMap{
 	},
 }
 
-var (
-	configTemplates = template.Must(template.New("").Funcs(funcs).ParseFS(templates.FS, "*.tmpl"))
-	pageTemplates   = htmltemplate.Must(htmltemplate.ParseFS(templates.FS, "*.html"))
-)
+var configTemplates = template.Must(template.New("").Funcs(funcs).ParseFS(templates.FS, "*.tmpl"))
 
 const (
 	staticImage = "nginx:alpine"
@@ -66,14 +62,4 @@ func renderSiteCaddy(s Site, suspended bool) (string, error) {
 	return renderConfig("site.caddy.tmpl", map[string]any{
 		"ID": s.DeploymentID, "Hosts": s.Hosts, "Port": s.port(), "Suspended": suspended,
 	})
-}
-
-// renderPage returns "" for templates whose content comes from elsewhere.
-func renderPage(s Site) (string, error) {
-	if s.Template != "company_profile" && s.Template != "product_catalog" {
-		return "", nil
-	}
-	var b bytes.Buffer
-	err := pageTemplates.ExecuteTemplate(&b, s.Template+".html", s)
-	return b.String(), err
 }

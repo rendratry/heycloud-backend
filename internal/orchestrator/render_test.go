@@ -7,8 +7,8 @@ import (
 )
 
 func TestRenderedFiles(t *testing.T) {
-	s := Site{DeploymentID: 42, Name: `<script>alert("x")</script>`, Hosts: []string{"toko.id", "toko.heycloud.id"},
-		Template: "company_profile", WhatsApp: "628123456789", RAMMB: 256, CPU: 0.5}
+	s := Site{DeploymentID: 42, Hosts: []string{"toko.id", "toko.heycloud.id"},
+		Template: "page", RAMMB: 256, CPU: 0.5}
 	compose, err := renderCompose(s)
 	if err != nil || !strings.Contains(compose, "mem_limit: 256m") || !strings.Contains(compose, `image: "nginx:alpine"`) {
 		t.Fatalf("%v\n%s", err, compose)
@@ -20,10 +20,6 @@ func TestRenderedFiles(t *testing.T) {
 	conf, _ = renderSiteCaddy(s, true)
 	if strings.Contains(conf, "reverse_proxy") || !strings.Contains(conf, "503") {
 		t.Fatalf("a suspended site must not be proxied:\n%s", conf)
-	}
-	html, err := renderPage(s)
-	if err != nil || strings.Contains(html, "<script>") || !strings.Contains(html, "wa.me/628123456789") {
-		t.Fatalf("%v\n%s", err, html)
 	}
 }
 

@@ -32,8 +32,10 @@ type Site struct {
 	RepoOrImage  string
 	Port         int
 	WhatsApp     string
-	RAMMB        int
-	CPU          float64
+	// Page is the rendered index.html, empty when content comes from elsewhere.
+	Page  string
+	RAMMB int
+	CPU   float64
 }
 
 type NodeSpecs struct {

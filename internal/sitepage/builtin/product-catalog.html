@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.site_name}}</title>
+<meta name="description" content="{{if .tagline}}{{.tagline}}{{else}}Katalog produk {{.site_name}}{{end}}">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700;800&display=swap">
+<style>
+:root{--ink:#1c1d3a;--muted:#5b5c76;--indigo:#2b2f86;--line:#dcdde8;--page:#f3f3f8}
+*{box-sizing:border-box}
+body{margin:0;font:400 1rem/1.6 Onest,system-ui,sans-serif;color:var(--ink);background:var(--page)}
+h1,h2,h3,p{margin:0;overflow-wrap:anywhere}
+.wrap{max-width:76rem;margin:0 auto;padding:0 1.25rem}
+.text{white-space:pre-line;overflow-wrap:anywhere}
+.announcement{background:var(--indigo);color:#fff;text-align:center;padding:.6rem 1.25rem;font-size:.95rem;font-weight:500}
+header{background:#fff;border-bottom:1px solid var(--line)}
+header .wrap{padding-top:2.5rem;padding-bottom:2.5rem}
+h1{font-size:clamp(2rem,5vw,3.25rem);font-weight:800;letter-spacing:-.035em;line-height:1.1}
+header p{margin-top:.6rem;color:var(--muted);font-size:1.15rem}
+.grid{display:grid;gap:1rem;padding:2rem 0 4rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,20rem),1fr))}
+.product{display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.product img{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:var(--page)}
+.body{display:flex;flex-direction:column;flex:1;padding:1.25rem}
+.product h3{font-size:1.15rem;font-weight:700;line-height:1.3}
+.price{font-size:1.35rem;font-weight:800;letter-spacing:-.02em;color:var(--indigo);margin-top:.25rem}
+.product .text{color:var(--muted);margin-top:.6rem;font-size:.95rem}
+.order{margin-top:auto;padding-top:1.25rem}
+.button{display:block;text-align:center;padding:.75rem 1rem;border-radius:7px;background:#0b7a4b;color:#fff;font-weight:600;text-decoration:none}
+.button:hover{background:#086139}
+.empty{background:#fff;border:1px solid var(--line);border-radius:10px;padding:2.5rem 1.5rem;margin:2rem 0 4rem}
+.empty p{color:var(--muted);margin:.5rem 0 1.5rem}
+.empty .button{display:inline-block}
+footer{background:#fff;border-top:1px solid var(--line);padding:3.5rem 0}
+footer .wrap{display:grid;gap:2.5rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))}
+h2{font-size:1.15rem;font-weight:700;margin-bottom:.5rem}
+footer .text{color:var(--muted);max-width:38rem}
+footer a:not(.button){display:block;color:var(--indigo);font-weight:600;padding:.25rem 0}
+a:focus-visible{outline:3px solid #f0a400;outline-offset:2px}
+</style>
+</head>
+<body>
+{{if .announcement}}<p class="announcement">{{.announcement}}</p>{{end}}
+<header><div class="wrap">
+<h1>{{.site_name}}</h1>
+{{if .tagline}}<p>{{.tagline}}</p>{{end}}
+</div></header>
+<main class="wrap">
+{{if .products}}<div class="grid">
+{{range .products}}<article class="product">
+{{if .photo_url}}<img src="{{.photo_url}}" alt="{{.name}}" loading="lazy">{{end}}
+<div class="body">
+<h3>{{.name}}</h3>
+{{if .price}}<p class="price">{{.price}}</p>{{end}}
+{{if .description}}<p class="text">{{.description}}</p>{{end}}
+{{if $.whatsapp}}<div class="order"><a class="button" href="https://wa.me/{{$.whatsapp}}?text=Halo%20{{$.site_name}}%2C%20saya%20mau%20pesan%20{{.name}}." aria-label="Pesan {{.name}} lewat WhatsApp">Pesan</a></div>{{end}}
+</div>
+</article>
+{{end}}</div>
+{{else}}<div class="empty">
+<h2>Daftar produk sedang disiapkan</h2>
+<p>Tanyakan stok dan harga terbaru langsung kepada kami.</p>
+{{if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}">Tanya lewat WhatsApp</a>{{end}}
+</div>{{end}}
+</main>
+{{if or .how_to_order .address .marketplace_url .instagram_url}}<footer><div class="wrap">
+{{if .how_to_order}}<div><h2>Cara pesan</h2><p class="text">{{.how_to_order}}</p></div>{{end}}
+{{if .address}}<div><h2>Alamat toko</h2><p class="text">{{.address}}</p></div>{{end}}
+{{if or .marketplace_url .instagram_url}}<div><h2>Temukan kami</h2>
+{{if .marketplace_url}}<a href="{{.marketplace_url}}" target="_blank" rel="noopener">Toko di marketplace</a>{{end}}
+{{if .instagram_url}}<a href="{{.instagram_url}}" target="_blank" rel="noopener">Instagram</a>{{end}}
+</div>{{end}}
+</div></footer>{{end}}
+</body>
+</html>

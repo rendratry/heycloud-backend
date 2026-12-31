@@ -209,10 +209,6 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 	if err != nil {
 		return err
 	}
-	page, err := renderPage(s)
-	if err != nil {
-		return err
-	}
 	caddyfile, err := renderConfig("Caddyfile.tmpl", map[string]any{"Email": e.ACMEEmail})
 	if err != nil {
 		return err
@@ -227,8 +223,8 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 	log("info", "Menyiapkan berkas website", true)
 	dir := siteDir(s)
 	files := [][2]string{{nodeRoot + "/caddy/Caddyfile", caddyfile}, {dir + "/compose.yml", compose}}
-	if page != "" {
-		files = append(files, [2]string{dir + "/public/index.html", page})
+	if s.Page != "" {
+		files = append(files, [2]string{dir + "/public/index.html", s.Page})
 	}
 	for _, f := range files {
 		if err := c.upload(ctx, f[0], f[1]); err != nil {

@@ -25,6 +25,7 @@ type API struct {
 	Nodes       *service.Nodes
 	Deployments *service.Deployments
 	Billing     *service.Billing
+	Templates   *service.Templates
 	Registrar   registrar.Registrar
 	// Mock is set only while the mock payment gateway is in use.
 	Mock *payment.MockGateway
@@ -71,6 +72,8 @@ func (a *API) Routes() (http.Handler, error) {
 
 	r.Route("/api/v1", func(r chi.Router) {
 		get(r, "/packages", a.listPackages)
+		get(r, "/templates", a.listTemplates)
+		get(r, "/templates/{id}/preview", a.previewTemplate)
 		r.Group(func(r chi.Router) {
 			r.Use(limit(60, time.Minute))
 			get(r, "/domains/check", a.checkDomain)
@@ -91,6 +94,8 @@ func (a *API) Routes() (http.Handler, error) {
 			get(r, "/deployments/{id}", a.getDeployment)
 			r.Method(http.MethodPatch, "/deployments/{id}", endpoint(a.updateDeployment))
 			get(r, "/deployments/{id}/logs", a.deploymentLogs)
+			get(r, "/deployments/{id}/content", a.getContent)
+			r.Method(http.MethodPut, "/deployments/{id}/content", endpoint(a.updateContent))
 			get(r, "/invoices", a.listInvoices)
 			get(r, "/invoices/{id}", a.getInvoice)
 			post(r, "/invoices/{id}/pay", a.payInvoice)
@@ -121,6 +126,13 @@ func (a *API) Routes() (http.Handler, error) {
 				get(r, "/packages", a.adminListPackages)
 				post(r, "/packages", a.adminCreatePackage)
 				r.Method(http.MethodPut, "/packages/{id}", endpoint(a.adminUpdatePackage))
+
+				get(r, "/templates", a.adminListTemplates)
+				post(r, "/templates", a.adminCreateTemplate)
+				post(r, "/templates/preview", a.adminPreviewTemplate)
+				get(r, "/templates/{id}", a.adminGetTemplate)
+				r.Method(http.MethodPut, "/templates/{id}", endpoint(a.adminUpdateTemplate))
+				r.Method(http.MethodDelete, "/templates/{id}", endpoint(a.adminDeleteTemplate))
 
 				get(r, "/invoices", a.adminListInvoices)
 				post(r, "/invoices/{id}/mark-paid", a.adminMarkPaid)

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"log/slog"
 	"regexp"
 	"slices"
@@ -37,7 +39,8 @@ type OrderInput struct {
 	SiteName      string `json:"site_name" validate:"required,min=2,max=120"`
 	Subdomain     string `json:"subdomain" validate:"max=63"`
 	CustomDomain  string `json:"custom_domain" validate:"max=253"`
-	TemplateType  string `json:"template_type" validate:"required,oneof=company_profile product_catalog static_site docker_app"`
+	TemplateType  string `json:"template_type" validate:"required,oneof=page static_site docker_app"`
+	TemplateID    int64  `json:"template_id"`
 	RepoOrImage   string `json:"repo_or_image" validate:"max=300"`
 	ContainerPort int    `json:"container_port" validate:"omitempty,gte=1,lte=65535"`
 }
@@ -94,6 +97,15 @@ func (b *Billing) newDeployment(ctx context.Context, userID int64, in OrderInput
 	}
 	in.RepoOrImage = strings.TrimSpace(in.RepoOrImage)
 	switch in.TemplateType {
+	case domain.TemplatePage:
+		t, err := b.Store.SiteTemplateByID(ctx, in.TemplateID)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && !t.IsActive {
+			return nil, domain.E(domain.KindConflict, "template_unavailable", "template_id is not an available template")
+		}
+		if err != nil {
+			return nil, err
+		}
+		d.TemplateID = &t.ID
 	case domain.TemplateDockerApp:
 		if !imagePattern.MatchString(in.RepoOrImage) {
 			return nil, domain.E(domain.KindInvalid, "invalid_image", "repo_or_image must be a public Docker image such as nginx:alpine")

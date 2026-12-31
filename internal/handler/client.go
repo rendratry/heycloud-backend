@@ -146,6 +146,8 @@ type deploymentView struct {
 	Subdomain     *string                 `json:"subdomain"`
 	CustomDomain  *string                 `json:"custom_domain"`
 	TemplateType  string                  `json:"template_type"`
+	TemplateID    *int64                  `json:"template_id"`
+	TemplateName  *string                 `json:"template_name"`
 	RepoOrImage   string                  `json:"repo_or_image"`
 	ContainerPort int                     `json:"container_port"`
 	Status        domain.DeploymentStatus `json:"status"`
@@ -161,7 +163,7 @@ type deploymentView struct {
 
 func (a *API) view(d repository.DeploymentRow) deploymentView {
 	v := deploymentView{ID: d.ID, PackageID: d.PackageID, PackageName: d.PackageName, SiteName: d.SiteName, Subdomain: d.Subdomain,
-		CustomDomain: d.CustomDomain, TemplateType: d.TemplateType, RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort,
+		CustomDomain: d.CustomDomain, TemplateType: d.TemplateType, TemplateID: d.TemplateID, TemplateName: d.TemplateName, RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort,
 		Status: d.Status, SSLStatus: d.SSLStatus, DNSRecords: []dnsRecord{}, DeployedAt: d.DeployedAt, ExpiresAt: d.ExpiresAt,
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 	if hosts := service.Hosts(d.Deployment, a.Config.SitesDomain); len(hosts) > 0 && d.DeployedAt != nil {

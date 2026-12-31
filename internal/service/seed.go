@@ -10,6 +10,7 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/crypto"
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/repository"
+	"github.com/rendratry/heycloud-backend/internal/sitepage"
 )
 
 // Seed is safe to run on every startup: each group is only created while its
@@ -19,6 +20,9 @@ func Seed(ctx context.Context, cfg *config.Config, store *repository.Store, ciph
 		return err
 	}
 	if err := seedPackages(ctx, store); err != nil {
+		return err
+	}
+	if err := seedSiteTemplates(ctx, store); err != nil {
 		return err
 	}
 	// Sample nodes have fake addresses, so they only exist in mock mode.
@@ -87,6 +91,29 @@ func seedPackages(ctx context.Context, store *repository.Store) error {
 	}
 	slog.Info("default packages created")
 	return nil
+}
+
+func seedSiteTemplates(ctx context.Context, store *repository.Store) error {
+	existing, err := store.SiteTemplates(ctx, false)
+	if err != nil || len(existing) > 0 {
+		return err
+	}
+	builtin, err := sitepage.Builtin()
+	if err != nil {
+		return err
+	}
+	err = store.InTx(ctx, func(tx *repository.Store) error {
+		for i := range builtin {
+			if err := tx.CreateSiteTemplate(ctx, &builtin[i]); err != nil {
+				return err
+			}
+		}
+		return tx.AdoptLegacyPages(ctx, builtin[0].ID, builtin[1].ID)
+	})
+	if err == nil {
+		slog.Info("default site templates created")
+	}
+	return err
 }
 
 func seedMockNodes(ctx context.Context, store *repository.Store, cipher *crypto.Cipher) error {

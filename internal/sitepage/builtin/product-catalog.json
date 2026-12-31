@@ -1,0 +1,37 @@
+{
+  "name": "Katalog Produk + WhatsApp",
+  "description": "Daftar produk lengkap dengan harga. Tombol pesan membuka WhatsApp dengan nama produk yang sudah terisi.",
+  "fields": [
+    { "key": "tagline", "label": "Kalimat pembuka", "hint": "Apa yang Anda jual.", "type": "text" },
+    { "key": "announcement", "label": "Pengumuman", "hint": "Tampil di bagian paling atas, misalnya info pengiriman atau libur.", "type": "text" },
+    {
+      "key": "products", "label": "Produk", "hint": "Produk tampil sesuai urutan di sini.", "type": "list",
+      "columns": [
+        { "key": "name", "label": "Nama produk", "hint": "", "type": "text" },
+        { "key": "price", "label": "Harga", "hint": "Misalnya Rp 85.000.", "type": "text" },
+        { "key": "description", "label": "Keterangan", "hint": "Ukuran, bahan, atau pilihan warna.", "type": "textarea" },
+        { "key": "photo_url", "label": "Tautan foto", "hint": "Alamat gambar yang diawali https://. Boleh dikosongkan.", "type": "url" }
+      ]
+    },
+    { "key": "how_to_order", "label": "Cara pesan dan pengiriman", "hint": "", "type": "textarea" },
+    { "key": "address", "label": "Alamat toko", "hint": "", "type": "textarea" },
+    { "key": "marketplace_url", "label": "Tautan toko marketplace", "hint": "Tokopedia, Shopee, atau lainnya.", "type": "url" },
+    { "key": "instagram_url", "label": "Tautan Instagram", "hint": "Misalnya https://instagram.com/namausaha.", "type": "url" }
+  ],
+  "sample_name": "Tenun Lestari",
+  "sample": {
+    "tagline": "Kain dan tas tenun, langsung dari penenunnya",
+    "announcement": "Pesanan sebelum pukul 14.00 dikirim di hari yang sama",
+    "products": [
+      { "name": "Kain tenun ikat", "price": "Rp 385.000", "description": "Katun, 110 x 240 cm. Pewarna alami, tersedia warna indigo dan soga." },
+      { "name": "Tote bag tenun", "price": "Rp 145.000", "description": "38 x 40 cm, lapisan dalam kanvas, muat laptop 14 inci." },
+      { "name": "Pouch kecil", "price": "Rp 55.000", "description": "20 x 14 cm dengan ritsleting. Motif dikirim acak." },
+      { "name": "Selendang", "price": "Rp 175.000", "description": "Katun halus, 60 x 180 cm." },
+      { "name": "Taplak meja", "price": "Rp 260.000", "description": "Untuk meja enam kursi, 140 x 200 cm." },
+      { "name": "Sarung bantal", "price": "Rp 80.000", "description": "45 x 45 cm, tidak termasuk isi." }
+    ],
+    "how_to_order": "Pilih produk, lalu tekan tombol pesan. Kami cek stok dan ongkos kirim, kemudian mengirim nomor rekening lewat WhatsApp.\n\nPengiriman ke seluruh Indonesia dengan JNE atau J&T.",
+    "address": "Jl. Contoh No. 8\nYogyakarta",
+    "instagram_url": "https://instagram.com/"
+  }
+}
