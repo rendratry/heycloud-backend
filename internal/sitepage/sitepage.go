@@ -2,9 +2,11 @@
 package sitepage
 
 import (
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/url"
 	"regexp"
@@ -179,6 +181,14 @@ func validateFields(fields domain.TemplateFields, nested bool) error {
 
 func invalidField(format string, args ...any) error {
 	return domain.E(domain.KindInvalid, "invalid_template_field", format, args...)
+}
+
+// retiredCafe is the SHA-256 of the first café design, which was replaced.
+const retiredCafe = "725ac0946051c6f4e9b3b87732f8461e3c2a10c4d2374f74bd795ef5d4f1f9b1"
+
+// IsRetired reports a built-in page nobody has edited since it was replaced.
+func IsRetired(html string) bool {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(html))) == retiredCafe
 }
 
 //go:embed builtin
