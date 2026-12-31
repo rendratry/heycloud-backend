@@ -3,9 +3,13 @@ package orchestrator
 import (
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/rendratry/heycloud-backend/internal/domain"
 )
 
 // MockExecutor simulates provisioning so the full flow runs without a VPS.
@@ -73,6 +77,31 @@ func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFu
 		mockStep{fmt.Sprintf("[mock] container hc-site-%d started, %d MB RAM, %.2f CPU", s.DeploymentID, s.RAMMB, s.CPU), false},
 		mockStep{fmt.Sprintf("[mock] caddy reloaded for %v", s.Hosts), false},
 	)...)
+}
+
+func (m MockExecutor) Update(ctx context.Context, _ Target, s Site, log LogFunc) error {
+	steps := []mockStep{{"Menyiapkan versi baru", true}}
+	if source, _ := s.source(); source == "build" {
+		steps = append(steps, mockStep{s.building(), true})
+	}
+	return m.play(ctx, log, append(steps,
+		mockStep{fmt.Sprintf("[mock] container hc-site-%d-next started", s.DeploymentID), false},
+		mockStep{stepCheck, true}, mockStep{stepSwitch, true},
+		mockStep{fmt.Sprintf("[mock] container hc-site-%d replaced", s.DeploymentID), false})...)
+}
+
+// CheckUpdate finds a new version in every odd minute, to show both answers.
+func (m MockExecutor) CheckUpdate(ctx context.Context, _ Target, s Site) (Versions, error) {
+	version := func(n int64) string {
+		sum := sha256.Sum256(fmt.Appendf(nil, "%s %d", s.RepoOrImage, n))
+		if s.Template == domain.TemplateDockerApp {
+			return "sha256:" + hex.EncodeToString(sum[:])
+		}
+		return hex.EncodeToString(sum[:20])
+	}
+	minute := time.Now().Unix() / 60
+	v := Versions{Current: version(minute / 2), Latest: version((minute + 1) / 2)}
+	return v, m.play(ctx, func(string, string, bool) {}, mockStep{})
 }
 
 func (m MockExecutor) CheckDatabases(_ context.Context, _ Target, limits []DatabaseLimit) ([]DatabaseUsage, error) {

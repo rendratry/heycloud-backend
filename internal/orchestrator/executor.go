@@ -88,6 +88,13 @@ type NodeSpecs struct {
 	CaddyAvailable bool `json:"caddy_available"`
 }
 
+// Versions are commits of a Git repository or digests of a Docker image.
+type Versions struct {
+	// Current is empty when it is not known.
+	Current string
+	Latest  string
+}
+
 // LogFunc records one line. Lines with clientVisible set are shown to the
 // client in Indonesian, or as raw "output" lines; the rest are for the superadmin.
 type LogFunc func(level, message string, clientVisible bool)
@@ -97,6 +104,12 @@ type LogFunc func(level, message string, clientVisible bool)
 type NodeExecutor interface {
 	Probe(ctx context.Context, t Target) (NodeSpecs, error)
 	Provision(ctx context.Context, t Target, s Site, log LogFunc) error
+	// Update brings a running application to the newest version of its source
+	// with the settings in s. The old version serves visitors until the new one
+	// works, and stays when it does not.
+	Update(ctx context.Context, t Target, s Site, log LogFunc) error
+	// CheckUpdate looks up the newest version of a Docker image or Git repository.
+	CheckUpdate(ctx context.Context, t Target, s Site) (Versions, error)
 	Restart(ctx context.Context, t Target, s Site, log LogFunc) error
 	Suspend(ctx context.Context, t Target, s Site, log LogFunc) error
 	Unsuspend(ctx context.Context, t Target, s Site, log LogFunc) error

@@ -216,6 +216,8 @@ type deploymentView struct {
 	DNSRecords []dnsRecord `json:"dns_records"`
 	// Database is the summary; the login has its own endpoint.
 	Database *databaseView `json:"database"`
+	// Update is nil for websites. The application keeps running during one.
+	Update *updateView `json:"update"`
 	// SuspendedUnpaid means that paying the renewal brings the service back.
 	SuspendedUnpaid bool `json:"suspended_unpaid"`
 	// Renewal is nil until the service has been delivered.
@@ -224,6 +226,12 @@ type deploymentView struct {
 	ExpiresAt  *int64       `json:"expires_at"`
 	CreatedAt  int64        `json:"created_at"`
 	UpdatedAt  int64        `json:"updated_at"`
+}
+
+type updateView struct {
+	State string `json:"state"`
+	// Error is in Indonesian, and only set when the last update failed.
+	Error *string `json:"error"`
 }
 
 type databaseView struct {
@@ -333,6 +341,9 @@ func (a *API) view(d repository.DeploymentRow) deploymentView {
 	if hosts := service.Hosts(d.Deployment, a.Config.SitesDomain); len(hosts) > 0 && d.DeployedAt != nil {
 		live := "https://" + hosts[0]
 		v.LiveURL = &live
+	}
+	if d.IsApp() {
+		v.Update = &updateView{d.UpdateState, d.UpdateError}
 	}
 	if d.CustomDomain != nil && d.Subdomain != nil {
 		name, host := *d.CustomDomain, service.DNSHost(*d.CustomDomain)

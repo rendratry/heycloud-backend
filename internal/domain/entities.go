@@ -215,6 +215,23 @@ type Deployment struct {
 	ExpiresAt       *int64 `db:"expires_at"`
 	CreatedAt       int64  `db:"created_at"`
 	UpdatedAt       int64  `db:"updated_at"`
+	// UpdateState is none, queued, running or failed. The status stays active.
+	UpdateState string `db:"update_state"`
+	// UpdateError tells the client why the last update failed.
+	UpdateError    *string `db:"update_error"`
+	UpdateUploadID *int64  `db:"update_upload_id"`
+}
+
+const (
+	UpdateNone    = "none"
+	UpdateQueued  = "queued"
+	UpdateRunning = "running"
+	UpdateFailed  = "failed"
+)
+
+// IsUpdating reports an update that has not finished.
+func (d Deployment) IsUpdating() bool {
+	return d.UpdateState == UpdateQueued || d.UpdateState == UpdateRunning
 }
 
 // Where the DNS of a custom domain leads. Only a connected one is served.

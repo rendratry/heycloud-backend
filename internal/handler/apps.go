@@ -77,6 +77,38 @@ func (a *API) redeploy(w http.ResponseWriter, r *http.Request) error {
 	return a.writeDeployment(w, r, http.StatusAccepted, d)
 }
 
+func (a *API) checkUpdate(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	check, err := a.Deployments.CheckUpdate(r.Context(), d.Deployment)
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, check)
+}
+
+func (a *API) updateToLatest(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[struct {
+		UploadID int64 `json:"upload_id"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	if err := a.Deployments.Update(r.Context(), d.Deployment, in.UploadID); err != nil {
+		return err
+	}
+	if d, err = a.ownDeployment(r); err != nil {
+		return err
+	}
+	return a.writeDeployment(w, r, http.StatusAccepted, d)
+}
+
 type databaseDetail struct {
 	databaseView
 	// Login is null until the database is paid for.

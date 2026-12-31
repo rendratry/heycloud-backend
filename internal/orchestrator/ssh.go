@@ -230,7 +230,7 @@ func (c *connection) upload(ctx context.Context, path, content string) error {
 	// These files hold passwords. Everything else is read by containers that
 	// run as other users.
 	mode := "644"
-	if strings.HasSuffix(path, "/compose.yml") || strings.HasSuffix(path, "/build.env") {
+	if strings.HasSuffix(path, "/compose.yml") || strings.HasSuffix(path, "/compose.new.yml") || strings.HasSuffix(path, "/build.env") {
 		mode = "600"
 	}
 	// $$ keeps parallel uploads of the shared Caddyfile apart.
@@ -331,13 +331,8 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 			return err
 		}
 	}
-	if s.Project != nil {
-		if err := c.pipe(ctx, s.Project, io.Discard, "unpack", id(s)); err != nil {
-			return err
-		}
-		if err := c.upload(ctx, dir+"/build.env", s.buildEnv()); err != nil {
-			return err
-		}
+	if err := c.uploadProject(ctx, s); err != nil {
+		return err
 	}
 	source, repo := s.source()
 	switch {
@@ -349,6 +344,77 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 		log("info", "Menjalankan website", true)
 	}
 	return s.explain(c.script(ctx, output(log), "provision", id(s), s.subnet(), strconv.Itoa(s.port()), source, repo))
+}
+
+// uploadProject sends the client's ZIP, if the site is made from one.
+func (c *connection) uploadProject(ctx context.Context, s Site) error {
+	if s.Project == nil {
+		return nil
+	}
+	if err := c.pipe(ctx, s.Project, io.Discard, "unpack", id(s)); err != nil {
+		return err
+	}
+	return c.upload(ctx, siteDir(s)+"/build.env", s.buildEnv())
+}
+
+func (e SSHExecutor) Update(ctx context.Context, t Target, s Site, log LogFunc) error {
+	compose, err := renderCompose(s)
+	if err != nil {
+		return err
+	}
+	return withNode(ctx, t, func(c *connection) error {
+		log("info", "Menyiapkan versi baru", true)
+		// The running version keeps its own compose.yml until the switch.
+		if err := c.upload(ctx, siteDir(s)+"/compose.new.yml", compose); err != nil {
+			return err
+		}
+		if err := c.uploadCaddy(ctx, s, false); err != nil {
+			return err
+		}
+		if err := c.uploadProject(ctx, s); err != nil {
+			return err
+		}
+		source, repo := s.source()
+		if source == "build" {
+			log("info", s.building(), true)
+		}
+		lines := output(log)
+		return s.explain(c.script(ctx, func(line string) {
+			if message, known := updateSteps[line]; known {
+				log("info", message, true)
+				return
+			}
+			lines(line)
+		}, "update", id(s), strconv.Itoa(s.port()), source, repo, s.Hosts[0]))
+	})
+}
+
+var updateSteps = map[string]string{
+	"@step check":  stepCheck,
+	"@step switch": stepSwitch,
+}
+
+const (
+	stepCheck  = "Memeriksa versi baru, versi lama tetap melayani pengunjung"
+	stepSwitch = "Mengalihkan pengunjung ke versi baru"
+)
+
+func (e SSHExecutor) CheckUpdate(ctx context.Context, t Target, s Site) (v Versions, err error) {
+	source, _ := s.source()
+	err = withNode(ctx, t, func(c *connection) error {
+		return s.explain(c.script(ctx, func(line string) {
+			if value, ok := strings.CutPrefix(line, "current="); ok {
+				v.Current = value
+			}
+			if value, ok := strings.CutPrefix(line, "latest="); ok {
+				v.Latest = value
+			}
+		}, "update-check", id(s), source, s.RepoOrImage))
+	})
+	if err == nil && v.Latest == "" {
+		err = errors.New("the node did not report the newest version")
+	}
+	return v, err
 }
 
 func resumeOld(ctx context.Context, t Target, s Site, log LogFunc) {
@@ -366,6 +432,8 @@ var clientErrors = map[int]string{
 	22: "Aplikasi gagal dibangun. Periksa log di atas.",
 	23: "Aplikasi tidak membuka port yang diatur. Periksa port dan log aplikasi di atas.",
 	24: "Image Docker tidak bisa diunduh. Periksa namanya dan pastikan image-nya publik.",
+	26: "Versi baru menjawab dengan error, sedangkan versi lama tidak. Periksa log aplikasi di atas.",
+	27: "Versi baru berhenti sendiri tak lama setelah dijalankan. Periksa log aplikasi di atas.",
 }
 
 // explain turns the exit codes of node.sh into advice for clients who bring
