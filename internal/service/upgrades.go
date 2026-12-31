@@ -171,6 +171,8 @@ func (b *Billing) upgradeOptions(ctx context.Context, store *repository.Store, d
 				data = &db.Features
 			}
 			switch {
+			case s.IsDatabase():
+				data = nil // It is the package itself.
 			case pkg.Product == domain.ProductDatabase:
 				data = &pkg.Features
 			case pkg.Bundle != nil && s.IsApp():
@@ -283,7 +285,7 @@ func grows(from, to []domain.PackageFeatures) bool {
 // resized returns the package that a deployment has after an upgrade to pkg.
 func resized(pkg domain.Package, d domain.Deployment) int64 {
 	switch {
-	case pkg.Product == domain.ProductDatabase:
+	case pkg.Product == domain.ProductDatabase && !d.IsDatabase():
 		return d.PackageID
 	case pkg.Bundle != nil && d.IsApp():
 		return pkg.Bundle.BackendID
@@ -506,7 +508,7 @@ func resizeServices(ctx context.Context, tx *repository.Store, orderID, deployme
 		if err := tx.ResizeDeployment(ctx, d.ID, resized(pkg, d)); err != nil {
 			return nil, err
 		}
-		if d.IsApp() && pkg.Product != domain.ProductBackend {
+		if d.IsDatabase() || d.IsApp() && pkg.Product != domain.ProductBackend {
 			db, err := tx.DatabaseOf(ctx, d.ID)
 			if err != nil {
 				return nil, err
@@ -550,7 +552,7 @@ func (s *Deployments) makeRoom(ctx context.Context, d domain.Deployment, pkg dom
 		return d, err
 	}
 	var database *domain.PackageFeatures
-	if db, err := s.Store.DatabaseOf(ctx, d.ID); err == nil && db.Status != domain.DatabasePendingPayment {
+	if db, err := s.Store.DatabaseOf(ctx, d.ID); err == nil && !d.IsDatabase() && db.Status != domain.DatabasePendingPayment {
 		database = &db.Features
 	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return d, err

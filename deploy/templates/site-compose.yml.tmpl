@@ -4,7 +4,14 @@ name: hc-site-{{.ID}}
 x-database: {{.Engine}}
 {{- end}}
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
+{{- if not .Standalone}}
   web:
     image: {{quote .Image}}
 {{- if .Built}}
@@ -24,17 +31,14 @@ services:
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, NET_BIND_SERVICE, SETGID, SETUID]
     security_opt:
       - no-new-privileges:true
-    logging: &logging
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
+    logging: *logging
 {{- if .Static}}
     volumes:
       - ./public:/usr/share/nginx/html:ro
 {{- end}}
     networks:
       - site
+{{- end}}
 {{- with .Database}}
 
   # No published port: only this site's network can reach it.
@@ -42,12 +46,21 @@ services:
     image: {{.Image}}
     container_name: hc-db-{{$.ID}}
     restart: unless-stopped
+{{- if .TLSUser}}
+    entrypoint: [sh, /tls/db-start.sh, {{.TLSUser}}]
+{{- end}}
 {{- if eq .Engine "postgresql"}}
     command:
       - postgres
       - -cshared_buffers={{.BufferMB}}MB
       - -cmax_connections=60
       - -cmax_wal_size=256MB
+{{- if .TLSUser}}
+      - -cssl=on
+      - -cssl_cert_file=/etc/hc-tls/server.crt
+      - -cssl_key_file=/etc/hc-tls/server.key
+      - -chba_file=/etc/hc-tls/pg_hba.conf
+{{- end}}
     # Parallel queries need more than Docker's 64 MB.
     shm_size: 128m
     environment:
@@ -76,6 +89,14 @@ services:
       - --performance-schema=OFF
       - --max-connections=60
       - --skip-log-bin
+{{- if .TLSUser}}
+      - --ssl-cert=/etc/hc-tls/server.crt
+      - --ssl-key=/etc/hc-tls/server.key
+      - --require-secure-transport=ON
+      # Every client comes from the address of the gate, so strangers with a
+      # wrong password must not get that address blocked.
+      - --max-connect-errors=4294967295
+{{- end}}
     environment:
       MYSQL_DATABASE: {{quote .Name}}
       MYSQL_USER: {{quote .User}}
@@ -91,10 +112,38 @@ services:
     logging: *logging
     volumes:
       - data:{{.DataDir}}
+{{- if .TLSUser}}
+      - ./tls:/tls:ro
+{{- end}}
     networks:
       site:
         aliases:
           - {{.Host}}
+{{- if .PublicPort}}
+
+  # Checks the address of every visitor, see gate.conf.tmpl.
+  gate:
+    image: nginx:alpine
+    container_name: hc-gate-{{$.ID}}
+    restart: unless-stopped
+    command: [nginx, -c, /gate/nginx.conf, -g, "daemon off;"]
+    # IPv4 only. Docker hides the address of IPv6 visitors.
+    ports:
+      - "0.0.0.0:{{.PublicPort}}:7000"
+    mem_limit: 64m
+    cpus: "0.50"
+    pids_limit: 64
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, KILL, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+    volumes:
+      - ./gate:/gate:ro
+      - ./tls:/tls:ro
+    networks:
+      - site
+{{- end}}
 {{- end}}
 
 networks:

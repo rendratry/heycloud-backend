@@ -236,7 +236,7 @@ func (c *connection) upload(ctx context.Context, path, content string) error {
 	// These files hold passwords. Everything else is read by containers that
 	// run as other users.
 	mode := "644"
-	if strings.HasSuffix(path, "/compose.yml") || strings.HasSuffix(path, "/compose.new.yml") || strings.HasSuffix(path, "/build.env") {
+	if strings.HasSuffix(path, "/compose.yml") || strings.HasSuffix(path, "/compose.new.yml") || strings.HasSuffix(path, "/build.env") || strings.HasSuffix(path, ".key") {
 		mode = "600"
 	}
 	// $$ keeps parallel uploads of the shared Caddyfile apart.
@@ -293,6 +293,19 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 	dir := siteDir(s)
 	files := [][2]string{{nodeRoot + "/caddy/Caddyfile", caddyfile}, {dir + "/compose.yml", compose}}
 	var unused []string
+	if s.isDatabase() {
+		// No website, so nothing for Caddy.
+		gate, err := renderGate(s)
+		if err != nil {
+			return err
+		}
+		start, err := templates.FS.ReadFile("db-start.sh")
+		if err != nil {
+			return err
+		}
+		files = [][2]string{{dir + "/compose.yml", compose}, {dir + "/gate/nginx.conf", gate}, {dir + "/tls/db-start.sh", string(start)},
+			{dir + "/tls/server.crt", s.Database.Public.Certificate}, {dir + "/tls/server.key", s.Database.Public.Key}}
+	}
 	if s.Page != "" {
 		// A running site shows the new page at once, so its photos come first
 		// and those of the old page go last.
@@ -311,8 +324,10 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 			return err
 		}
 	}
-	if err := c.uploadCaddy(ctx, s, false); err != nil {
-		return err
+	if !s.isDatabase() {
+		if err := c.uploadCaddy(ctx, s, false); err != nil {
+			return err
+		}
 	}
 	if from := cmp.Or(s.MoveDatabaseFrom, s.MoveFilesFrom); from != nil {
 		old, dialErr := dial(ctx, *from)
@@ -368,6 +383,9 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 		if err := c.pipe(ctx, files, io.Discard, "files-import", id(s), strconv.Itoa(s.Files.LimitMB)); err != nil {
 			return err
 		}
+	}
+	if s.isDatabase() {
+		return c.provisionDatabase(ctx, s, log)
 	}
 	if err := c.uploadProject(ctx, s); err != nil {
 		return err
@@ -557,8 +575,10 @@ func (e SSHExecutor) Restart(ctx context.Context, t Target, s Site, log LogFunc)
 
 func (e SSHExecutor) Suspend(ctx context.Context, t Target, s Site, log LogFunc) error {
 	return withNode(ctx, t, func(c *connection) error {
-		if err := c.uploadCaddy(ctx, s, true); err != nil {
-			return err
+		if !s.isDatabase() {
+			if err := c.uploadCaddy(ctx, s, true); err != nil {
+				return err
+			}
 		}
 		return c.script(ctx, output(log), "suspend", id(s))
 	})
@@ -566,8 +586,10 @@ func (e SSHExecutor) Suspend(ctx context.Context, t Target, s Site, log LogFunc)
 
 func (e SSHExecutor) Unsuspend(ctx context.Context, t Target, s Site, log LogFunc) error {
 	return withNode(ctx, t, func(c *connection) error {
-		if err := c.uploadCaddy(ctx, s, false); err != nil {
-			return err
+		if !s.isDatabase() {
+			if err := c.uploadCaddy(ctx, s, false); err != nil {
+				return err
+			}
 		}
 		return s.explain(c.script(ctx, output(log), "unsuspend", id(s), strconv.Itoa(s.port())))
 	})

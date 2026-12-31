@@ -52,11 +52,37 @@ ensure_caddy() {
 
 ensure_network() {
   docker network inspect "hc-net-$ID" >/dev/null 2>&1 || docker network create --subnet "$1" "hc-net-$ID" >/dev/null
+  has_web || return 0
   # Fails when already connected, which is fine; wait_ready catches real problems.
   docker network connect "hc-net-$ID" "$CADDY" 2>/dev/null || true
 }
 
 has_db() { grep -q "container_name: hc-db-$ID\$" "$DIR/compose.yml"; }
+
+has_web() { grep -q "container_name: hc-site-$ID\$" "$DIR/compose.yml"; }
+
+# The service that uses the database: the client's application, or the gate that
+# lets in connections from the internet.
+front() { if has_web; then echo web; else echo gate; fi; }
+
+# A stopped gate reads the list when it starts.
+gate_reload() {
+  [ "$(docker inspect -f '{{.State.Running}}' "hc-gate-$ID" 2>/dev/null)" = true ] || return 0
+  docker exec "hc-gate-$ID" nginx -c /gate/nginx.conf -s reload 2>&1
+}
+
+wait_gate() {
+  n=0
+  until docker exec "hc-gate-$ID" nc -z -w 2 127.0.0.1 7000 >/dev/null 2>&1; do
+    n=$((n + 1))
+    if [ "$n" -ge 20 ]; then
+      echo "the gate of the database did not start; last output:"
+      docker logs --tail 20 "hc-gate-$ID" 2>&1 || true
+      return 1
+    fi
+    sleep 1
+  done
+}
 
 # Runs a command and passes its output on to the client, line by line.
 shown() {
@@ -79,7 +105,7 @@ db_answers() { # <id>
   case $(db_engine "$1") in
     postgresql) docker exec "hc-db-$1" pg_isready -q -h 127.0.0.1 -U postgres ;;
     valkey) [ "$(docker exec "hc-db-$1" sh -c 'REDISCLI_AUTH=$APP_PASSWORD valkey-cli ping')" = PONG ] ;;
-    mariadb) docker exec "hc-db-$1" sh -c 'MYSQL_PWD=$MYSQL_PASSWORD exec mariadb-admin ping -h127.0.0.1 -u"$MYSQL_USER" --silent' ;;
+    mariadb) docker exec "hc-db-$1" sh -c 'MYSQL_PWD=$MYSQL_PASSWORD exec mariadb-admin ping --skip-ssl-verify-server-cert -h127.0.0.1 -u"$MYSQL_USER" --silent' ;;
     *) docker exec "hc-db-$1" sh -c 'MYSQL_PWD=$MYSQL_PASSWORD exec mysqladmin ping -h127.0.0.1 -u"$MYSQL_USER" --silent' ;;
   esac >/dev/null 2>&1
 }
@@ -896,10 +922,24 @@ case $CMD in
     echo "current=$current"
     echo "latest=$latest"
     ;;
+  db-provision) # <id> <subnet>, for a database without a backend
+    ensure_network "$3"
+    start_db
+    compose pull --quiet gate || true
+    compose up -d --no-deps gate
+    wait_gate
+    gate_reload
+    ;;
+  db-access) gate_reload ;; # <id>, after a new list of addresses was uploaded
   restart) # <id> <port>
     if has_db; then
       compose restart db
       start_db
+    fi
+    if ! has_web; then
+      compose restart --no-deps gate
+      wait_gate
+      exit 0
     fi
     mount_files "$ID"
     compose restart --no-deps web
@@ -907,11 +947,16 @@ case $CMD in
     ;;
   configure) activate_config ;; # <id>
   suspend)
-    activate_config
+    if has_web; then activate_config; fi
     compose stop
     ;;
   unsuspend) # <id> <port>
     if has_db; then start_db; fi
+    if ! has_web; then
+      compose start gate
+      wait_gate
+      exit 0
+    fi
     mount_files "$ID"
     compose start web
     wait_ready "$3"
@@ -931,18 +976,18 @@ case $CMD in
     rm -rf "$DIR"
     ;;
   db-start) # <id> <subnet>
-    ensure_caddy
+    if has_web; then ensure_caddy; fi
     ensure_network "$3"
     start_db
     ;;
   db-export) # <id>, writes the dump to stdout
     start_db >&2
     # No writes may happen after the copy starts.
-    compose stop web >&2
+    compose stop "$(front)" >&2
     db_dump
     ;;
   db-import) # <id>, reads the dump from stdin
-    compose stop web </dev/null >&2 || true
+    compose stop "$(front)" </dev/null >&2 || true
     db_load
     ;;
   db-backup) # <id>, writes a gzipped dump to stdout while the site keeps running
@@ -950,11 +995,11 @@ case $CMD in
     ;;
   db-restore) # <id>, reads a gzipped dump from stdin
     # A backend that was never installed here has no container to stop.
-    compose stop web </dev/null >&2 || true
+    compose stop "$(front)" </dev/null >&2 || true
     db_load
     ;;
   web-start) # <id>
-    compose start web
+    compose start "$(front)"
     ;;
   files-check) # <id>...
     shift

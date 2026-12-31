@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"net/netip"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/repository"
@@ -17,6 +18,15 @@ func (a *API) ownApp(r *http.Request) (repository.DeploymentRow, error) {
 	d, err := a.ownDeployment(r)
 	if err == nil && !d.IsApp() {
 		err = domain.NotFound("backend")
+	}
+	return d, err
+}
+
+// ownWithDatabase returns the client's own backend, or database without one.
+func (a *API) ownWithDatabase(r *http.Request) (repository.DeploymentRow, error) {
+	d, err := a.ownDeployment(r)
+	if err == nil && !d.IsApp() && !d.IsDatabase() {
+		err = domain.NotFound("database")
 	}
 	return d, err
 }
@@ -109,14 +119,29 @@ func (a *API) updateToLatest(w http.ResponseWriter, r *http.Request) error {
 	return a.writeDeployment(w, r, http.StatusAccepted, d)
 }
 
+// publicIPv4 returns the address when the internet can see it, as a gate would.
+func publicIPv4(remote string) *string {
+	from, err := netip.ParseAddrPort(remote)
+	if ip := from.Addr().Unmap(); err == nil && ip.Is4() && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+		return new(ip.String())
+	}
+	return nil
+}
+
 type databaseDetail struct {
 	databaseView
 	// Login is null until the database is paid for.
 	Login *domain.DatabaseLogin `json:"login"`
+	// CACertificate proves that a server is this database. It is null for the
+	// database of a backend.
+	CACertificate *string `json:"ca_certificate"`
+	// YourIP is the address this request came from, null unless it is a public
+	// IPv4 address.
+	YourIP *string `json:"your_ip"`
 }
 
 func (a *API) getDatabase(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownWithDatabase(r)
 	if err != nil {
 		return err
 	}
@@ -141,9 +166,31 @@ func (a *API) getDatabase(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		login := domain.NewDatabaseLogin(db.Engine, password)
+		if d.IsDatabase() {
+			login = a.Deployments.PublicLogin(d.Deployment, db.ClientDatabase, login)
+			view.CACertificate = db.TLSCA
+		}
 		view.Login = &login
 	}
+	if d.IsDatabase() {
+		view.YourIP = publicIPv4(r.RemoteAddr)
+	}
 	return ok(w, http.StatusOK, view)
+}
+
+func (a *API) setDatabaseAccess(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownWithDatabase(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[service.AccessInput](w, r)
+	if err != nil {
+		return err
+	}
+	if err := a.Deployments.SetAccess(r.Context(), d.Deployment, in); err != nil {
+		return err
+	}
+	return a.getDatabase(w, r)
 }
 
 func (a *API) addDatabase(w http.ResponseWriter, r *http.Request) error {

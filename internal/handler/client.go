@@ -289,6 +289,21 @@ type databaseView struct {
 	ExpiresAt     *int64 `json:"expires_at"`
 	// Renewal is nil when the database is renewed together with its backend.
 	Renewal *renewalView `json:"renewal"`
+	// Connection is null for the database of a backend, which nobody else can
+	// reach.
+	Connection *connectionView `json:"connection"`
+}
+
+// connectionView tells where a database without a backend is, and who may
+// connect to it.
+type connectionView struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+	// Open means that every address may connect. Networks is empty then.
+	Open     bool             `json:"open"`
+	Networks []domain.Network `json:"networks"`
+	// Applied is false until the server has the current list.
+	Applied bool `json:"applied"`
 }
 
 func viewDatabase(d repository.DatabaseRow) databaseView {
@@ -377,6 +392,10 @@ func (a *API) views(ctx context.Context, rows []repository.DeploymentRow) ([]dep
 			if db.Status == domain.DatabaseActive && (d.InvoiceID == nil || *d.InvoiceID != db.InvoiceID) {
 				v.Renewal = renewal(db.InvoiceID, db.ExpiresAt)
 			}
+			if hosts := service.Hosts(d.Deployment, a.Config.SitesDomain); d.IsDatabase() && db.PublicPort != nil && len(hosts) > 0 {
+				v.Connection = &connectionView{Host: hosts[0], Port: *db.PublicPort, Open: db.AllowedNetworks == nil,
+					Networks: append([]domain.Network{}, db.AllowedNetworks...), Applied: db.AccessRevision == db.AppliedRevision}
+			}
 			out[i].Database = &v
 		}
 	}
@@ -396,7 +415,7 @@ func (a *API) view(d repository.DeploymentRow) deploymentView {
 	case d.TemplateType == domain.TemplatePage:
 		v.Storage = &storageView{limit, int((d.PhotoBytes + 1<<20 - 1) >> 20), []string{}, nil}
 	}
-	if hosts := service.Hosts(d.Deployment, a.Config.SitesDomain); len(hosts) > 0 && d.DeployedAt != nil {
+	if hosts := service.Hosts(d.Deployment, a.Config.SitesDomain); len(hosts) > 0 && d.DeployedAt != nil && !d.IsDatabase() {
 		live := "https://" + hosts[0]
 		v.LiveURL = &live
 	}

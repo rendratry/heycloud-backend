@@ -112,3 +112,71 @@ func TestNewConsoleFeaturesNeedTheirPermission(t *testing.T) {
 		}
 	}
 }
+
+// TestStandaloneDatabaseGrows sells a database without a backend together with
+// backups, and then upgrades it.
+func TestStandaloneDatabaseGrows(t *testing.T) {
+	e := newEnv(t)
+	admin, budi := e.admin(), e.client("budi@example.com")
+	order := alone("data-kasir", "postgresql")
+	order["backup_addon_id"] = budi.addonID(7)
+	ids, inv := budi.place(order)
+	id, path := ids[0], fmt.Sprintf("/deployments/%d", ids[0])
+	if got := budi.want(200, "GET", fmt.Sprintf("/invoices/%d", inv), nil); num(got["amount_idr"]) != 49_000+5_000 {
+		t.Fatalf("unexpected invoice %v", got)
+	}
+	budi.pay(inv)
+	node := admin.awaitStatus(id, "active")["node_ip"].(string)
+	port := num(budi.connection(id)["port"])
+
+	db, err := sql.Open("mysql", e.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	b := &backupEnv{env: e, admin: admin, client: budi, id: id, path: path, console: fmt.Sprintf("/admin/backups/%d", id), db: db}
+	e.exec.setData(node, "saved")
+	b.night()
+	saved := b.backups()
+	if len(saved) != 1 || num(b.plan()["days"]) != 7 {
+		t.Fatalf("got backups %v and plan %v", saved, b.plan())
+	}
+	if status, _, _ := budi.do("GET", fmt.Sprintf("%s/backups/%d/download", path, num(saved[0]["id"])), nil); status != 200 {
+		t.Fatalf("the download answers %d", status)
+	}
+
+	// It is no website and no application.
+	if got := budi.want(200, "GET", path+"/upgrade", nil); got["blocked"] != "upgrade_unavailable" {
+		t.Fatalf("got %v", got)
+	}
+	if got := budi.want(200, "GET", path+"/storage", nil); got["blocked"] != "storage_unused" {
+		t.Fatalf("got %v", got)
+	}
+	budi.want(404, "GET", path+"/update", nil)
+
+	_, options := budi.options(path + "/database")
+	if len(options) != 2 || options[8]["has_room"] != true {
+		t.Fatalf("unexpected options %v", options)
+	}
+	budi.pay(num(budi.upgrade(path+"/database", 8)["id"]))
+	admin.awaitStatus(id, "active")
+	d := budi.want(200, "GET", path, nil)
+	view := d["database"].(object)
+	if d["package_name"] != "Database Sedang" || view["package_name"] != "Database Sedang" || num(view["limit_mb"]) != 5120 {
+		t.Fatalf("unexpected service %v", d)
+	}
+	site := e.exec.lastSite()
+	if site.Database.RAMMB != 1024 || site.Database.Public == nil || site.Database.Public.Port != port {
+		t.Fatalf("unexpected site %+v", site.Database)
+	}
+
+	// Restoring keeps it a database that is reachable at the same address.
+	budi.want(202, "POST", path+"/restore", object{"backup_id": saved[0]["id"]})
+	admin.awaitStatus(id, "active")
+	if got := e.exec.lastSite().Database.Public; got == nil || got.Port != port {
+		t.Fatalf("unexpected access %+v", got)
+	}
+	if got := b.plan(); num(got["days"]) != 7 || num(got["renewal_idr"]) != 99_000+5_000 {
+		t.Fatalf("got %v", got)
+	}
+}

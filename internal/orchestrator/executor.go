@@ -72,6 +72,8 @@ type Database struct {
 	RAMMB        int
 	CPU          float64
 	LimitMB      int
+	// Public is only set for a database without a backend.
+	Public *PublicAccess
 }
 
 // Files are the folders of an application that outlive its container.
@@ -166,6 +168,9 @@ type NodeExecutor interface {
 	// ImportFiles stops the application and replaces its files with those from
 	// ExportFiles. Restart brings the application back.
 	ImportFiles(ctx context.Context, t Target, deploymentID int64, limitMB int, r io.Reader) error
+	// ApplyAccess replaces the list of addresses that may reach a public
+	// database, also while it is suspended.
+	ApplyAccess(ctx context.Context, t Target, s Site, log LogFunc) error
 	// CheckSSL reports whether the node serves a trusted certificate for host.
 	CheckSSL(ctx context.Context, ip, host string) error
 }

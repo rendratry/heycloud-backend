@@ -44,7 +44,7 @@ type clientBackup struct {
 }
 
 func (a *API) listBackups(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownWithDatabase(r)
 	if err != nil {
 		return err
 	}
@@ -64,8 +64,10 @@ func (a *API) listBackups(w http.ResponseWriter, r *http.Request) error {
 	}{a.policy(), backups.DatabaseDays, views})
 }
 
+// restoreBackup always keeps a copy of the current data. Only staff can skip
+// that, or choose the node.
 func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownWithDatabase(r)
 	if err != nil {
 		return err
 	}
@@ -90,7 +92,7 @@ const downloadTimeout = 3 * time.Hour
 // downloadBackup streams the decrypted dump. The response has no length, so the
 // browser reports a download that breaks off as failed.
 func (a *API) downloadBackup(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownWithDatabase(r)
 	if err != nil {
 		return err
 	}
@@ -122,7 +124,7 @@ func (a *API) downloadBackup(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) backupPlan(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownWithDatabase(r)
 	if err != nil {
 		return err
 	}
@@ -134,7 +136,7 @@ func (a *API) backupPlan(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) buyBackups(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownWithDatabase(r)
 	if err != nil {
 		return err
 	}
@@ -152,7 +154,7 @@ func (a *API) buyBackups(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) keepBackups(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownWithDatabase(r)
 	if err != nil {
 		return err
 	}

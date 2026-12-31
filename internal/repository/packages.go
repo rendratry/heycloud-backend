@@ -31,13 +31,20 @@ func (s *Store) CreatePackage(ctx context.Context, p *domain.Package) (err error
 }
 
 // UpdatePackage leaves the product out: services were already sold as it. When
-// it lowers the storage, existing services keep what they were sold with. Run it
-// in a transaction.
+// it lowers the storage, existing services and databases keep what they had.
 func (s *Store) UpdatePackage(ctx context.Context, p *domain.Package) error {
+	return s.InTx(ctx, func(tx *Store) error { return tx.updatePackage(ctx, p) })
+}
+
+func (s *Store) updatePackage(ctx context.Context, p *domain.Package) error {
 	bundleColumns(p)
 	if _, err := s.exec(ctx, `UPDATE deployments d JOIN packages p ON p.id = d.package_id
 		SET d.storage_gb = GREATEST(d.storage_gb, CAST(p.features->>'$.storage_gb' AS UNSIGNED))
 		WHERE p.id = ? AND CAST(p.features->>'$.storage_gb' AS UNSIGNED) > ?`, p.ID, p.Features.StorageGB); err != nil {
+		return err
+	}
+	if _, err := s.exec(ctx, `UPDATE client_databases b JOIN packages p ON p.id = b.package_id
+		SET b.storage_gb = GREATEST(b.storage_gb, COALESCE(p.features->'$.storage_gb', 0)) WHERE p.id = ?`, p.ID); err != nil {
 		return err
 	}
 	_, err := s.exec(ctx, `UPDATE packages SET slug = ?, name = ?, name_en = ?, description = ?, description_en = ?, price_monthly_idr = ?,

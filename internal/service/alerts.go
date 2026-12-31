@@ -181,6 +181,10 @@ func (s *Alerts) observe(ctx context.Context) (*observation, error) {
 		checks = append(checks, check(key, func() error { return s.Checker.Node(ctx, n.IPAddress, n.SSHPort) }))
 	}
 	inParallel(checks)
+	ports, err := s.Store.PublicPorts(ctx)
+	if err != nil {
+		return nil, err
+	}
 	failed := false
 	for _, failure := range out.results {
 		failed = failed || failure != nil
@@ -203,6 +207,12 @@ func (s *Alerts) observe(ctx context.Context) (*observation, error) {
 		// or wait for a first certificate.
 		if out.results[subject{node: n.ID}] != nil || d.Status != domain.StatusActive || d.SSLStatus != domain.SSLActive {
 			out.paused[key] = true
+			continue
+		}
+		if d.IsDatabase() {
+			if port, found := ports[d.ID]; found {
+				checks = append(checks, check(key, func() error { return s.Checker.Port(ctx, n.IPAddress, port) }))
+			}
 			continue
 		}
 		checks = append(checks, check(key, func() error {

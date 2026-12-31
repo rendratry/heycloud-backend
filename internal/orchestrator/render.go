@@ -35,6 +35,9 @@ func (s Site) isApp() bool {
 	return domain.IsAppType(s.Template)
 }
 
+// isDatabase tells a database without a backend from everything with a website.
+func (s Site) isDatabase() bool { return s.Template == domain.TemplateDatabase }
+
 func (s Site) image() string {
 	switch s.Template {
 	case domain.TemplateDockerApp:
@@ -54,6 +57,9 @@ func (s Site) port() int {
 }
 
 func (s Site) preparing() string {
+	if s.isDatabase() {
+		return "Menyiapkan database"
+	}
 	if s.isApp() {
 		return "Menyiapkan aplikasi"
 	}
@@ -143,7 +149,7 @@ func renderCompose(s Site) (string, error) {
 	cpu := func(n float64) string { return fmt.Sprintf("%.2f", n) }
 	data := map[string]any{
 		"ID": s.DeploymentID, "Image": s.image(), "RAMMB": s.RAMMB, "CPU": cpu(s.CPU), "Env": s.environment(),
-		"Static": !s.isApp(), "Built": s.Template == domain.TemplateGitApp || s.Template == domain.TemplateZipApp,
+		"Standalone": s.isDatabase(), "Static": !s.isApp(), "Built": s.Template == domain.TemplateGitApp || s.Template == domain.TemplateZipApp,
 	}
 	if d := s.Database; d != nil {
 		engine, known := engines[d.Engine]
@@ -151,7 +157,12 @@ func renderCompose(s Site) (string, error) {
 			return "", fmt.Errorf("unknown database engine %q", d.Engine)
 		}
 		login := domain.NewDatabaseLogin(d.Engine, d.Password)
+		tlsUser, publicPort := "", 0
+		if d.Public != nil {
+			tlsUser, publicPort = tlsUsers[d.Engine], d.Public.Port
+		}
 		data["Database"] = map[string]any{
+			"TLSUser": tlsUser, "PublicPort": publicPort,
 			"Engine": d.Engine, "Image": engine.image, "DataDir": engine.dataDir,
 			"Host": login.Host, "Name": login.Name, "User": login.User, "Password": d.Password, "RootPassword": d.RootPassword,
 			"RAMMB": d.RAMMB, "CPU": cpu(d.CPU), "BufferMB": max(d.RAMMB/4, 64), "MaxMemoryMB": d.LimitMB,
