@@ -161,7 +161,11 @@ func (s *Deployments) runUpdate(ctx context.Context, id int64) (domain.Deploymen
 	if err != nil {
 		return d, err
 	}
-	if db != nil && (db.Status == domain.DatabaseQueued || db.Restore != nil || site.MoveDatabaseFrom != nil) || d.PreviousNodeID != nil {
+	if err := s.attachFiles(ctx, next, pkg, &site); err != nil {
+		return d, err
+	}
+	if db != nil && (db.Status == domain.DatabaseQueued || db.Restore != nil || site.MoveDatabaseFrom != nil) ||
+		d.FilesRestore != nil || site.MoveFilesFrom != nil || d.PreviousNodeID != nil {
 		return d, &orchestrator.ClientError{Message: "Layanan sedang diubah. Coba lagi setelah selesai."}
 	}
 	if next.UploadID != nil {
@@ -183,6 +187,12 @@ func (s *Deployments) runUpdate(ctx context.Context, id int64) (domain.Deploymen
 	ctx = context.WithoutCancel(ctx)
 	if err := s.Store.FinishUpdate(ctx, next); err != nil {
 		return d, err
+	}
+	if site.Files != nil {
+		if err := s.Store.PlaceFiles(ctx, id, *d.NodeID); err != nil {
+			slog.Error("cannot save where the files are", "deployment_id", id, "error", err)
+		}
+		s.measureFiles(ctx, next, pkg)
 	}
 	if err := s.Store.HostsPublished(ctx, d); err != nil {
 		slog.Error("cannot save the published hostnames", "deployment_id", id, "error", err)

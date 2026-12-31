@@ -12,15 +12,17 @@ import (
 // DeploymentRow adds the joined columns that lists and detail views show.
 type DeploymentRow struct {
 	domain.Deployment
-	PackageName  string  `db:"package_name"`
-	TemplateName *string `db:"template_name"`
-	UserName     string  `db:"user_name"`
-	UserEmail    string  `db:"user_email"`
-	NodeName     *string `db:"node_name"`
-	NodeIP       *string `db:"node_ip"`
+	PackageName string `db:"package_name"`
+	// Features are the limits of the package.
+	Features     domain.PackageFeatures `db:"features"`
+	TemplateName *string                `db:"template_name"`
+	UserName     string                 `db:"user_name"`
+	UserEmail    string                 `db:"user_email"`
+	NodeName     *string                `db:"node_name"`
+	NodeIP       *string                `db:"node_ip"`
 }
 
-const deploymentRows = `SELECT d.*, p.name AS package_name, t.name AS template_name, u.name AS user_name, u.email AS user_email,
+const deploymentRows = `SELECT d.*, p.name AS package_name, p.features, t.name AS template_name, u.name AS user_name, u.email AS user_email,
 	n.name AS node_name, n.ip_address AS node_ip
 	FROM deployments d
 	JOIN packages p ON p.id = d.package_id
@@ -97,8 +99,8 @@ func (s *Store) DeploymentsByInvoice(ctx context.Context, invoiceID int64) (out 
 
 // SaveApp stores where a client's application comes from and its settings.
 func (s *Store) SaveApp(ctx context.Context, d domain.Deployment) error {
-	_, err := s.exec(ctx, `UPDATE deployments SET template_type = ?, repo_or_image = ?, upload_id = ?, container_port = ?, encrypted_env = ?, updated_at = ?
-		WHERE id = ?`, d.TemplateType, d.RepoOrImage, d.UploadID, d.ContainerPort, d.EncryptedEnv, Now(), d.ID)
+	_, err := s.exec(ctx, `UPDATE deployments SET template_type = ?, repo_or_image = ?, upload_id = ?, container_port = ?, encrypted_env = ?, storage_folders = ?, updated_at = ?
+		WHERE id = ?`, d.TemplateType, d.RepoOrImage, d.UploadID, d.ContainerPort, d.EncryptedEnv, d.StorageFolders, Now(), d.ID)
 	return err
 }
 

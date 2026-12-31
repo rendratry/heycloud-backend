@@ -95,6 +95,9 @@ func (s Site) environment() []EnvVar {
 	for _, v := range s.Env {
 		vars[v.Key] = v.Value
 	}
+	if s.Files != nil && vars["STORAGE_DIR"] == "" {
+		vars["STORAGE_DIR"] = domain.StorageDir
+	}
 	vars["PORT"] = strconv.Itoa(s.port())
 	out := []EnvVar{}
 	for _, k := range slices.Sorted(maps.Keys(vars)) {

@@ -60,6 +60,8 @@ type Config struct {
 	// Backup is empty when no storage for database backups is set.
 	Backup              backup.S3Config
 	BackupRetentionDays int
+	// BackupFilesRetentionDays applies to the files of backends.
+	BackupFilesRetentionDays int
 
 	IPaymuEnv         string
 	IPaymuVA          string
@@ -213,6 +215,9 @@ func Load() (*Config, error) {
 	}
 	if c.BackupRetentionDays, err = strconv.Atoi(get("BACKUP_RETENTION_DAYS", "14")); err != nil || c.BackupRetentionDays < 1 {
 		fail("BACKUP_RETENTION_DAYS must be a positive integer")
+	}
+	if c.BackupFilesRetentionDays, err = strconv.Atoi(get("BACKUP_FILES_RETENTION_DAYS", "7")); err != nil || c.BackupFilesRetentionDays < 1 {
+		fail("BACKUP_FILES_RETENTION_DAYS must be a positive integer")
 	}
 	if b := c.Backup; b != (backup.S3Config{}) {
 		// The region is optional, because many providers do not use it.

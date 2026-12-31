@@ -218,6 +218,8 @@ type deploymentView struct {
 	Database *databaseView `json:"database"`
 	// Update is nil for websites. The application keeps running during one.
 	Update *updateView `json:"update"`
+	// Storage is nil when the service keeps no files.
+	Storage *storageView `json:"storage"`
 	// SuspendedUnpaid means that paying the renewal brings the service back.
 	SuspendedUnpaid bool `json:"suspended_unpaid"`
 	// Renewal is nil until the service has been delivered.
@@ -232,6 +234,15 @@ type updateView struct {
 	State string `json:"state"`
 	// Error is in Indonesian, and only set when the last update failed.
 	Error *string `json:"error"`
+}
+
+// storageView is about the files that a backend keeps between deployments.
+type storageView struct {
+	LimitMB int `json:"limit_mb"`
+	UsedMB  int `json:"used_mb"`
+	// Folders are the kept ones, empty until the first deployment.
+	Folders   []string `json:"folders"`
+	CheckedAt *int64   `json:"checked_at"`
 }
 
 type databaseView struct {
@@ -338,6 +349,9 @@ func (a *API) view(d repository.DeploymentRow) deploymentView {
 		CustomDomain: d.CustomDomain, TemplateType: d.TemplateType, TemplateID: d.TemplateID, TemplateName: d.TemplateName, RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort,
 		Status: d.Status, SSLStatus: d.SSLStatus, SuspendedUnpaid: d.Status == domain.StatusSuspended && d.SuspendedUnpaid, DNSRecords: []dnsRecord{}, DeployedAt: d.DeployedAt, ExpiresAt: d.ExpiresAt,
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
+	if d.IsApp() && d.Features.StorageGB > 0 {
+		v.Storage = &storageView{d.Features.StorageGB * 1024, d.FilesUsedMB, append([]string{}, d.FilesFolders...), d.FilesCheckedAt}
+	}
 	if hosts := service.Hosts(d.Deployment, a.Config.SitesDomain); len(hosts) > 0 && d.DeployedAt != nil {
 		live := "https://" + hosts[0]
 		v.LiveURL = &live

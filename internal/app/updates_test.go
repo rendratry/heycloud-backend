@@ -93,6 +93,10 @@ func TestUpdateApp(t *testing.T) {
 		t.Fatalf("got image %q", got)
 	}
 
+	if e.exec.lastSite().Files == nil {
+		t.Fatal("an update must keep the files of the application")
+	}
+
 	// A suspension waits for the update instead of racing it.
 	admin.want(202, "POST", "/admin"+path+"/suspend", nil)
 	e.exec.updates <- nil

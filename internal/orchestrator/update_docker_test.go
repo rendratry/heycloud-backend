@@ -22,7 +22,7 @@ func TestUpdateKeepsServing(t *testing.T) {
 	if os.Getenv("TEST_DOCKER") == "" {
 		t.Skip("TEST_DOCKER is not set")
 	}
-	const id = 990_100
+	const id = 990_200
 	host := "update.localhost"
 	// The rootless port would hide failures, so visitors go through Caddy.
 	docker := func(args ...string) string {
@@ -70,7 +70,7 @@ func TestUpdateKeepsServing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		write(dir+"/"+file, strings.Replace(compose, "hc-app-990100", image, 1))
+		write(dir+"/"+file, strings.Replace(compose, "hc-app-990200", image, 1))
 		write(fmt.Sprintf("/caddy/sites/%d.caddy.new", id), conf)
 	}
 	caddyfile, _ := renderConfig("Caddyfile.tmpl", map[string]any{"Email": ""})
@@ -86,7 +86,7 @@ func TestUpdateKeepsServing(t *testing.T) {
 	build("one", "")
 	put("compose.yml")
 	provision := strings.Replace(script, `fetch_app "$5" "$6"`, `echo one >"$DIR/version.new"`, 1)
-	cmd := exec.Command("sh", "-c", provision, "node.sh", "provision", fmt.Sprint(id), s.subnet(), "80", "build", "")
+	cmd := exec.Command("sh", "-c", provision, "node.sh", "provision", fmt.Sprint(id), s.subnet(), "80", "build", "", "64", "+/srv/files")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("provision: %v: %s", err, out)
 	}
@@ -116,6 +116,8 @@ func TestUpdateKeepsServing(t *testing.T) {
 		t.Fatalf("got %q, %v", got, err)
 	}
 
+	docker("exec", "hc-site-990200", "sh", "-c", "echo foto >/srv/files/kopi.txt")
+
 	var requests, failures atomic.Int64
 	stop := make(chan struct{})
 	done := make(chan struct{})
@@ -137,28 +139,35 @@ func TestUpdateKeepsServing(t *testing.T) {
 	for _, step := range []struct {
 		version, command string
 		code             int
-		page             string
+		page, folder     string
 	}{
-		{"two", "", 0, "two"},
-		{"errors", `RUN printf 'server { listen 80; return 500; }' >/etc/nginx/conf.d/default.conf`, 26, "two"},
-		{"crash", `CMD ["sh", "-c", "nginx; sleep 3; exit 1"]`, 27, "two"},
-		{"three", "", 0, "three"},
+		{"two", "", 0, "two", "+/srv/files"},
+		{"errors", `RUN printf 'server { listen 80; return 500; }' >/etc/nginx/conf.d/default.conf`, 29, "two", "+/srv/files"},
+		{"crash", `CMD ["sh", "-c", "nginx; sleep 3; exit 1"]`, 27, "two", "+/srv/files"},
+		{"badfolder", `WORKDIR /srv/files`, 28, "two", "+/srv/files"},
+		{"three", "", 0, "three", "+/srv/files"},
 	} {
 		os.Setenv("VERSION", step.version) //nolint:errcheck
 		build(step.version, step.command)
 		put("compose.new.yml")
-		out, code := node("update", fmt.Sprint(id), "80", "build", "", host)
+		out, code := node("update", fmt.Sprint(id), "80", "build", "", host, "64", step.folder)
 		if code != step.code {
 			t.Fatalf("%s: got exit code %d, want %d:\n%s", step.version, code, step.code, out)
 		}
 		if got, err := get(); err != nil || got != step.page {
 			t.Fatalf("%s: got %q, %v", step.version, got, err)
 		}
-		if got := docker("ps", "-a", "--filter", "name=hc-site-990100", "--format", "{{.Names}} {{.State}}"); got != "hc-site-990100 running" {
+		if got := docker("ps", "-a", "--filter", "name=hc-site-990200", "--format", "{{.Names}} {{.State}}"); got != "hc-site-990200 running" {
 			t.Fatalf("%s: unexpected containers %q", step.version, got)
 		}
 		if kept, _ := os.ReadFile(root + dir + "/version"); strings.TrimSpace(string(kept)) != step.page {
 			t.Fatalf("%s: version is %q", step.version, kept)
+		}
+		if got := docker("exec", "hc-site-990200", "cat", "/srv/files/kopi.txt"); got != "foto" {
+			t.Fatalf("%s: a kept file is now %q", step.version, got)
+		}
+		if kept, _ := os.ReadFile(root + dir + "/files.yml"); !strings.Contains(string(kept), "/srv/files") {
+			t.Fatalf("%s: the list of kept folders is %q", step.version, kept)
 		}
 		// Everything else on the node still finds the container.
 		if step.code == 0 {
@@ -175,11 +184,11 @@ func TestUpdateKeepsServing(t *testing.T) {
 		t.Fatalf("restart: %s", out)
 	}
 	put("compose.yml")
-	cmd = exec.Command("sh", "-c", provision, "node.sh", "provision", fmt.Sprint(id), s.subnet(), "80", "build", "")
+	cmd = exec.Command("sh", "-c", provision, "node.sh", "provision", fmt.Sprint(id), s.subnet(), "80", "build", "", "64", "+/srv/files")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("provision after an update: %v: %s", err, out)
 	}
-	if got := docker("ps", "-a", "--filter", "name=hc-site-990100", "--format", "{{.Names}} {{.State}}"); got != "hc-site-990100 running" {
+	if got := docker("ps", "-a", "--filter", "name=hc-site-990200", "--format", "{{.Names}} {{.State}}"); got != "hc-site-990200 running" {
 		t.Fatalf("unexpected containers %q", got)
 	}
 }

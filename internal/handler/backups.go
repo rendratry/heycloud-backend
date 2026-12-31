@@ -16,10 +16,12 @@ type backupPolicy struct {
 	// Enabled is false while no storage is configured, so nothing is backed up.
 	Enabled       bool `json:"enabled"`
 	RetentionDays int  `json:"retention_days"`
+	// FilesRetentionDays applies to the files of backends.
+	FilesRetentionDays int `json:"files_retention_days"`
 }
 
 func (a *API) policy() backupPolicy {
-	return backupPolicy{a.Deployments.Backups != nil, a.Deployments.RetentionDays}
+	return backupPolicy{a.Deployments.Backups != nil, a.Deployments.RetentionDays, a.Deployments.FilesRetentionDays}
 }
 
 func (a *API) backupPolicy(w http.ResponseWriter, _ *http.Request) error {
@@ -28,9 +30,12 @@ func (a *API) backupPolicy(w http.ResponseWriter, _ *http.Request) error {
 
 type clientBackup struct {
 	ID        int64  `json:"id"`
+	Content   string `json:"content"`
 	Kind      string `json:"kind"`
 	SizeBytes int64  `json:"size_bytes"`
 	StartedAt *int64 `json:"started_at"`
+	// UnchangedAt is set when the files were still the same at a later check.
+	UnchangedAt *int64 `json:"unchanged_at"`
 }
 
 func (a *API) listBackups(w http.ResponseWriter, r *http.Request) error {
@@ -44,7 +49,7 @@ func (a *API) listBackups(w http.ResponseWriter, r *http.Request) error {
 	}
 	views := make([]clientBackup, len(backups))
 	for i, b := range backups {
-		views[i] = clientBackup{b.ID, b.Kind, b.SizeBytes, b.StartedAt}
+		views[i] = clientBackup{b.ID, b.Content, b.Kind, b.SizeBytes, b.StartedAt, b.UnchangedAt}
 	}
 	return ok(w, http.StatusOK, struct {
 		backupPolicy
@@ -52,9 +57,9 @@ func (a *API) listBackups(w http.ResponseWriter, r *http.Request) error {
 	}{a.policy(), views})
 }
 
-// restoreDatabase always keeps a copy of the current data. Only staff can
+// restoreBackup always keeps a copy of the current data. Only staff can
 // skip that, or choose the node.
-func (a *API) restoreDatabase(w http.ResponseWriter, r *http.Request) error {
+func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) error {
 	d, err := a.ownApp(r)
 	if err != nil {
 		return err
@@ -76,12 +81,12 @@ func (a *API) restoreDatabase(w http.ResponseWriter, r *http.Request) error {
 
 // --- Console ---------------------------------------------------------------
 
-func (a *API) adminListDatabases(w http.ResponseWriter, r *http.Request) error {
+func (a *API) adminListProtected(w http.ResponseWriter, r *http.Request) error {
 	p, err := pagination(r)
 	if err != nil {
 		return err
 	}
-	rows, total, err := a.Store.ProtectedDatabases(r.Context(), service.LateBefore(), strings.TrimSpace(r.URL.Query().Get("q")), p.PerPage, p.offset())
+	rows, total, err := a.Store.ProtectedData(r.Context(), service.LateBefore(), strings.TrimSpace(r.URL.Query().Get("q")), p.PerPage, p.offset())
 	if err != nil {
 		return err
 	}
@@ -144,7 +149,7 @@ func (a *API) adminRunBackup(w http.ResponseWriter, r *http.Request) error {
 	return a.acceptedBackups(w, r, id)
 }
 
-func (a *API) adminRestoreDatabase(w http.ResponseWriter, r *http.Request) error {
+func (a *API) adminRestoreBackup(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r)
 	if err != nil {
 		return err

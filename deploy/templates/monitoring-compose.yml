@@ -70,7 +70,8 @@ services:
     mem_limit: 256m
     cpus: "0.25"
     volumes:
-      - /:/rootfs:ro
+      # rslave: without it, cAdvisor would hold on to removed file systems.
+      - /:/rootfs:ro,rslave
       - /run:/run:ro
       - /sys:/sys:ro
       - /var/lib/docker:/var/lib/docker:ro

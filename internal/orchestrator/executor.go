@@ -44,6 +44,12 @@ type Site struct {
 	MoveDatabaseFrom *Target
 	// RestoreDatabase opens the backup that the database starts with.
 	RestoreDatabase func(ctx context.Context) (io.ReadCloser, error)
+	// Files is what the application may keep on disk, nil for nothing.
+	Files *Files
+	// MoveFilesFrom is the node that still holds the files.
+	MoveFilesFrom *Target
+	// RestoreFiles opens the backup that the application starts with.
+	RestoreFiles func(ctx context.Context) (io.ReadCloser, error)
 	// Project is the checked .tar.gz of a TemplateZipApp, only for Provision.
 	Project io.Reader
 }
@@ -58,6 +64,21 @@ type Database struct {
 	RAMMB        int
 	CPU          float64
 	LimitMB      int
+}
+
+// Files are the folders of an application that outlive its container.
+type Files struct {
+	LimitMB int
+	// Folders start with "+" to be kept in any case, or with "?" to be kept when
+	// the image has them. Relative ones are in the working folder of the image.
+	Folders []string
+}
+
+type FilesUsage struct {
+	DeploymentID int64
+	UsedMB       int
+	// Folders are the kept ones, as absolute paths in the container.
+	Folders []string
 }
 
 type DatabaseLimit struct {
@@ -124,6 +145,16 @@ type NodeExecutor interface {
 	// ImportDatabase stops the application and replaces its data with a dump
 	// from ExportDatabase. Restart brings the application back.
 	ImportDatabase(ctx context.Context, t Target, deploymentID int64, r io.Reader) error
+	// CheckFiles measures the files of applications on one node. Those that
+	// cannot be measured are left out.
+	CheckFiles(ctx context.Context, t Target, deploymentIDs []int64) ([]FilesUsage, error)
+	// FilesState returns a value that changes whenever the files do.
+	FilesState(ctx context.Context, t Target, deploymentID int64) (string, error)
+	// ExportFiles writes a .tar.gz while the application keeps running.
+	ExportFiles(ctx context.Context, t Target, deploymentID int64, w io.Writer) error
+	// ImportFiles stops the application and replaces its files with those from
+	// ExportFiles. Restart brings the application back.
+	ImportFiles(ctx context.Context, t Target, deploymentID int64, limitMB int, r io.Reader) error
 	// CheckSSL reports whether the node serves a trusted certificate for host.
 	CheckSSL(ctx context.Context, ip, host string) error
 }

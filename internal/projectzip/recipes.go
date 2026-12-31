@@ -143,10 +143,26 @@ if [ -n "$DB_NAME" ]; then
   export DB_CONNECTION="${DB_CONNECTION:-$driver}" DB_DATABASE="${DB_DATABASE:-$DB_NAME}" DB_USERNAME="${DB_USERNAME:-$DB_USER}"
 fi
 if [ -z "$APP_KEY" ] && ! grep -qs '^APP_KEY=.' .env; then
-  echo "APP_KEY belum diisi. Kunci sementara dipakai, jadi pengunjung harus masuk lagi setelah setiap deploy."
-  export APP_KEY="base64:$(head -c 32 /dev/urandom | base64)"
+  key="$STORAGE_DIR/laravel.key"
+  if [ -n "$STORAGE_DIR" ] && [ ! -s "$key" ]; then (umask 077 && echo "base64:$(head -c 32 /dev/urandom | base64)" >"$key"); fi
+  if [ -n "$STORAGE_DIR" ] && [ -s "$key" ]; then
+    export APP_KEY="$(cat "$key")"
+  else
+    echo "APP_KEY belum diisi. Kunci sementara dipakai, jadi pengunjung harus masuk lagi setelah setiap deploy."
+    export APP_KEY="base64:$(head -c 32 /dev/urandom | base64)"
+  fi
 fi
-[ -d database ] && [ ! -e database/database.sqlite ] && touch database/database.sqlite
+mkdir -p storage/app/public
+if [ -d database ]; then
+  if [ -n "$STORAGE_DIR" ]; then
+    # Kept between deployments, unlike the rest of this folder.
+    [ -e "$STORAGE_DIR/database.sqlite" ] || cp database/database.sqlite "$STORAGE_DIR/" 2>/dev/null || touch "$STORAGE_DIR/database.sqlite"
+    ln -sf "$STORAGE_DIR/database.sqlite" database/database.sqlite
+    chown www-data:www-data "$STORAGE_DIR" "$STORAGE_DIR/database.sqlite"
+  elif [ ! -e database/database.sqlite ]; then
+    touch database/database.sqlite
+  fi
+fi
 php artisan storage:link --force >/dev/null 2>&1
 php artisan migrate --force || echo "Migrasi database gagal, aplikasi tetap dijalankan."
 chown -R www-data:www-data storage bootstrap/cache database 2>/dev/null
@@ -172,6 +188,11 @@ chown -R www-data:www-data var 2>/dev/null
 `,
 }
 
+// djangoSQLite moves the default database file to the folder that outlives a
+// deployment.
+const djangoSQLite = `if [ -n "$STORAGE_DIR" ]; then ` +
+	`[ -e "$STORAGE_DIR/db.sqlite3" ] || [ ! -f db.sqlite3 ] || cp db.sqlite3 "$STORAGE_DIR/"; ln -sf "$STORAGE_DIR/db.sqlite3" db.sqlite3; fi; `
+
 func pythonImage(version, install, kind, start string) string {
 	servers := map[string]string{KindDjango: " && pip install --no-cache-dir gunicorn", KindFlask: " && pip install --no-cache-dir gunicorn",
 		KindFastAPI: " && pip install --no-cache-dir uvicorn"}
@@ -183,7 +204,7 @@ RUN rm -f Dockerfile && ` + install + servers[kind] + `
 `
 	if kind == KindDjango {
 		out += "RUN " + buildEnv + "python manage.py collectstatic --noinput || echo 'collectstatic dilewati'\n"
-		start = "python manage.py migrate --noinput || echo 'Migrasi database gagal, aplikasi tetap dijalankan.'; exec " + start
+		start = djangoSQLite + "python manage.py migrate --noinput || echo 'Migrasi database gagal, aplikasi tetap dijalankan.'; exec " + start
 	}
 	return out + `RUN useradd --system app && chown -R app /app
 USER app

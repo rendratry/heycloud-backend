@@ -63,6 +63,16 @@ func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFu
 	if s.RestoreDatabase != nil {
 		steps = append(steps, mockStep{"Memulihkan database dari cadangan", true})
 	}
+	if s.MoveFilesFrom != nil {
+		steps = append(steps, mockStep{"Memindahkan berkas aplikasi", true},
+			mockStep{fmt.Sprintf("[mock] files copied from %s", s.MoveFilesFrom.IP), false})
+	}
+	if s.RestoreFiles != nil {
+		steps = append(steps, mockStep{"Memulihkan berkas dari cadangan", true})
+	}
+	if s.Files != nil {
+		steps = append(steps, mockStep{fmt.Sprintf("[mock] %d MB for files in %v", s.Files.LimitMB, s.Files.Folders), false})
+	}
 	running := "Menjalankan website"
 	if s.isApp() {
 		running = "Menjalankan aplikasi"
@@ -119,6 +129,29 @@ func (m MockExecutor) ExportDatabase(_ context.Context, _ Target, deploymentID i
 }
 
 func (m MockExecutor) ImportDatabase(_ context.Context, _ Target, _ int64, r io.Reader) error {
+	_, err := io.Copy(io.Discard, r)
+	return err
+}
+
+func (m MockExecutor) CheckFiles(_ context.Context, _ Target, deploymentIDs []int64) ([]FilesUsage, error) {
+	out := []FilesUsage{}
+	for _, id := range deploymentIDs {
+		out = append(out, FilesUsage{DeploymentID: id, UsedMB: 48, Folders: []string{"/app/storage/app", domain.StorageDir}})
+	}
+	return out, nil
+}
+
+func (m MockExecutor) FilesState(_ context.Context, _ Target, deploymentID int64) (string, error) {
+	return fmt.Sprintf("simulated files of %d", deploymentID), nil
+}
+
+func (m MockExecutor) ExportFiles(_ context.Context, _ Target, deploymentID int64, w io.Writer) error {
+	z := gzip.NewWriter(w)
+	fmt.Fprintf(z, "simulated files of hc-site-%d\n", deploymentID) //nolint:errcheck // Close reports it
+	return z.Close()
+}
+
+func (m MockExecutor) ImportFiles(_ context.Context, _ Target, _ int64, _ int, r io.Reader) error {
 	_, err := io.Copy(io.Discard, r)
 	return err
 }
