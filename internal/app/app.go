@@ -61,7 +61,7 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 
 	api := &handler.API{Config: cfg, Store: store, Auth: auth, Nodes: nodes, Deployments: deployments, Billing: billing,
 		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring,
-		Admins: &service.Admins{Store: store}, Registrar: domains, Mock: mock}
+		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Registrar: domains, Mock: mock}
 	routes, err := api.Routes()
 	return &App{Handler: routes, Billing: billing, Nodes: nodes, Monitoring: monitoring, Deployments: deployments}, err
 }

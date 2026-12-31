@@ -29,6 +29,7 @@ type API struct {
 	Vouchers    *service.Vouchers
 	Admins      *service.Admins
 	Monitoring  *service.Monitoring
+	Analytics   *service.Analytics
 	Registrar   registrar.Registrar
 	// Mock is set only while the mock payment gateway is in use.
 	Mock *payment.MockGateway
@@ -127,6 +128,7 @@ func (a *API) Routes() (http.Handler, error) {
 				monitoring := feature(domain.FeatureMonitoring)
 				deployments := feature(domain.FeatureDeployments)
 				orders := feature(domain.FeatureOrders)
+				customers := feature(domain.FeatureCustomers)
 				packages := feature(domain.FeaturePackages)
 				vouchers := feature(domain.FeatureVouchers)
 				templates := feature(domain.FeatureTemplates)
@@ -137,6 +139,10 @@ func (a *API) Routes() (http.Handler, error) {
 				r.Method(http.MethodDelete, "/admins/{id}", endpoint(a.adminDeleteAdmin))
 
 				get(overview, "/overview", a.adminOverview)
+				get(overview, "/analytics", a.adminAnalytics)
+
+				get(customers, "/customers", a.adminListCustomers)
+				get(customers, "/customers/{id}", a.adminGetCustomer)
 
 				get(admin.With(allow(domain.FeatureNodes, domain.FeatureMonitoring, domain.FeatureDeployments)), "/nodes", a.adminListNodes)
 				post(nodes, "/nodes", a.adminCreateNode)

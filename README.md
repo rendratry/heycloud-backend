@@ -85,6 +85,15 @@ Superadmins manage discount codes at `/admin/vouchers`. A voucher takes off a pe
 - Uses are counted from invoices. An unpaid order holds its use, and gives it back when it expires or is cancelled.
 - At least Rp10,000 (`domain.MinPaymentIDR`) stays to be paid, because payment channels refuse tiny amounts. A voucher that covers the whole order skips payment and deploys at once, so give such codes a usage limit.
 
+## Business figures
+
+`GET /api/v1/admin/analytics` feeds the console's home page. Nothing is stored for it: every number is counted from users, invoices and services.
+
+- Revenue is what clients paid after vouchers, on the day the payment arrived. Days and months are WIB.
+- The current period ends now, so the previous one stops at the same time of its last day or month.
+- An invoice has no lines, so revenue is split by what the order contained. A backend ordered with a database is a kind of its own.
+- `monthly_value_idr` is the list price of everything that runs. It is not income: there are no renewals yet.
+
 ## Page templates
 
 Templates live in the `site_templates` table, and a superadmin manages them at `/admin/templates` in the console. No release is needed. `internal/sitepage/builtin` only seeds an empty table.
