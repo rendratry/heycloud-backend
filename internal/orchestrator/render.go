@@ -79,10 +79,9 @@ func (s Site) source() (kind, repo string) {
 func (s Site) environment() []EnvVar {
 	vars := map[string]string{}
 	if d := s.Database; d != nil {
-		port := strconv.Itoa(domain.DatabasePort)
-		vars["DB_HOST"], vars["DB_PORT"], vars["DB_NAME"] = domain.DatabaseHost, port, domain.DatabaseName
-		vars["DB_USER"], vars["DB_PASSWORD"] = domain.DatabaseUser, d.Password
-		vars["DATABASE_URL"] = DatabaseURL(d.Password)
+		for _, v := range domain.NewDatabaseLogin(d.Engine, d.Password).Env {
+			vars[v.Key] = v.Value
+		}
 	}
 	for _, v := range s.Env {
 		vars[v.Key] = v.Value
@@ -95,8 +94,14 @@ func (s Site) environment() []EnvVar {
 	return out
 }
 
-func DatabaseURL(password string) string {
-	return fmt.Sprintf("mysql://%s:%s@%s:%d/%s", domain.DatabaseUser, password, domain.DatabaseHost, domain.DatabasePort, domain.DatabaseName)
+// engines holds the server image and its data folder. A new major version
+// cannot read the files of an old one, so existing databases need a dump and
+// restore before the tag of MariaDB or PostgreSQL changes.
+var engines = map[string]struct{ image, dataDir string }{
+	domain.EngineMySQL:      {"mysql:8.4", "/var/lib/mysql"},
+	domain.EngineMariaDB:    {"mariadb:11.8", "/var/lib/mysql"},
+	domain.EnginePostgreSQL: {"postgres:18", "/var/lib/postgresql"},
+	domain.EngineValkey:     {"valkey/valkey:9", "/data"},
 }
 
 // subnet gives every site its own /28 inside 10.64.0.0/10. Docker's default
@@ -119,9 +124,15 @@ func renderCompose(s Site) (string, error) {
 		"Static": !s.isApp(), "Built": s.Template == domain.TemplateGitApp,
 	}
 	if d := s.Database; d != nil {
+		engine, known := engines[d.Engine]
+		if !known {
+			return "", fmt.Errorf("unknown database engine %q", d.Engine)
+		}
+		login := domain.NewDatabaseLogin(d.Engine, d.Password)
 		data["Database"] = map[string]any{
-			"Host": domain.DatabaseHost, "Name": domain.DatabaseName, "User": domain.DatabaseUser, "Password": d.Password, "RootPassword": d.RootPassword,
-			"RAMMB": d.RAMMB, "CPU": cpu(d.CPU), "BufferMB": max(d.RAMMB/4, 64),
+			"Engine": d.Engine, "Image": engine.image, "DataDir": engine.dataDir,
+			"Host": login.Host, "Name": login.Name, "User": login.User, "Password": d.Password, "RootPassword": d.RootPassword,
+			"RAMMB": d.RAMMB, "CPU": cpu(d.CPU), "BufferMB": max(d.RAMMB/4, 64), "MaxMemoryMB": d.LimitMB,
 		}
 	}
 	return renderConfig("site-compose.yml.tmpl", data)

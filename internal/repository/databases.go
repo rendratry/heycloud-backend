@@ -14,7 +14,13 @@ type DatabaseRow struct {
 }
 
 // LimitMB is the storage the client paid for.
-func (d DatabaseRow) LimitMB() int { return d.Features.StorageGB * 1024 }
+func (d DatabaseRow) LimitMB() int {
+	limit := d.Features.StorageGB * 1024
+	if d.Engine == domain.EngineValkey {
+		limit = min(limit, domain.ValkeyMaxMemoryMB(d.Features.RAMMB))
+	}
+	return limit
+}
 
 const databaseRows = `SELECT b.*, p.name AS package_name, p.features FROM client_databases b JOIN packages p ON p.id = b.package_id`
 
@@ -22,8 +28,8 @@ func (s *Store) CreateDatabase(ctx context.Context, d *domain.ClientDatabase) (e
 	d.CreatedAt = Now()
 	d.UpdatedAt = d.CreatedAt
 	d.ID, err = s.insert(ctx, `INSERT INTO client_databases
-		(deployment_id, package_id, invoice_id, status, encrypted_password, encrypted_root_password, created_at, updated_at)
-		VALUES (:deployment_id, :package_id, :invoice_id, :status, :encrypted_password, :encrypted_root_password, :created_at, :updated_at)`, d)
+		(deployment_id, package_id, invoice_id, engine, status, encrypted_password, encrypted_root_password, created_at, updated_at)
+		VALUES (:deployment_id, :package_id, :invoice_id, :engine, :status, :encrypted_password, :encrypted_root_password, :created_at, :updated_at)`, d)
 	return err
 }
 

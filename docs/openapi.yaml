@@ -4637,8 +4637,8 @@ components:
             type: array
             maxItems: 100
             description: >-
-              Set in the container next to DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD and DATABASE_URL, which exist when
-              the backend has a database and can be replaced here. PORT is reserved.
+              Set in the container next to the login of the backend's database (see env in DatabaseDetail), which can be
+              replaced here. PORT is reserved.
             items:
               type: object
               properties:
@@ -4669,6 +4669,10 @@ components:
           type: integer
           format: int64
           description: Adds a database to a backend.
+        database_engine:
+          allOf:
+          - $ref: '#/components/schemas/DatabaseEngine'
+          description: For the database of a backend or a bundle. MySQL when left out.
         voucher_code:
           type: string
           description: Any letter case.
@@ -4690,12 +4694,26 @@ components:
       required:
       - package_id
       - billing_cycle
+    DatabaseEngine:
+      type: string
+      enum:
+      - mysql
+      - mariadb
+      - postgresql
+      - valkey
+      description: >-
+        MySQL 8.4, MariaDB 11.8, PostgreSQL 18, or Valkey 9, the open source fork of Redis. It cannot change after the
+        order.
     DatabaseOrder:
       type: object
       properties:
         package_id:
           type: integer
           format: int64
+        engine:
+          allOf:
+          - $ref: '#/components/schemas/DatabaseEngine'
+          description: MySQL when left out.
         billing_cycle:
           type: string
           enum:
@@ -4710,6 +4728,8 @@ components:
     Database:
       type: object
       properties:
+        engine:
+          $ref: '#/components/schemas/DatabaseEngine'
         package_name:
           type: string
         status:
@@ -4721,6 +4741,7 @@ components:
           description: 'queued: paid, and created by the next deployment of the backend.'
         limit_mb:
           type: integer
+          description: The storage of the package. For Valkey half of its RAM, if that is less.
         used_mb:
           type: integer
           description: Measured every 5 minutes.
@@ -4740,6 +4761,7 @@ components:
           format: int64
           description: Unix epoch milliseconds (UTC)
       required:
+      - engine
       - package_name
       - status
       - limit_mb
@@ -4770,6 +4792,21 @@ components:
                 type: string
               url:
                 type: string
+              env:
+                type: array
+                description: >-
+                  The variables the application gets. DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD and DATABASE_URL, or
+                  for Valkey REDIS_HOST, REDIS_PORT, REDIS_PASSWORD and REDIS_URL.
+                items:
+                  type: object
+                  properties:
+                    key:
+                      type: string
+                    value:
+                      type: string
+                  required:
+                  - key
+                  - value
             required:
             - host
             - port
@@ -4777,6 +4814,7 @@ components:
             - user
             - password
             - url
+            - env
         required:
         - login
     CustomDomain:

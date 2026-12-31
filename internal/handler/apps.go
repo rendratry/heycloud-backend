@@ -6,7 +6,6 @@ import (
 	"net/http"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
-	"github.com/rendratry/heycloud-backend/internal/orchestrator"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/service"
 )
@@ -64,19 +63,10 @@ func (a *API) redeploy(w http.ResponseWriter, r *http.Request) error {
 	return a.writeDeployment(w, r, http.StatusAccepted, d)
 }
 
-type databaseLogin struct {
-	Host     string `json:"host"`
-	Port     int    `json:"port"`
-	Name     string `json:"name"`
-	User     string `json:"user"`
-	Password string `json:"password"`
-	URL      string `json:"url"`
-}
-
 type databaseDetail struct {
 	databaseView
 	// Login is null until the database is paid for.
-	Login *databaseLogin `json:"login"`
+	Login *domain.DatabaseLogin `json:"login"`
 }
 
 func (a *API) getDatabase(w http.ResponseWriter, r *http.Request) error {
@@ -97,8 +87,8 @@ func (a *API) getDatabase(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		view.Login = &databaseLogin{domain.DatabaseHost, domain.DatabasePort, domain.DatabaseName, domain.DatabaseUser, password,
-			orchestrator.DatabaseURL(password)}
+		login := domain.NewDatabaseLogin(db.Engine, password)
+		view.Login = &login
 	}
 	return ok(w, http.StatusOK, view)
 }

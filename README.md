@@ -1,6 +1,6 @@
 # Hey Cloud Backend
 
-REST API for [Hey Cloud](https://heycloud.id): accounts, orders, iPaymu payments, and automated deployment of landing pages, backends and MySQL databases across VPS nodes from any provider.
+REST API for [Hey Cloud](https://heycloud.id): accounts, orders, iPaymu payments, and automated deployment of landing pages, backends and databases across VPS nodes from any provider.
 
 Go, Chi, `sqlx` and MySQL 8. The frontend lives in [`rendratry/heycloud`](https://github.com/rendratry/heycloud).
 
@@ -42,12 +42,23 @@ By default nothing outside your machine is touched: nodes and payments are simul
 | --- | --- | --- |
 | `landing_page` | A page from a template | nginx container |
 | `backend` | Their own app, from a public Docker image or a public Git repository with a `Dockerfile` | the client's container |
-| `database` | Private MySQL 8.4, an add-on to a backend | its own container on the backend's network |
+| `database` | Private MySQL, MariaDB, PostgreSQL or Valkey server, an add-on to a backend | its own container on the backend's network |
 | `bundle` | One of each, for one price | the packages it names |
 
 Each product has any number of sizes, which are rows in `packages` and managed at `/admin/packages`. A bundle has no limits of its own: it names one package of each product and its parts get those limits.
 
-**Databases** have no public port, so only the client's own backend reaches them, through `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` and `DATABASE_URL`. Passwords and environment variables are encrypted at rest and never returned to admins. MySQL has no storage limit of its own, so the API measures every database each 5 minutes and makes a full one read-only (deleting still works) until there is room. Moving a backend to another node stops it, copies its database, and only then removes the old one.
+**Databases** have no public port, so only the client's own backend reaches them. The client picks the engine when ordering, at the same price, and cannot change it later:
+
+| `engine` | Image | Variables the backend gets |
+| --- | --- | --- |
+| `mysql` (default) | `mysql:8.4` | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DATABASE_URL` |
+| `mariadb` | `mariadb:11.8` | the same, also with a `mysql://` URL |
+| `postgresql` | `postgres:18` | the same, with a `postgresql://` URL |
+| `valkey` | `valkey/valkey:9`, the open source fork of Redis | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_URL` |
+
+Passwords and environment variables are encrypted at rest and never returned to admins. The SQL engines have no storage limit of their own, so the API measures every database each 5 minutes and makes a full one read-only (deleting still works) until there is room. Valkey keeps its data in RAM and refuses new data at half the RAM of the package. Moving a backend to another node stops it, copies its database, and only then removes the old one.
+
+To add an engine, extend the `engine` column, `engines` in `render.go`, `NewDatabaseLogin`, `site-compose.yml.tmpl` and the `case` blocks in `node.sh`. MongoDB is left out on purpose: its licence (SSPL) makes a company that sells it as a service publish the source of its whole platform.
 
 **Backends keep no files.** Every deployment starts a fresh container, so data belongs in the database.
 
@@ -286,6 +297,8 @@ The full-flow tests need MySQL and are skipped without `TEST_DB_DSN`. They creat
 docker run -d --name hc-test-mysql -e MYSQL_ROOT_PASSWORD=test -p 127.0.0.1:3307:3306 mysql:8.4
 TEST_DB_DSN='root:test@tcp(127.0.0.1:3307)/' go test ./...
 ```
+
+With Docker, `TEST_DOCKER=1 go test ./internal/orchestrator` also runs every database engine for real: login, dump and restore, storage limit and restart.
 
 ## Layout
 

@@ -116,8 +116,11 @@ func (s *Deployments) Redeploy(ctx context.Context, d domain.Deployment) error {
 
 // --- Databases -------------------------------------------------------------
 
-func (s *Deployments) newDatabase(packageID int64) (*domain.ClientDatabase, error) {
-	db := &domain.ClientDatabase{PackageID: packageID, Status: domain.DatabasePendingPayment}
+func (s *Deployments) newDatabase(packageID int64, engine string) (*domain.ClientDatabase, error) {
+	if engine == "" {
+		engine = domain.EngineMySQL
+	}
+	db := &domain.ClientDatabase{PackageID: packageID, Engine: engine, Status: domain.DatabasePendingPayment}
 	for _, secret := range []*string{&db.EncryptedPassword, &db.EncryptedRootPassword} {
 		// 26 letters and digits, so it is safe in URLs and config files.
 		token, err := s.Nodes.Cipher.Encrypt(rand.Text())
@@ -143,7 +146,7 @@ func (s *Deployments) attachDatabase(ctx context.Context, d domain.Deployment, s
 	if err != nil {
 		return nil, err
 	}
-	config := &orchestrator.Database{RAMMB: db.Features.RAMMB, CPU: db.Features.CPU}
+	config := &orchestrator.Database{Engine: db.Engine, LimitMB: db.LimitMB(), RAMMB: db.Features.RAMMB, CPU: db.Features.CPU}
 	if config.Password, err = s.DatabasePassword(db.ClientDatabase); err != nil {
 		return nil, err
 	}
@@ -161,8 +164,8 @@ func (s *Deployments) attachDatabase(ctx context.Context, d domain.Deployment, s
 	return &db, nil
 }
 
-// CheckDatabases measures every running database. MySQL has no storage limit
-// of its own, so a full database becomes read-only until space is freed.
+// CheckDatabases measures every running database. SQL servers have no
+// storage limit of their own, so a full database becomes read-only until space is freed.
 func (s *Deployments) CheckDatabases(ctx context.Context) error {
 	rows, err := s.Store.RunningDatabases(ctx)
 	if err != nil {

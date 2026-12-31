@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 )
 
 type Role string
@@ -236,14 +237,53 @@ const (
 	DatabaseActive    = "active"
 	DatabaseCancelled = "cancelled"
 
-	// Every database has a server of its own, so the names can be the same.
-	DatabaseHost = "db"
-	DatabasePort = 3306
-	DatabaseName = "app"
-	DatabaseUser = "app"
+	EngineMySQL      = "mysql"
+	EngineMariaDB    = "mariadb"
+	EnginePostgreSQL = "postgresql"
+	// EngineValkey is the open source fork of Redis.
+	EngineValkey = "valkey"
 )
 
-// ClientDatabase is a private MySQL server next to one backend.
+// DatabaseLogin is how a backend reaches its database. Every database has a
+// server of its own, so only the password differs between clients.
+type DatabaseLogin struct {
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Name     string `json:"name"`
+	User     string `json:"user"`
+	Password string `json:"password"`
+	URL      string `json:"url"`
+	// Env is what the application gets.
+	Env []EnvVar `json:"env"`
+}
+
+func NewDatabaseLogin(engine, password string) DatabaseLogin {
+	l := DatabaseLogin{Host: "db", Port: 3306, Name: "app", User: "app", Password: password}
+	// MariaDB speaks the MySQL protocol, and few libraries know mariadb://.
+	scheme, prefix, urlKey := "mysql", "DB", "DATABASE_URL"
+	switch engine {
+	case EnginePostgreSQL:
+		l.Port, scheme = 5432, "postgresql"
+	case EngineValkey:
+		// The names Redis libraries look for. DATABASE_URL would make a
+		// framework treat it as its SQL database.
+		l.Port, l.Name, l.User, scheme, prefix, urlKey = 6379, "0", "default", "redis", "REDIS", "REDIS_URL"
+	}
+	port := strconv.Itoa(l.Port)
+	l.URL = fmt.Sprintf("%s://%s:%s@%s:%s/%s", scheme, l.User, password, l.Host, port, l.Name)
+	l.Env = []EnvVar{{prefix + "_HOST", l.Host}, {prefix + "_PORT", port}}
+	if engine != EngineValkey {
+		l.Env = append(l.Env, EnvVar{"DB_NAME", l.Name}, EnvVar{"DB_USER", l.User})
+	}
+	l.Env = append(l.Env, EnvVar{prefix + "_PASSWORD", password}, EnvVar{urlKey, l.URL})
+	return l
+}
+
+// ValkeyMaxMemoryMB is what fits in a Valkey database. It keeps all data in
+// RAM, and needs the other half to rewrite its file.
+func ValkeyMaxMemoryMB(ramMB int) int { return ramMB / 2 }
+
+// ClientDatabase is a private database server next to one backend.
 type ClientDatabase struct {
 	ID           int64 `db:"id"`
 	DeploymentID int64 `db:"deployment_id"`
@@ -252,6 +292,7 @@ type ClientDatabase struct {
 	// NodeID is where the data lives. It differs from the backend's node while
 	// a migration is unfinished.
 	NodeID                *int64 `db:"vps_node_id"`
+	Engine                string `db:"engine"`
 	Status                string `db:"status"`
 	EncryptedPassword     string `db:"encrypted_password"`
 	EncryptedRootPassword string `db:"encrypted_root_password"`

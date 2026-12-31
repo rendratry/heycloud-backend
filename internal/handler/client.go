@@ -197,6 +197,7 @@ type deploymentView struct {
 }
 
 type databaseView struct {
+	Engine      string `json:"engine"`
 	PackageName string `json:"package_name"`
 	Status      string `json:"status"`
 	LimitMB     int    `json:"limit_mb"`
@@ -207,7 +208,7 @@ type databaseView struct {
 }
 
 func viewDatabase(d repository.DatabaseRow) databaseView {
-	return databaseView{d.PackageName, d.Status, d.LimitMB(), d.UsedMB, d.IsOverLimit, d.CheckedAt, d.ExpiresAt}
+	return databaseView{d.Engine, d.PackageName, d.Status, d.LimitMB(), d.UsedMB, d.IsOverLimit, d.CheckedAt, d.ExpiresAt}
 }
 
 // views adds each backend's database to the deployments.

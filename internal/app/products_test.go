@@ -256,3 +256,46 @@ func TestBundleExpiryClosesEveryPart(t *testing.T) {
 		}
 	}
 }
+
+func TestDatabaseEngines(t *testing.T) {
+	e := newEnv(t)
+	admin, client := e.admin(), e.client("budi@example.com")
+	login := func(id int) object {
+		return client.want(200, "GET", fmt.Sprintf("/deployments/%d/database", id), nil)
+	}
+
+	// With a backend.
+	ids, inv := client.place(object{"package_id": 4, "database_package_id": 7, "database_engine": "postgresql", "app": backend("api-budi")})
+	client.pay(inv)
+	d := admin.awaitStatus(ids[0], "active")
+	if d["database"].(object)["engine"] != "postgresql" || e.exec.lastSite().Database.Engine != "postgresql" {
+		t.Fatalf("unexpected backend %v", d)
+	}
+	if l := login(ids[0])["login"].(object); num(l["port"]) != 5432 || !strings.HasPrefix(l["url"].(string), "postgresql://app:") || len(l["env"].([]any)) != 6 {
+		t.Fatalf("unexpected login %v", l)
+	}
+
+	// In a bundle. Valkey keeps its data in RAM, so RAM sets the limit.
+	ids, inv = client.place(object{"package_id": 10, "database_engine": "valkey", "site": site("tokobudi", 1), "app": backend("api-toko")})
+	client.pay(inv)
+	d = admin.awaitStatus(ids[1], "active")
+	if db := d["database"].(object); db["engine"] != "valkey" || num(db["limit_mb"]) != 256 {
+		t.Fatalf("unexpected backend %v", d)
+	}
+
+	// Added later. Clients that send no engine get MySQL.
+	ids, inv = client.place(object{"package_id": 4, "app": backend("api-lain")})
+	client.pay(inv)
+	admin.awaitStatus(ids[0], "active")
+	path := fmt.Sprintf("/deployments/%d/database", ids[0])
+	client.want(422, "POST", path, object{"package_id": 7, "billing_cycle": "monthly", "engine": "oracle"})
+	first := client.want(201, "POST", path, object{"package_id": 7, "billing_cycle": "monthly"})
+	if got := login(ids[0]); got["engine"] != "mysql" {
+		t.Fatalf("unexpected database %v", got)
+	}
+	admin.want(200, "POST", fmt.Sprintf("/admin/invoices/%d/cancel", num(first["id"])), nil)
+	client.want(201, "POST", path, object{"package_id": 7, "billing_cycle": "monthly", "engine": "mariadb"})
+	if got := login(ids[0]); got["engine"] != "mariadb" {
+		t.Fatalf("unexpected database %v", got)
+	}
+}

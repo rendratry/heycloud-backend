@@ -48,12 +48,14 @@ type Site struct {
 
 type EnvVar struct{ Key, Value string }
 
-// Database is a private MySQL server next to the site.
+// Database is a private database server next to the site.
 type Database struct {
+	Engine       string
 	Password     string
 	RootPassword string
 	RAMMB        int
 	CPU          float64
+	LimitMB      int
 }
 
 type DatabaseLimit struct {

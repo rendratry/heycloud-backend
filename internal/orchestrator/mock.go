@@ -54,7 +54,7 @@ func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFu
 			mockStep{fmt.Sprintf("[mock] database copied from %s", s.MoveDatabaseFrom.IP), false})
 	}
 	if s.Database != nil {
-		steps = append(steps, mockStep{fmt.Sprintf("[mock] container hc-db-%d started, %d MB RAM", s.DeploymentID, s.Database.RAMMB), false})
+		steps = append(steps, mockStep{fmt.Sprintf("[mock] container hc-db-%d started, %s, %d MB RAM", s.DeploymentID, s.Database.Engine, s.Database.RAMMB), false})
 	}
 	if s.RestoreDatabase != nil {
 		steps = append(steps, mockStep{"Memulihkan database dari cadangan", true})
