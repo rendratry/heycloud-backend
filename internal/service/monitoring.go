@@ -26,8 +26,10 @@ type Monitoring struct {
 	Monitor     orchestrator.Monitor
 	SitesDomain string
 
-	mu     sync.Mutex
-	states map[int64]NodeState
+	mu           sync.Mutex
+	states       map[int64]NodeState
+	reports      map[reportKey]*report
+	reportsSince time.Time
 }
 
 // NodeState is the result of the last reading.
@@ -40,7 +42,12 @@ type NodeState struct {
 	Error string `json:"error"`
 }
 
-func (s *Monitoring) Run(ctx context.Context) { every(ctx, pollInterval, s.Poll) }
+func (s *Monitoring) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	wg.Go(func() { every(ctx, visitsInterval, s.CollectVisits) })
+	every(ctx, pollInterval, s.Poll)
+	wg.Wait()
+}
 
 func monitored(n domain.Node) bool {
 	return n.SetupStatus != domain.SetupNone && n.IsPrepared

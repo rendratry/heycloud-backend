@@ -383,7 +383,7 @@ check_ports() {
 
 # Client containers can reach Caddy, so its metrics need a password.
 caddy_metrics() {
-  mkdir -p "$ROOT/monitoring" "$ROOT/caddy/metrics"
+  mkdir -p "$ROOT/monitoring" "$ROOT/caddy/metrics" "$ROOT/caddy/visits"
   [ -s "$ROOT/monitoring/caddy-token" ] || od -An -N24 -tx1 /dev/urandom | tr -d ' \n' >"$ROOT/monitoring/caddy-token"
   # Prometheus runs as another user.
   chmod 644 "$ROOT/monitoring/caddy-token"
@@ -425,8 +425,8 @@ start_monitoring() {
   mon="docker compose --ansi never --progress plain -f $ROOT/monitoring/compose.yml"
   $mon pull --quiet
   $mon up -d --remove-orphans 2>&1
-  # Prometheus only reads its configuration at the start.
-  $mon restart prometheus 2>&1
+  # These only read their configuration at the start.
+  $mon restart prometheus visits 2>&1
   n=0
   until docker exec heycloud-prometheus wget -q -O /dev/null http://127.0.0.1:19090/-/ready 2>/dev/null; do
     n=$((n + 1))
@@ -469,6 +469,7 @@ case $CMD in
     reload_caddy </dev/null
     ;;
   monitoring) start_monitoring </dev/null ;;
+  visits) docker exec heycloud-visits cat /state/report.json </dev/null ;;
   probe)
     echo "cpu=$(nproc)"
     awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{printf "ram_total=%d\nram_used=%d\n", t/1024, (t-a)/1024}' /proc/meminfo

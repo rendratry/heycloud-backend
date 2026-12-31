@@ -279,10 +279,24 @@ Each node measures itself, and the superadmin console at `/admin/monitoring` dra
 | cAdvisor | CPU and memory of every container |
 | Caddy | requests, status codes, response times and traffic per hostname |
 | Prometheus | collects the above every 15 seconds and keeps 15 days, at most 2 GB |
+| `visits.py` | visitors and page views per website and day |
 
 They listen on `127.0.0.1` only (ports 19090, 19100, 19101 and 19180). The API queries Prometheus through its SSH connection, so no port has to be opened. It reads the latest state of every node each 30 seconds and keeps that in memory; history is read when a chart is opened. On an almost empty node they used about 80 MB of memory together. Prometheus is limited to 512 MB, cAdvisor to 256 MB and node-exporter to 64 MB.
 
 Visits to `http://` addresses are counted once, after the redirect. A site that moves to another node starts with an empty history there.
+
+### What clients see
+
+Clients see the monitoring of their own services at `/dashboard/services/{id}/monitoring`. CPU and memory are percentages of the package, never megabytes or cores, and errors do not mention the server. The API keeps each reading for 30 seconds, because every reading is an SSH login.
+
+**Visitors.** Caddy logs page requests to `/opt/heycloud/caddy/visits`. The container `heycloud-visits` counts them every 10 seconds and empties the log, which can never be larger than about 100 MB. The API fetches the counts every 2 minutes and stores them in `site_visits`, so they survive moves and are not limited to 15 days.
+
+- A page view is a `GET` from a browser that is answered with an HTML page. Images, API calls, errors, link previews, bots and prefetches do not count.
+- A visitor is a different IP address and browser on one day in Jakarta. Somebody who comes back the next day counts again.
+- IP addresses are on disk for seconds and never leave the server. What is kept is a hash with a random salt that is replaced every day.
+- A backend that only answers with JSON has requests, but no visitors.
+
+Nodes that were set up before this existed need **Siapkan ulang** once, and their sites count from their next deployment.
 
 ## Outage alerts
 
