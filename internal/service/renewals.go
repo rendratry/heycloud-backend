@@ -201,6 +201,7 @@ func (b *Billing) retryRenewed(ctx context.Context) error {
 // resumeRenewed brings services back right after a payment. If that fails,
 // retryRenewed goes on.
 func (b *Billing) resumeRenewed(ctx context.Context) {
+	b.Deployments.recheckDatabases()
 	ids, err := b.Store.RenewedDeployments(ctx)
 	if err != nil {
 		slog.Error("cannot look up renewed services", "error", err)

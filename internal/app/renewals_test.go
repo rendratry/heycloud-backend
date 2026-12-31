@@ -39,6 +39,18 @@ func expiry(s *session, id int) int64 {
 	return int64(s.want(200, "GET", fmt.Sprintf("/deployments/%d", id), nil)["expires_at"].(float64))
 }
 
+// awaitWritable waits for the check that a payment starts by itself.
+func (e *env) awaitWritable(s *session, path string) {
+	e.t.Helper()
+	for range 100 {
+		if s.want(200, "GET", path, nil)["is_over_limit"] == false {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	e.t.Fatal("a paid database must be writable again at once")
+}
+
 func (s *session) renewal(id int) object {
 	s.t.Helper()
 	r, _ := s.want(200, "GET", fmt.Sprintf("/deployments/%d", id), nil)["renewal"].(object)
@@ -294,7 +306,7 @@ func TestUnpaidDatabaseBecomesReadOnly(t *testing.T) {
 	check(true)
 	admin.awaitStatus(ids[0], "active")
 	budi.pay(num(r["invoice_id"]))
-	check(false)
+	e.awaitWritable(budi, path)
 	if _, _, logs := budi.do("GET", fmt.Sprintf("/deployments/%d/logs", ids[0]), nil); !strings.Contains(logs, "Database hanya bisa dibaca") {
 		t.Fatalf("unexpected logs %s", logs)
 	}

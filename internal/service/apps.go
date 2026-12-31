@@ -184,6 +184,15 @@ type databaseCheck struct {
 	unpaid bool
 }
 
+// recheckDatabases makes a paid database writable without waiting for the next
+// interval.
+func (s *Deployments) recheckDatabases() {
+	select {
+	case s.databasesDue <- struct{}{}:
+	default: // One is already waiting.
+	}
+}
+
 // CheckDatabases measures every running database. SQL servers have
 // no storage limit of their own, so a full one becomes read-only until space is freed. One
 // whose renewal was missed becomes read-only too: the backend it belongs to may

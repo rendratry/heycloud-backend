@@ -59,8 +59,10 @@ type Deployments struct {
 	SSLAttempts int
 	SSLWait     time.Duration
 
-	jobs  chan job
-	locks sync.Map // deployment id -> *sync.Mutex
+	jobs chan job
+	// databasesDue asks for a check now, instead of at the next interval.
+	databasesDue chan struct{}
+	locks        sync.Map // deployment id -> *sync.Mutex
 	// dataLocks keep a backup from reading a database during a restore.
 	dataLocks   sync.Map // deployment id -> *sync.Mutex
 	backupMu    sync.Mutex
@@ -74,6 +76,7 @@ type Deployments struct {
 // until they are done.
 func (s *Deployments) Start(ctx context.Context) error {
 	s.jobs = make(chan job, 256)
+	s.databasesDue = make(chan struct{}, 1)
 	n, err := s.Store.RequeueInterrupted(ctx)
 	if err != nil {
 		return err
@@ -95,7 +98,7 @@ func (s *Deployments) Start(ctx context.Context) error {
 	}
 	s.wg.Go(func() { every(ctx, pickupInterval, s.pickUpQueued) })
 	s.wg.Go(func() { every(ctx, sslRecheck, s.recheckSSL) })
-	s.wg.Go(func() { every(ctx, databaseRecheck, s.CheckDatabases) })
+	s.wg.Go(func() { everyOr(ctx, databaseRecheck, s.databasesDue, s.CheckDatabases) })
 	s.wg.Go(func() { every(ctx, domainRecheck, s.SyncDomains) })
 	if s.DNS != nil {
 		s.wg.Go(func() { every(ctx, dnsRecheck, s.SyncDNS) })
@@ -109,6 +112,11 @@ func (s *Deployments) Start(ctx context.Context) error {
 func (s *Deployments) Wait() { s.wg.Wait() }
 
 func every(ctx context.Context, interval time.Duration, fn func(context.Context) error) {
+	everyOr(ctx, interval, nil, fn)
+}
+
+// everyOr also runs when something arrives on now.
+func everyOr(ctx context.Context, interval time.Duration, now <-chan struct{}, fn func(context.Context) error) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -119,6 +127,7 @@ func every(ctx context.Context, interval time.Duration, fn func(context.Context)
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-now:
 		}
 	}
 }
@@ -601,6 +610,8 @@ func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, j job)
 			return err
 		}
 		log(domain.LevelInfo, "Layanan aktif kembali", true)
+		// Its database may have been made read-only before it was suspended.
+		s.recheckDatabases()
 		s.addQueuedDatabase(ctx, d.ID)
 	}
 	return nil

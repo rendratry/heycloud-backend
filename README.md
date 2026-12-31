@@ -56,7 +56,7 @@ Each product has any number of sizes, which are rows in `packages` and managed a
 | `postgresql` | `postgres:18` | the same, with a `postgresql://` URL |
 | `valkey` | `valkey/valkey:9`, the open source fork of Redis | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_URL` |
 
-Passwords and environment variables are encrypted at rest and never returned to admins. The SQL engines have no storage limit of their own, so the API measures every database each 5 minutes and makes a full one read-only (deleting still works) until there is room. Valkey keeps its data in RAM and refuses new data at half the RAM of the package. Moving a backend to another node stops it, copies its database, and only then removes the old one.
+Passwords and environment variables are encrypted at rest and never returned to admins. The SQL engines have no storage limit of their own, so the API measures every database each 5 minutes and makes a full one read-only (deleting still works) until there is room. Valkey keeps its data in RAM and refuses new data at half the RAM of the package. A database with an unpaid renewal is read-only too, whatever its engine, and is writable again right after the payment. Moving a backend to another node stops it, copies its database, and only then removes the old one.
 
 To add an engine, extend the `engine` column, `engines` in `render.go`, `NewDatabaseLogin`, `site-compose.yml.tmpl` and the `case` blocks in `node.sh`. MongoDB is left out on purpose: its licence (SSPL) makes a company that sells it as a service publish the source of its whole platform.
 
@@ -334,21 +334,26 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
 ## Going to production
 
 1. Have a MySQL 8 database and an empty server for the API. Do not run client sites on the same server: their Caddy needs ports 80 and 443.
-2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `DB_DSN`, the two secrets, the first superadmin, the iPaymu credentials, the mail service and the backup storage. `deploy/docker-compose.yml` is for local use.
+2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `DB_DSN`, the two secrets, the first superadmin, the iPaymu credentials, the mail service, the backup storage, `UPLOAD_DIR=/data/uploads` and `CLAMAV_ADDR=clamav:3310`. `deploy/docker-compose.yml` is for local use.
 3. Build and start the API. It migrates and seeds the database by itself:
 
    ```sh
    docker build -f deploy/Dockerfile -t heycloud-api .
-   docker run -d --name heycloud-api --restart unless-stopped --env-file .env -p 127.0.0.1:8080:8080 heycloud-api
+   docker network create heycloud
+   docker run -d --name clamav --restart unless-stopped --network heycloud -v clamav-data:/var/lib/clamav clamav/clamav:stable
+   docker run -d --name heycloud-api --restart unless-stopped --network heycloud --env-file .env \
+     -v heycloud-uploads:/data/uploads -p 127.0.0.1:8080:8080 heycloud-api
    curl http://127.0.0.1:8080/healthz
    ```
+
+   The `heycloud-uploads` volume holds the projects that clients sent as a ZIP. Without it they are lost when the container is replaced. A `DB_DSN` on `127.0.0.1` would mean the container itself, so use an address that it can reach. ClamAV needs a few minutes for its first start.
 
    Docker reads `--env-file` literally, so write values without quotes there, also those with spaces.
 4. Put a reverse proxy with HTTPS in front as `api.heycloud.id`. With Caddy: `api.heycloud.id { reverse_proxy 127.0.0.1:8080 }`.
 5. Deploy the website (see its README) with `NEXT_PUBLIC_API_URL=https://api.heycloud.id`.
 6. Sign in at `/admin`, set the real prices at `/admin/packages`, and add the first nodes with the tags `umkm-shared` and `high-cpu`.
 
-To update, back up the database, build again and replace the container. Deploy the API and the website together. `golang-migrate` skips a migration whose number is lower than one already applied, so a new migration always takes the next free number (000006 is unused on purpose).
+To update, back up the database and the uploads volume, build again and replace the container. Deploy the API and the website together. `golang-migrate` skips a migration whose number is lower than one already applied, so a new migration always takes the next free number (000006 is unused on purpose).
 
 Keep in mind:
 
