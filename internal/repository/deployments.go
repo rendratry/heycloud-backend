@@ -104,6 +104,19 @@ func (s *Store) SubdomainTaken(ctx context.Context, name string) (ok bool, err e
 	return ok, s.get(ctx, &ok, `SELECT EXISTS (SELECT 1 FROM deployments WHERE subdomain = ?)`, name)
 }
 
+type PublishedSubdomain struct {
+	ID        int64  `db:"id"`
+	Subdomain string `db:"subdomain"`
+	NodeIP    string `db:"node_ip"`
+}
+
+// PublishedSubdomains lists the free subdomains that must resolve. Suspended
+// sites count, because they show a notice.
+func (s *Store) PublishedSubdomains(ctx context.Context) (out []PublishedSubdomain, err error) {
+	return out, s.list(ctx, &out, `SELECT d.id, d.subdomain, n.ip_address AS node_ip FROM deployments d JOIN vps_nodes n ON n.id = d.vps_node_id
+		WHERE d.subdomain IS NOT NULL AND d.status IN ('active', 'suspended') ORDER BY d.id`)
+}
+
 // Transition is a compare-and-set on status. Only one caller can win it.
 func (s *Store) Transition(ctx context.Context, id int64, from, to domain.DeploymentStatus) (bool, error) {
 	n, err := s.exec(ctx, `UPDATE deployments SET status = ?, updated_at = ? WHERE id = ? AND status = ?`, to, Now(), id, from)

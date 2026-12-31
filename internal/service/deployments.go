@@ -7,11 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/rendratry/heycloud-backend/internal/dns"
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
-	"github.com/rendratry/heycloud-backend/internal/registrar"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/sitepage"
 )
@@ -35,10 +36,11 @@ type job struct {
 // MySQL, so it survives restarts. Run one API process per database: startup
 // recovery assumes nobody else is provisioning.
 type Deployments struct {
-	Store       *repository.Store
-	Nodes       *Nodes
-	Executor    orchestrator.NodeExecutor
-	Registrar   registrar.Registrar
+	Store    *repository.Store
+	Nodes    *Nodes
+	Executor orchestrator.NodeExecutor
+	// DNS is nil when records are made by hand.
+	DNS         *dns.Cloudflare
 	SitesDomain string
 	Workers     int
 	// SSLAttempts and SSLWait bound the certificate check after provisioning.
@@ -48,6 +50,8 @@ type Deployments struct {
 	jobs  chan job
 	locks sync.Map // deployment id -> *sync.Mutex
 	wg    sync.WaitGroup
+	// foreignNames are subdomains the zone uses for something else.
+	foreignNames atomic.Pointer[map[string]bool]
 }
 
 // Start launches the workers. They stop when ctx is cancelled; Wait blocks
@@ -76,6 +80,9 @@ func (s *Deployments) Start(ctx context.Context) error {
 	s.wg.Go(func() { every(ctx, pickupInterval, s.pickUpQueued) })
 	s.wg.Go(func() { every(ctx, sslRecheck, s.recheckSSL) })
 	s.wg.Go(func() { every(ctx, databaseRecheck, s.CheckDatabases) })
+	if s.DNS != nil {
+		s.wg.Go(func() { every(ctx, dnsRecheck, s.SyncDNS) })
+	}
 	return nil
 }
 
@@ -335,6 +342,10 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 	defer cancel()
 	log := s.logger(ctx, id, d.NodeID, domain.ActionProvision)
 	log(domain.LevelInfo, fmt.Sprintf("deploying to node %s (%s)", node.Name, node.IPAddress), false)
+	// A new site gets its record first, so that nobody caches a missing name and
+	// the certificate can be issued at once. A migrating site keeps the old
+	// address until the new node serves it.
+	pointed := d.PreviousNodeID == nil && s.pointSubdomain(ctx, d, node, log)
 	if err := s.Executor.Provision(ctx, target, site, log); err != nil {
 		return d.NodeID, err
 	}
@@ -348,7 +359,9 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 			log(domain.LevelInfo, "Database siap dan terhubung ke aplikasi", true)
 		}
 	}
-	s.updateDNS(ctx, d, node, log)
+	if !pointed {
+		s.pointSubdomain(ctx, d, node, log)
+	}
 
 	log(domain.LevelInfo, "Memeriksa sertifikat SSL", true)
 	ssl := s.awaitSSL(ctx, node.IPAddress, site.Hosts)
@@ -365,19 +378,6 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 		s.leavePreviousNode(ctx, d, site)
 	}
 	return d.NodeID, nil
-}
-
-// updateDNS covers free subdomains only; clients manage custom domains.
-func (s *Deployments) updateDNS(ctx context.Context, d domain.Deployment, node domain.Node, log orchestrator.LogFunc) {
-	if d.Subdomain == nil {
-		return
-	}
-	host := *d.Subdomain + "." + s.SitesDomain
-	if err := s.Registrar.UpdateDNS(ctx, host, node.IPAddress); err != nil {
-		log(domain.LevelError, fmt.Sprintf("DNS update for %s failed: %v", host, err), false)
-	} else if s.Registrar.Simulated() {
-		log(domain.LevelWarn, fmt.Sprintf("DNS is simulated: create the A record %s -> %s yourself", host, node.IPAddress), false)
-	}
 }
 
 func (s *Deployments) awaitSSL(ctx context.Context, ip string, hosts []string) string {

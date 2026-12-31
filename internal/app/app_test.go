@@ -107,7 +107,9 @@ type env struct {
 
 // newEnv runs the whole API on a throwaway database. TEST_DB_DSN needs the
 // right to create databases.
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvWith(t, func(*App) {}) }
+
+func newEnvWith(t *testing.T, configure func(*App)) *env {
 	t.Helper()
 	base := os.Getenv("TEST_DB_DSN")
 	if base == "" {
@@ -149,6 +151,7 @@ func newEnv(t *testing.T) *env {
 	}
 	exec := &fakeExecutor{}
 	a.Deployments.Executor, a.Nodes.Executor, a.Nodes.Monitor, a.Monitoring.Monitor = exec, exec, exec, exec
+	configure(a)
 	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}

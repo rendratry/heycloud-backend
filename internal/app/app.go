@@ -10,6 +10,7 @@ import (
 
 	"github.com/rendratry/heycloud-backend/internal/config"
 	"github.com/rendratry/heycloud-backend/internal/crypto"
+	"github.com/rendratry/heycloud-backend/internal/dns"
 	"github.com/rendratry/heycloud-backend/internal/handler"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
 	"github.com/rendratry/heycloud-backend/internal/payment"
@@ -47,7 +48,13 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	}
 	domains := registrar.MockRegistrar{}
 	if cfg.IsProduction() {
-		slog.Warn("domain checks and DNS updates are simulated until a real registrar is configured")
+		slog.Warn("domain checks are simulated until a real registrar is configured")
+	}
+	var records *dns.Cloudflare
+	if cfg.CloudflareAPIToken != "" {
+		records = dns.NewCloudflare(cfg.CloudflareAPIToken, cfg.CloudflareZoneID, cfg.Env)
+	} else if live {
+		slog.Warn("CLOUDFLARE_API_TOKEN is not set: create the DNS record of every subdomain by hand")
 	}
 
 	auth, err := service.NewAuth(store, cfg.JWTSecret, cfg.JWTTTL)
@@ -56,7 +63,7 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	}
 	nodes := &service.Nodes{Store: store, Cipher: cipher, Executor: executor, Monitor: executor, ValidateKeys: live}
 	monitoring := &service.Monitoring{Store: store, Nodes: nodes, Monitor: executor, SitesDomain: cfg.SitesDomain}
-	deployments := &service.Deployments{Store: store, Nodes: nodes, Executor: executor, Registrar: domains,
+	deployments := &service.Deployments{Store: store, Nodes: nodes, Executor: executor, DNS: records,
 		SitesDomain: cfg.SitesDomain, Workers: cfg.DeployWorkers, SSLAttempts: 6, SSLWait: 5 * time.Second}
 	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
 

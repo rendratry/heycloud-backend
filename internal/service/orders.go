@@ -86,7 +86,7 @@ func (b *Billing) CheckSubdomain(ctx context.Context, name string) (string, erro
 	if !subdomainPattern.MatchString(name) || strings.HasPrefix(name, "xn--") {
 		return name, domain.E(domain.KindInvalid, "invalid_subdomain", "subdomain must be 3 to 63 characters of a-z, 0-9 and hyphens")
 	}
-	if slices.Contains(reservedSubdomains, name) {
+	if slices.Contains(reservedSubdomains, name) || b.Deployments.UsedElsewhere(name) {
 		return name, domain.E(domain.KindConflict, "subdomain_taken", "this subdomain is not available")
 	}
 	taken, err := b.Store.SubdomainTaken(ctx, name)
