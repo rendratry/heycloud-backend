@@ -116,8 +116,13 @@ type sessionClaims struct {
 	Password string `json:"pwd"`
 }
 
+// passwordMark changes with the password, and when the user ends their sessions.
 func passwordMark(u domain.User) string {
-	sum := sha256.Sum256([]byte(u.PasswordHash))
+	mark := u.PasswordHash
+	if u.SessionVersion > 0 {
+		mark += ":" + strconv.Itoa(u.SessionVersion)
+	}
+	sum := sha256.Sum256([]byte(mark))
 	return hex.EncodeToString(sum[:8])
 }
 

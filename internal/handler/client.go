@@ -591,12 +591,18 @@ func (a *API) downloadInvoice(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	c := a.Config
+	c, buyer := a.Config, inv.Buyer
+	if buyer == nil {
+		current, err := a.Store.CurrentBuyer(r.Context(), inv.UserID)
+		if err != nil {
+			return err
+		}
+		buyer = &current
+	}
 	pdf, err := invoicepdf.Render(invoicepdf.Data{
 		Seller: invoicepdf.Seller{Name: c.InvoiceSellerName, Address: c.InvoiceSellerAddress, NPWP: c.InvoiceSellerNPWP,
 			Email: c.InvoiceSellerEmail, Phone: c.InvoiceSellerPhone, Website: c.SitesDomain},
-		Buyer:    invoicepdf.Buyer{Name: inv.UserName, Email: inv.UserEmail},
-		SiteName: inv.SiteName, Invoice: inv.Invoice,
+		Buyer: *buyer, SiteName: inv.SiteName, Invoice: inv.Invoice,
 	}, time.Now())
 	if err != nil {
 		return err

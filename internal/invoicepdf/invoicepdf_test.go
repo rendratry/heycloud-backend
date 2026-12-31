@@ -18,7 +18,7 @@ var created = time.Date(2026, 12, 31, 18, 30, 0, 0, time.UTC).UnixMilli() // 1 J
 
 func sample() Data {
 	return Data{
-		Seller: Seller{Website: "heycloud.id"}, Buyer: Buyer{"Budi Santoso", "budi@example.com"}, SiteName: "Toko Budi",
+		Seller: Seller{Website: "heycloud.id"}, Buyer: Buyer{Name: "Budi Santoso", Email: "budi@example.com"}, SiteName: "Toko Budi",
 		Invoice: domain.Invoice{InvoiceNumber: "HC-2027-0001", Description: "Backend Kecil + Database Kecil", BillingCycle: domain.CycleMonthly,
 			SubtotalIDR: 128_000, DiscountIDR: 12_800, AmountIDR: 115_200, VoucherCode: ptr("HEMAT10"), Status: domain.InvoicePaid,
 			PaymentProvider: "ipaymu", PaymentReference: ptr("4719"), CreatedAt: created, DueAt: created + 86_400_000, PaidAt: ptr(created + 60_000)},
@@ -30,7 +30,8 @@ func TestRender(t *testing.T) {
 	full := sample()
 	full.Seller = Seller{Name: strings.Repeat("Perusahaan Contoh ", 8), Address: strings.Repeat("Jalan Contoh Nomor 1, ", 14),
 		NPWP: "00.000.000.0-000.000", Email: strings.Repeat("a", 60) + "@example.com", Phone: "0800 0000 0000", Website: "heycloud.id"}
-	full.Buyer = Buyer{strings.Repeat("W", 120), strings.Repeat("w", 178) + "@example.com"}
+	full.Buyer = Buyer{Name: strings.Repeat("W", 120), Email: strings.Repeat("w", 178) + "@example.com",
+		Company: strings.Repeat("W", 120), Address: strings.Repeat("Jalan ", 50), TaxID: "1234567890123456"}
 	full.SiteName = strings.Repeat("Toko ", 24)
 	full.Invoice.Description = strings.Repeat("Paket ", 42)
 	full.Invoice.VoucherCode = ptr(strings.Repeat("W", 32))

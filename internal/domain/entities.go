@@ -29,9 +29,17 @@ type User struct {
 	// Permissions only matter for admins, see Can.
 	Permissions StringList `db:"permissions" json:"permissions"`
 	// IsActive is false for accounts that may not sign in.
-	IsActive  bool  `db:"is_active" json:"is_active"`
-	CreatedAt int64 `db:"created_at" json:"created_at"`
-	UpdatedAt int64 `db:"updated_at" json:"updated_at"`
+	IsActive bool `db:"is_active" json:"is_active"`
+	// AvatarKey names the profile photo, nil without one.
+	AvatarKey *string `db:"avatar_key" json:"avatar_key"`
+	// SessionVersion is raised to end every session.
+	SessionVersion int `db:"session_version" json:"-"`
+	// EmailReminders and EmailTickets are the emails a client can switch off.
+	EmailReminders bool   `db:"email_reminders" json:"email_reminders"`
+	EmailTickets   bool   `db:"email_tickets" json:"email_tickets"`
+	CreatedAt      int64  `db:"created_at" json:"created_at"`
+	UpdatedAt      int64  `db:"updated_at" json:"updated_at"`
+	DeletedAt      *int64 `db:"deleted_at" json:"-"`
 }
 
 const (
@@ -365,6 +373,8 @@ type Invoice struct {
 	PaidAt           *int64        `db:"paid_at" json:"paid_at"`
 	DueAt            int64         `db:"due_at" json:"due_at"`
 	CreatedAt        int64         `db:"created_at" json:"created_at"`
+	// Buyer is set once paid. Until then the invoice follows the account.
+	Buyer *Buyer `db:"buyer" json:"-"`
 }
 
 const (

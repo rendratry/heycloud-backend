@@ -44,3 +44,7 @@ func (s *Store) GiveUpEmail(ctx context.Context, id int64) error {
 	_, err := s.exec(ctx, `UPDATE emails SET status = 'failed', encrypted_content = NULL WHERE id = ?`, id)
 	return err
 }
+
+func (s *Store) EmailKeyUsed(ctx context.Context, key string) (ok bool, err error) {
+	return ok, s.get(ctx, &ok, `SELECT EXISTS (SELECT 1 FROM emails WHERE dedupe_key = ?)`, key)
+}

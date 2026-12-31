@@ -122,12 +122,25 @@ func (u *Uploads) Save(ctx context.Context, userID int64, name string, body io.R
 	if err != nil {
 		return upload, err
 	}
-	for _, old := range unused[min(len(unused), maxUnusedUploads):] {
-		if err := u.remove(ctx, old); err != nil {
-			return upload, err
+	return upload, u.removeAll(ctx, unused[min(len(unused), maxUnusedUploads):])
+}
+
+func (u *Uploads) removeAll(ctx context.Context, uploads []domain.AppUpload) error {
+	for _, upload := range uploads {
+		if err := u.remove(ctx, upload); err != nil {
+			return err
 		}
 	}
-	return upload, nil
+	return nil
+}
+
+// RemoveUnused deletes the client's uploads that no service uses.
+func (u *Uploads) RemoveUnused(ctx context.Context, userID int64) error {
+	unused, err := u.Store.UnusedUploadsOf(ctx, userID)
+	if err != nil {
+		return err
+	}
+	return u.removeAll(ctx, unused)
 }
 
 func (u *Uploads) path(upload domain.AppUpload) string {
@@ -214,10 +227,8 @@ func (u *Uploads) Sweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, upload := range unused {
-		if err := u.remove(ctx, upload); err != nil {
-			return err
-		}
+	if err := u.removeAll(ctx, unused); err != nil {
+		return err
 	}
 	files, err := os.ReadDir(u.Dir)
 	if err != nil {

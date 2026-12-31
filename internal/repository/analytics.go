@@ -168,22 +168,23 @@ func (s *Store) Expiring(ctx context.Context, before int64, limit int) ([]Expiri
 
 // CustomerRow has no password hash, so it can go straight to the console.
 type CustomerRow struct {
-	ID             int64  `db:"id" json:"id"`
-	Name           string `db:"name" json:"name"`
-	Email          string `db:"email" json:"email"`
-	Phone          string `db:"phone" json:"phone"`
-	CreatedAt      int64  `db:"created_at" json:"created_at"`
-	Services       int    `db:"services" json:"services"` // paid for and not cancelled
-	PaidOrders     int    `db:"paid_orders" json:"paid_orders"`
-	PaidIDR        int64  `db:"paid_idr" json:"paid_idr"`
-	UnpaidIDR      int64  `db:"unpaid_idr" json:"unpaid_idr"`
-	LastPaidAt     *int64 `db:"last_paid_at" json:"last_paid_at"`
-	CustomerStatus string `db:"status" json:"status"`
+	ID             int64   `db:"id" json:"id"`
+	Name           string  `db:"name" json:"name"`
+	Email          string  `db:"email" json:"email"`
+	Phone          string  `db:"phone" json:"phone"`
+	AvatarKey      *string `db:"avatar_key" json:"avatar_key"`
+	CreatedAt      int64   `db:"created_at" json:"created_at"`
+	Services       int     `db:"services" json:"services"` // paid for and not cancelled
+	PaidOrders     int     `db:"paid_orders" json:"paid_orders"`
+	PaidIDR        int64   `db:"paid_idr" json:"paid_idr"`
+	UnpaidIDR      int64   `db:"unpaid_idr" json:"unpaid_idr"`
+	LastPaidAt     *int64  `db:"last_paid_at" json:"last_paid_at"`
+	CustomerStatus string  `db:"status" json:"status"`
 }
 
 // active: has a service. former: paid once, has none now. lead: never paid.
 const customerRows = `SELECT r.*, CASE WHEN r.services > 0 THEN 'active' WHEN r.last_paid_at IS NOT NULL THEN 'former' ELSE 'lead' END AS status
-	FROM (SELECT u.id, u.name, u.email, u.phone, u.created_at, COALESCE(s.services, 0) AS services,
+	FROM (SELECT u.id, u.name, u.email, u.phone, u.avatar_key, u.created_at, COALESCE(s.services, 0) AS services,
 		COALESCE(i.paid_orders, 0) AS paid_orders, COALESCE(i.paid_idr, 0) AS paid_idr, COALESCE(i.unpaid_idr, 0) AS unpaid_idr, i.last_paid_at
 		FROM users u
 		LEFT JOIN (SELECT d.user_id, COUNT(*) AS services FROM deployments d WHERE ` + liveDeployment + ` GROUP BY d.user_id) s ON s.user_id = u.id
@@ -192,7 +193,7 @@ const customerRows = `SELECT r.*, CASE WHEN r.services > 0 THEN 'active' WHEN r.
 			CAST(SUM(IF(status = 'unpaid', amount_idr, 0)) AS SIGNED) AS unpaid_idr,
 			MAX(IF(status = 'paid', paid_at, NULL)) AS last_paid_at
 			FROM invoices GROUP BY user_id) i ON i.user_id = u.id
-		WHERE u.role = 'client') r`
+		WHERE u.role = 'client' AND u.deleted_at IS NULL) r`
 
 type CustomerFilter struct {
 	Query, Status, Sort string

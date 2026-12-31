@@ -97,6 +97,9 @@ func (m *Mail) renewalDue(ctx context.Context, tx *repository.Store, inv reposit
 		message.Subject = "Perpanjangan " + inv.SiteName + " lewat jatuh tempo"
 		message.Lines = []string{service + " masih berjalan, tetapi tagihan perpanjangannya sudah jatuh tempo. Kalau belum dibayar sampai " + end + ", " + consequence + "."}
 	default:
+		if u, err := tx.UserByID(ctx, inv.UserID); err != nil || !u.EmailReminders {
+			return err
+		}
 		message.Subject = "Perpanjang " + inv.SiteName + " sebelum " + format.Date(inv.DueAt)
 		message.Lines = []string{"Masa aktif " + strings.ToLower(service[:1]) + service[1:] + " segera berakhir. Bayar tagihan perpanjangannya supaya tetap berjalan."}
 		message.Notes = []string{"Kalau belum dibayar sampai " + end + ", " + consequence + ". Data Anda tidak dihapus."}
@@ -109,7 +112,7 @@ func (m *Mail) ticketAnswered(ctx context.Context, tx *repository.Store, t domai
 		return nil
 	}
 	u, err := tx.UserByID(ctx, t.UserID)
-	if err != nil {
+	if err != nil || !u.EmailTickets {
 		return err
 	}
 	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{
@@ -137,5 +140,34 @@ func (m *Mail) passwordChanged(ctx context.Context, tx *repository.Store, u doma
 		Lines:  []string{"Kata sandi akun Anda diganti pada " + format.DateTime(at.UnixMilli()) + ". Semua perangkat yang sebelumnya masuk sudah dikeluarkan."},
 		Notes:  []string{"Bukan Anda yang menggantinya? Segera atur ulang kata sandi Anda dan amankan akun email Anda."},
 		Button: &mail.Button{Label: "Atur ulang kata sandi", URL: m.Link("/forgot-password")},
+	}})
+}
+
+// emailChange goes to the new address, to prove that it belongs to the client.
+// The token is in the fragment, as in passwordReset.
+func (m *Mail) emailChange(ctx context.Context, tx *repository.Store, u domain.User, to, token, key string) error {
+	return m.Queue(ctx, tx, Email{To: to, Key: key, ValidFor: resetTTL, Message: mail.Message{
+		Subject: "Konfirmasi email baru Hey Cloud Anda", Greeting: u.Name,
+		Lines:  []string{"Kami menerima permintaan untuk memakai alamat ini di akun Hey Cloud Anda. Tekan tombol di bawah untuk mengonfirmasinya."},
+		Button: &mail.Button{Label: "Konfirmasi email", URL: m.Link("/confirm-email#token=" + token)},
+		Notes:  []string{"Tautan ini berlaku 1 jam dan hanya bisa dipakai sekali.", "Tidak merasa memintanya? Abaikan email ini."},
+	}})
+}
+
+// emailChanged goes to the old address, whose owner may not have asked for it.
+func (m *Mail) emailChanged(ctx context.Context, tx *repository.Store, u domain.User, to string, at time.Time) error {
+	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{
+		Subject: "Email akun Hey Cloud Anda sudah diganti", Greeting: u.Name,
+		Lines: []string{"Email akun Anda diganti menjadi " + to + " pada " + format.DateTime(at.UnixMilli()) + ". Pemberitahuan berikutnya kami kirim ke alamat itu."},
+		Notes: []string{"Bukan Anda yang menggantinya? Segera hubungi kami dari alamat email ini."},
+	}})
+}
+
+func (m *Mail) accountDeleted(ctx context.Context, tx *repository.Store, u domain.User, at time.Time) error {
+	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{
+		Subject: "Akun Hey Cloud Anda sudah dihapus", Greeting: u.Name,
+		Lines: []string{"Akun Anda dihapus pada " + format.DateTime(at.UnixMilli()) + ", beserta foto, nomor WhatsApp, dan tiket bantuannya.",
+			"Tagihan yang sudah dibayar tetap kami simpan karena diwajibkan oleh hukum."},
+		Notes: []string{"Terima kasih sudah memakai Hey Cloud."},
 	}})
 }
