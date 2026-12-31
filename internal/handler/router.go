@@ -123,6 +123,13 @@ func (a *API) Routes() (http.Handler, error) {
 			r.Method(http.MethodPut, "/deployments/{id}/app", endpoint(a.updateApp))
 			post(r, "/deployments/{id}/redeploy", a.redeploy)
 			get(r, "/deployments/{id}/database", a.getDatabase)
+			r.Group(func(r chi.Router) {
+				// These cause DNS lookups.
+				r.Use(limit(30, time.Minute))
+				r.Method(http.MethodPut, "/deployments/{id}/domain", endpoint(a.setDomain))
+				r.Method(http.MethodDelete, "/deployments/{id}/domain", endpoint(a.removeDomain))
+				post(r, "/deployments/{id}/domain/check", a.checkDomainDNS)
+			})
 			get(r, "/invoices", a.listInvoices)
 			get(r, "/invoices/{id}", a.getInvoice)
 			post(r, "/invoices/{id}/pay", a.payInvoice)

@@ -155,9 +155,18 @@ func (a *API) checkSubdomain(w http.ResponseWriter, r *http.Request) error {
 // --- Deployments -----------------------------------------------------------
 
 type dnsRecord struct {
-	Type  string `json:"type"`
+	Type string `json:"type"`
+	// Host is the name relative to the registered domain, "@" for itself.
+	Host  string `json:"host"`
 	Name  string `json:"name"`
 	Value string `json:"value"`
+}
+
+type domainView struct {
+	Name      string `json:"name"`
+	State     string `json:"state"`
+	IsApex    bool   `json:"is_apex"`
+	CheckedAt *int64 `json:"checked_at"`
 }
 
 type deploymentView struct {
@@ -175,7 +184,8 @@ type deploymentView struct {
 	Status        domain.DeploymentStatus `json:"status"`
 	SSLStatus     string                  `json:"ssl_status"`
 	LiveURL       *string                 `json:"live_url"`
-	// DNSRecords is what the client must set for a custom domain.
+	Domain        *domainView             `json:"domain"`
+	// DNSRecords connect the custom domain. Any one of them is enough.
 	DNSRecords []dnsRecord `json:"dns_records"`
 	// Database is the summary; the login has its own endpoint.
 	Database   *databaseView `json:"database"`
@@ -229,12 +239,17 @@ func (a *API) view(d repository.DeploymentRow) deploymentView {
 		live := "https://" + hosts[0]
 		v.LiveURL = &live
 	}
-	if d.CustomDomain != nil && d.NodeIP != nil {
-		recordType := "A"
-		if strings.Contains(*d.NodeIP, ":") {
-			recordType = "AAAA"
+	if d.CustomDomain != nil && d.Subdomain != nil {
+		name, host := *d.CustomDomain, service.DNSHost(*d.CustomDomain)
+		v.Domain = &domainView{name, d.DomainState, host == "@", d.DomainCheckAt}
+		v.DNSRecords = append(v.DNSRecords, dnsRecord{"CNAME", host, name, *d.Subdomain + "." + a.Config.SitesDomain})
+		if host == "@" && d.NodeIP != nil {
+			recordType := "A"
+			if strings.Contains(*d.NodeIP, ":") {
+				recordType = "AAAA"
+			}
+			v.DNSRecords = append(v.DNSRecords, dnsRecord{recordType, host, name, *d.NodeIP})
 		}
-		v.DNSRecords = append(v.DNSRecords, dnsRecord{recordType, *d.CustomDomain, *d.NodeIP})
 	}
 	return v
 }
@@ -319,6 +334,47 @@ func (a *API) updateDeployment(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if err := a.Deployments.Rename(r.Context(), d.Deployment, strings.TrimSpace(in.SiteName)); err != nil {
+		return err
+	}
+	return a.getDeployment(w, r)
+}
+
+// setDomain adds or replaces the custom domain of a site, before or after it
+// is published.
+func (a *API) setDomain(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDeployment(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[struct {
+		CustomDomain string `json:"custom_domain" validate:"required,max=253"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	if err := a.Deployments.SetDomain(r.Context(), d.Deployment, in.CustomDomain); err != nil {
+		return err
+	}
+	return a.getDeployment(w, r)
+}
+
+func (a *API) removeDomain(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDeployment(r)
+	if err != nil {
+		return err
+	}
+	if err := a.Deployments.SetDomain(r.Context(), d.Deployment, ""); err != nil {
+		return err
+	}
+	return a.getDeployment(w, r)
+}
+
+func (a *API) checkDomainDNS(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDeployment(r)
+	if err != nil {
+		return err
+	}
+	if err := a.Deployments.CheckDomain(r.Context(), d.ID); err != nil {
 		return err
 	}
 	return a.getDeployment(w, r)

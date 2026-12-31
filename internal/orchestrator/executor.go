@@ -93,6 +93,8 @@ type NodeExecutor interface {
 	Restart(ctx context.Context, t Target, s Site, log LogFunc) error
 	Suspend(ctx context.Context, t Target, s Site, log LogFunc) error
 	Unsuspend(ctx context.Context, t Target, s Site, log LogFunc) error
+	// Configure publishes changed Hosts without touching the running site.
+	Configure(ctx context.Context, t Target, s Site, suspended bool, log LogFunc) error
 	Teardown(ctx context.Context, t Target, s Site, log LogFunc) error
 	// CheckDatabases measures databases on one node and makes those over their
 	// limit read-only. Databases that cannot be measured are left out.

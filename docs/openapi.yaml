@@ -859,6 +859,125 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/domain:
+    put:
+      tags:
+      - Client
+      summary: Add or replace the custom domain
+      operationId: putApiV1DeploymentsByidDomain
+      description: >-
+        While status is pending_payment, active or failed. The site keeps running on its subdomain. Errors: invalid_custom_domain,
+        invalid_state, and domain_taken when another deployment has the domain. A CNAME from the domain to this
+        deployment's subdomain proves ownership and takes the domain over.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                custom_domain:
+                  type: string
+                  maxLength: 253
+                  examples:
+                  - www.tokobudi.com
+              required:
+              - custom_domain
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Deployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Client
+      summary: Remove the custom domain
+      operationId: deleteApiV1DeploymentsByidDomain
+      description: >-
+        In the same states as PUT.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Deployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/domain/check:
+    post:
+      tags:
+      - Client
+      summary: Check the DNS of the custom domain now
+      operationId: postApiV1DeploymentsByidDomainCheck
+      description: >-
+        While status is active. The API also checks by itself, every minute at first and every hour for domains that wait
+        long. Read the outcome from domain.state. Errors: invalid_state, dns_unavailable.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Deployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/database:
     get:
       tags:
@@ -3916,7 +4035,9 @@ components:
           maxLength: 253
       required:
       - site_name
-      description: At least one of subdomain and custom_domain is required.
+      description: >-
+        At least one of subdomain and custom_domain is required. Without a subdomain the site gets one made from the
+        custom domain, because that is what the CNAME points to.
     AppSource:
       type: object
       properties:
@@ -4090,20 +4211,55 @@ components:
             - url
         required:
         - login
+    CustomDomain:
+      type: object
+      properties:
+        name:
+          type: string
+        state:
+          type: string
+          enum:
+          - unchecked
+          - missing
+          - elsewhere
+          - connected
+          description: >-
+            missing means the name does not resolve, elsewhere that it leads to something other than this deployment.
+            Only a connected domain is served and gets a certificate.
+        is_apex:
+          type: boolean
+          description: A bare domain such as toko.co.id, where most DNS providers do not allow a CNAME.
+        checked_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - name
+      - state
+      - is_apex
+      - checked_at
     DNSRecord:
       type: object
       properties:
         type:
           type: string
           enum:
+          - CNAME
           - A
           - AAAA
+        host:
+          type: string
+          description: The name relative to the registered domain, such as www, or @ for the domain itself.
         name:
           type: string
+          description: The full name.
         value:
           type: string
       required:
       - type
+      - host
       - name
       - value
     Deployment:
@@ -4174,7 +4330,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DNSRecord'
-          description: Records the client must create for a custom domain. Empty until a node is assigned.
+          description: >-
+            Records that connect the custom domain. Any one of them is enough. The CNAME is always there. A bare domain
+            also gets an A or AAAA record once a node is assigned, for DNS providers without CNAME on the bare domain.
+        domain:
+          description: State of custom_domain. Null without one.
+          anyOf:
+          - $ref: '#/components/schemas/CustomDomain'
+          - type: 'null'
         database:
           description: Backends only. Null without one.
           anyOf:
@@ -4215,6 +4378,7 @@ components:
       - status
       - ssl_status
       - live_url
+      - domain
       - dns_records
       - database
       - deployed_at

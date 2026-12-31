@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"strings"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
@@ -115,6 +117,63 @@ type PublishedSubdomain struct {
 func (s *Store) PublishedSubdomains(ctx context.Context) (out []PublishedSubdomain, err error) {
 	return out, s.list(ctx, &out, `SELECT d.id, d.subdomain, n.ip_address AS node_ip FROM deployments d JOIN vps_nodes n ON n.id = d.vps_node_id
 		WHERE d.subdomain IS NOT NULL AND d.status IN ('active', 'suspended') ORDER BY d.id`)
+}
+
+// SetDomain replaces the custom domain; nil removes it. It reports whether the
+// deployment was in a state that allows it.
+func (s *Store) SetDomain(ctx context.Context, id int64, name *string) (bool, error) {
+	n, err := s.exec(ctx, `UPDATE deployments SET hosts_stale = hosts_stale OR domain_state = 'connected', custom_domain = ?,
+		domain_state = 'unchecked', domain_checked_at = NULL, updated_at = ?
+		WHERE id = ? AND status IN ('pending_payment', 'active', 'failed')`, name, Now(), id)
+	return n > 0, err
+}
+
+// ReleaseDomain takes a custom domain from the deployment that holds it. It
+// must run inside InTx, and returns 0 when nobody holds it.
+func (s *Store) ReleaseDomain(ctx context.Context, name string) (id int64, err error) {
+	err = s.get(ctx, &id, `SELECT id FROM deployments WHERE custom_domain = ? FOR UPDATE`, name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	_, err = s.exec(ctx, `UPDATE deployments SET hosts_stale = hosts_stale OR domain_state = 'connected', custom_domain = NULL,
+		domain_state = 'unchecked', domain_checked_at = NULL, updated_at = ? WHERE id = ?`, Now(), id)
+	return id, err
+}
+
+// SetDomainState saves a DNS check and reports whether the state changed. The
+// hostnames to serve, and so the certificate, change with "connected".
+func (s *Store) SetDomainState(ctx context.Context, id int64, name, state string) (changed bool, err error) {
+	n, err := s.exec(ctx, `UPDATE deployments SET ssl_status = IF(? = 'connected', 'pending', ssl_status),
+		hosts_stale = hosts_stale OR domain_state = 'connected' OR ? = 'connected', domain_state = ?, domain_checked_at = ?, updated_at = ?
+		WHERE id = ? AND custom_domain = ? AND domain_state <> ?`, state, state, state, Now(), Now(), id, name, state)
+	if err != nil || n > 0 {
+		return n > 0, err
+	}
+	_, err = s.exec(ctx, `UPDATE deployments SET domain_checked_at = ? WHERE id = ? AND custom_domain = ?`, Now(), id, name)
+	return false, err
+}
+
+// HostsPublished records that the node serves the hostnames of d, unless they
+// changed again in the meantime.
+func (s *Store) HostsPublished(ctx context.Context, d domain.Deployment) error {
+	_, err := s.exec(ctx, `UPDATE deployments SET hosts_stale = FALSE WHERE id = ? AND custom_domain <=> ?
+		AND (domain_state = 'connected') = ?`, d.ID, d.CustomDomain, d.DomainState == domain.DomainConnected)
+	return err
+}
+
+// DomainsToSync lists deployments whose node has old hostnames, and domains
+// that are due for a DNS check. The checks thin out from every minute to every
+// hour, the longer a domain has been waiting.
+func (s *Store) DomainsToSync(ctx context.Context) (ids []int64, err error) {
+	now := Now()
+	return ids, s.list(ctx, &ids, `SELECT id FROM deployments
+		WHERE hosts_stale AND status IN ('active', 'suspended')
+		OR status = 'active' AND custom_domain IS NOT NULL AND domain_state <> 'connected' AND (domain_checked_at IS NULL
+			OR domain_checked_at <= ? - LEAST(3600000, GREATEST(55000, (? - updated_at) DIV 10)))
+		ORDER BY hosts_stale DESC, domain_checked_at LIMIT 100`, now, now)
 }
 
 // Transition is a compare-and-set on status. Only one caller can win it.

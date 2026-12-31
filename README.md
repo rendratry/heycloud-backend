@@ -177,6 +177,24 @@ Managed records carry a comment such as `heycloud:production:42`. Records withou
 
 Records are *DNS only*, because Caddy on the node obtains the certificate. Check the [record quota](https://developers.cloudflare.com/dns/manage-dns-records/) of your Cloudflare plan: it caps the number of client sites with a free subdomain.
 
+## Custom domains
+
+A client can add, replace or remove one custom domain per site, while ordering or later, at `/api/v1/deployments/{id}/domain`. Every site has a free subdomain, and the custom domain is a CNAME to it:
+
+```
+www.tokobudi.com  CNAME  tokobudi.heycloud.id  A  <node>
+```
+
+The API keeps the last record right (see *Automatic DNS*), so a site can move to another node without the client doing anything. An order with only a custom domain gets a subdomain made from it.
+
+- **Checks.** The API looks the domain up every minute at first, then less often, up to every hour. `POST .../domain/check` does it at once. With the mock orchestrator every domain connects at once.
+- **Only connected domains are served.** Caddy asks for a certificate when it first sees a hostname and waits longer after every failure, so it must not see one before DNS is right.
+- **Bare domains** such as `tokobudi.com` cannot have a CNAME by the DNS standard. Clients can use `www`, a provider that flattens CNAMEs (Cloudflare does), or an A record. An A record does not follow a migration: the domain then stops being served and waits until the client updates it.
+- **Ownership.** A domain can be on one site only. A CNAME to a site's own subdomain proves control and takes the domain over from any other site. An A record proves less, because sites on a node share its address.
+- **Cloudflare proxy.** Clients who use Cloudflare must set the record to *DNS only*. The subdomain records must stay *DNS only* too, because Cloudflare refuses a proxied target that belongs to another account.
+
+`www.tokobudi.com` and `tokobudi.com` are two names. To have both, the client forwards one to the other at their domain provider.
+
 ## Going to production
 
 - Use `APP_ENV=production`. It refuses mock payments and the mock orchestrator, and marks the session cookie `Secure`.

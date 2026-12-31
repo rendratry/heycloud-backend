@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -65,6 +66,10 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	monitoring := &service.Monitoring{Store: store, Nodes: nodes, Monitor: executor, SitesDomain: cfg.SitesDomain}
 	deployments := &service.Deployments{Store: store, Nodes: nodes, Executor: executor, DNS: records,
 		SitesDomain: cfg.SitesDomain, Workers: cfg.DeployWorkers, SSLAttempts: 6, SSLWait: 5 * time.Second}
+	if live {
+		// Not the resolver of the C library, which hides the CNAME of a name.
+		deployments.Resolver = &net.Resolver{PreferGo: true}
+	}
 	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
 
 	var google *service.Google

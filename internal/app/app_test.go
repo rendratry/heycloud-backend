@@ -80,6 +80,16 @@ func (f *fakeExecutor) Teardown(_ context.Context, t orchestrator.Target, _ orch
 	return f.record("teardown", t)
 }
 
+func (f *fakeExecutor) Configure(_ context.Context, t orchestrator.Target, s orchestrator.Site, _ bool, _ orchestrator.LogFunc) error {
+	if err := f.record("configure", t); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.site = s
+	return nil
+}
+
 func (f *fakeExecutor) CheckDatabases(_ context.Context, _ orchestrator.Target, limits []orchestrator.DatabaseLimit) ([]orchestrator.DatabaseUsage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
