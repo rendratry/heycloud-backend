@@ -109,8 +109,8 @@ func (a *Auth) Login(ctx context.Context, in LoginInput) (domain.User, error) {
 	return u, nil
 }
 
-// sessionClaims tie a session to the password it was opened with, and for staff
-// also to the second step. A new password, or a new setup or reset of the second
+// sessionClaims tie a session to the password it was opened with, and to
+// the second step if the account has one. A new password, or a new setup or reset of the second
 // step, ends every older session.
 type sessionClaims struct {
 	jwt.RegisteredClaims
@@ -123,12 +123,32 @@ func passwordMark(u domain.User) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// IssueToken opens the session of a client. Staff gets one from TwoStep.
+// IssueToken opens the session of a client without a second step. For any other
+// account TwoStep does, and Authenticate would refuse this one.
 func (a *Auth) IssueToken(u domain.User) (string, error) {
 	if u.Role != domain.RoleClient {
 		return "", errors.New("staff needs the second login step")
 	}
 	return a.issueToken(u, "")
+}
+
+// RenewSession replaces the session of someone who is signed in, after a change
+// that ended all sessions. Never call it for a request without a session.
+func (a *Auth) RenewSession(ctx context.Context, u domain.User) (string, error) {
+	mark, err := a.twoStepMark(ctx, u)
+	if err != nil {
+		return "", err
+	}
+	return a.issueToken(u, mark)
+}
+
+// twoStepMark is empty when the account has no second step.
+func (a *Auth) twoStepMark(ctx context.Context, u domain.User) (string, error) {
+	step, err := a.Store.TwoStep(ctx, u.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return twoStepMark(step), err
 }
 
 func (a *Auth) issueToken(u domain.User, twoStep string) (string, error) {
@@ -163,14 +183,14 @@ func (a *Auth) Authenticate(ctx context.Context, token string) (domain.User, err
 	if !u.IsActive || claims.Password != passwordMark(u) {
 		return domain.User{}, denied
 	}
-	if u.Role == domain.RoleClient {
-		return u, nil
+	mark, err := a.twoStepMark(ctx, u)
+	if err != nil {
+		return domain.User{}, err
 	}
-	step, err := a.Store.TwoStep(ctx, u.ID)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && claims.TwoStep != twoStepMark(step) {
+	if claims.TwoStep != mark || mark == "" && u.Role != domain.RoleClient {
 		return domain.User{}, denied
 	}
-	return u, err
+	return u, nil
 }
 
 // orNotFound turns a missing row into a 404.

@@ -201,8 +201,10 @@ const (
 	GoogleNew GoogleOutcome = "new"
 	// GoogleLink needs the account's password once. Registration does not
 	// verify emails, so whoever set that password may not own the address.
-	GoogleLink     GoogleOutcome = "link"
-	GoogleStaff    GoogleOutcome = "staff"
+	GoogleLink  GoogleOutcome = "link"
+	GoogleStaff GoogleOutcome = "staff"
+	// GoogleTwoStep still needs the code of the second step.
+	GoogleTwoStep  GoogleOutcome = "two_step"
 	GoogleDisabled GoogleOutcome = "disabled"
 	GoogleFailed   GoogleOutcome = "failed"
 )

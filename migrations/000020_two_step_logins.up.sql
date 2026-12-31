@@ -1,5 +1,5 @@
--- The second login step of superadmins and admins. Without a row the account has
--- to set it up at the next login.
+-- The second login step. Superadmins and admins without a row have to set it up at
+-- the next login. Clients may do without.
 CREATE TABLE two_step_logins (
   user_id                  BIGINT UNSIGNED NOT NULL PRIMARY KEY,
   encrypted_secret         VARCHAR(255) NOT NULL,

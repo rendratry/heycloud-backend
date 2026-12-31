@@ -7,7 +7,7 @@
 //	server test-email you@example.com
 //	                   send one email with the SMTP settings and exit
 //	server reset-two-step you@example.com
-//	                   let an admin or superadmin set up two-step login again
+//	                   remove the two-step login of an account that is locked out
 package main
 
 import (
@@ -136,7 +136,7 @@ func resetTwoStep(ctx context.Context, cfg *config.Config, store *repository.Sto
 	if err := twoStep.ResetByEmail(ctx, args[0]); err != nil {
 		return err
 	}
-	slog.Info("two-step login reset: the next login sets it up again", "email", args[0])
+	slog.Info("two-step login removed: staff sets it up again at the next login", "email", args[0])
 	return nil
 }
 

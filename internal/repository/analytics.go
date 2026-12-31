@@ -179,12 +179,14 @@ type CustomerRow struct {
 	UnpaidIDR      int64  `db:"unpaid_idr" json:"unpaid_idr"`
 	LastPaidAt     *int64 `db:"last_paid_at" json:"last_paid_at"`
 	CustomerStatus string `db:"status" json:"status"`
+	HasTwoStep     bool   `db:"has_two_step" json:"has_two_step"`
 }
 
 // active: has a service. former: paid once, has none now. lead: never paid.
 const customerRows = `SELECT r.*, CASE WHEN r.services > 0 THEN 'active' WHEN r.last_paid_at IS NOT NULL THEN 'former' ELSE 'lead' END AS status
 	FROM (SELECT u.id, u.name, u.email, u.phone, u.created_at, COALESCE(s.services, 0) AS services,
-		COALESCE(i.paid_orders, 0) AS paid_orders, COALESCE(i.paid_idr, 0) AS paid_idr, COALESCE(i.unpaid_idr, 0) AS unpaid_idr, i.last_paid_at
+		COALESCE(i.paid_orders, 0) AS paid_orders, COALESCE(i.paid_idr, 0) AS paid_idr, COALESCE(i.unpaid_idr, 0) AS unpaid_idr, i.last_paid_at,
+		EXISTS (SELECT 1 FROM two_step_logins t WHERE t.user_id = u.id) AS has_two_step
 		FROM users u
 		LEFT JOIN (SELECT d.user_id, COUNT(*) AS services FROM deployments d WHERE ` + liveDeployment + ` GROUP BY d.user_id) s ON s.user_id = u.id
 		LEFT JOIN (SELECT user_id, CAST(SUM(status = 'paid') AS SIGNED) AS paid_orders,

@@ -186,13 +186,14 @@ To add a feature: add its constant to `domain.Features`, register its routes wit
 
 ## Two-step login
 
-Superadmins and admins need a code from an authenticator app after their password, at every login. It cannot be switched off. The first login shows a QR code to connect the app, and then ten recovery codes, each of which works once.
+Superadmins and admins need a code from an authenticator app after their password, at every login. They cannot switch it off, and their first login connects the app. Clients can turn it on and off on their account page, and then need the code after Google sign-in too. Connecting an app shows ten recovery codes, each of which works once.
 
 **Recovery**, from the first that applies:
 
-1. Phone lost: sign in with a recovery code and connect the new phone at `/admin/security`.
-2. Recovery codes lost too, as an admin: a superadmin presses **Atur ulang** at `/admin/admins`.
-3. Recovery codes lost too, as a superadmin: run this on the API server. The next login with the password connects a new phone.
+1. Phone lost: sign in with a recovery code and connect the new phone on the page *Keamanan akun*.
+2. Recovery codes lost too, as a client: staff with the feature *Pelanggan* checks who is asking and presses **Ponsel dan kodenya hilang** on the customer's page. This emails a link to the account's own address that turns two-step login off, works once and for 24 hours. Staff never sees the link, and signing in still takes the password or Google. It needs a mail service.
+3. Recovery codes lost too, as an admin: a superadmin presses **Atur ulang** at `/admin/admins`.
+4. Recovery codes lost too, as a superadmin, or as a client without a working mail service: run this on the API server. It removes the second step, and staff connects a new phone at the next login.
 
    ```sh
    docker exec heycloud-api /server reset-two-step you@heycloud.id
@@ -202,10 +203,11 @@ Superadmins and admins need a code from an authenticator app after their passwor
 
 How it works:
 
-- A correct password only gives a cookie for the second step (`internal/service/two_step.go`). `Auth.Authenticate` refuses every staff session that did not pass that step, whichever way it was opened. A password reset opens no session, so it does not get around the code.
+- A correct password only gives a cookie for the second step (`internal/service/two_step.go`). `Auth.Authenticate` refuses every session of an account with a second step that did not pass it, whichever way it was opened, and every staff session without one. A password reset opens no session, so it does not get around the code.
 - Five wrong codes in a row pause the account for 15 minutes, and the owner gets an email. A code never works twice.
-- Another phone, new recovery codes and a reset need a code or a superadmin. Connecting a phone or a reset ends all older sessions.
-- Keys and recovery codes are encrypted with `ENCRYPTION_MASTER_KEY`. If that key is lost, use step 3.
+- Turning it on takes the password, if the account has one. Another phone, new recovery codes and turning it off take a code. Turning it on or off and connecting a phone end all other sessions.
+- `TwoStep.Confirm` asks for a code before other sensitive changes.
+- Keys and recovery codes are encrypted with `ENCRYPTION_MASTER_KEY`. If that key is lost, use step 4.
 - Codes depend on the time, so keep the clock of the server synchronized (the default on Ubuntu and Debian).
 
 ## Vouchers

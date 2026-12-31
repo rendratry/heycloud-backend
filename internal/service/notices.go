@@ -143,9 +143,9 @@ func (m *Mail) passwordChanged(ctx context.Context, tx *repository.Store, u doma
 func (m *Mail) twoStepEnabled(ctx context.Context, tx *repository.Store, u domain.User, at time.Time) error {
 	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{
 		Subject: "Login dua langkah akun Anda sudah aktif", Greeting: u.Name,
-		Lines: []string{"Aplikasi authenticator dihubungkan ke akun admin Anda pada " + format.DateTime(at.UnixMilli()) + ". Mulai sekarang, setiap kali masuk Anda perlu kode dari aplikasi itu.",
+		Lines: []string{"Aplikasi authenticator dihubungkan ke akun Anda pada " + format.DateTime(at.UnixMilli()) + ". Mulai sekarang, setiap kali masuk Anda perlu kode dari aplikasi itu.",
 			"Simpan kode pemulihan Anda di tempat yang aman, terpisah dari ponsel."},
-		Notes: []string{"Bukan Anda yang melakukannya? Segera ganti kata sandi Anda dan hubungi superadmin."},
+		Notes: []string{"Bukan Anda yang melakukannya? Segera ganti kata sandi Anda dan hubungi kami."},
 	}})
 }
 
@@ -153,17 +153,34 @@ func (m *Mail) twoStepEnabled(ctx context.Context, tx *repository.Store, u domai
 func (m *Mail) twoStepLocked(ctx context.Context, tx *repository.Store, u domain.User, at time.Time) error {
 	return m.Queue(ctx, tx, Email{To: u.Email, Key: fmt.Sprintf("two-step-locked:%d:%s", u.ID, at.UTC().Format(time.DateOnly)), Message: mail.Message{
 		Subject: "Kode login salah berkali-kali di akun Anda", Greeting: u.Name,
-		Lines:  []string{"Pada " + format.DateTime(at.UnixMilli()) + " kode login akun admin Anda salah 5 kali berturut-turut. Kode baru bisa dicoba lagi setelah 15 menit."},
-		Notes:  []string{"Bukan Anda? Berarti orang lain tahu kata sandi Anda. Segera ganti kata sandinya."},
+		Lines:  []string{"Pada " + format.DateTime(at.UnixMilli()) + " kode login akun Anda salah 5 kali berturut-turut. Kode baru bisa dicoba lagi setelah 15 menit."},
+		Notes:  []string{"Bukan Anda? Berarti orang lain bisa melewati langkah pertama login Anda. Segera ganti kata sandinya."},
 		Button: &mail.Button{Label: "Ganti kata sandi", URL: m.Link("/forgot-password")},
 	}})
 }
 
-func (m *Mail) twoStepReset(ctx context.Context, tx *repository.Store, u domain.User, at time.Time) error {
-	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{
-		Subject: "Login dua langkah akun Anda diatur ulang", Greeting: u.Name,
-		Lines:  []string{"Login dua langkah akun admin Anda diatur ulang pada " + format.DateTime(at.UnixMilli()) + ". Masuk dengan kata sandi Anda, lalu hubungkan aplikasi authenticator lagi."},
-		Notes:  []string{"Tidak memintanya? Segera hubungi superadmin."},
+func (m *Mail) twoStepRemoved(ctx context.Context, tx *repository.Store, u domain.User, at time.Time) error {
+	message := mail.Message{
+		Subject: "Login dua langkah akun Anda dimatikan", Greeting: u.Name,
+		Lines:  []string{"Login dua langkah akun Anda dimatikan pada " + format.DateTime(at.UnixMilli()) + ". Masuk ke akun ini sekarang tidak memerlukan kode lagi."},
+		Notes:  []string{"Bukan Anda yang melakukannya? Segera ganti kata sandi Anda dan hubungi kami."},
 		Button: &mail.Button{Label: "Masuk", URL: m.Link("/login")},
+	}
+	if u.Role != domain.RoleClient {
+		message.Subject = "Login dua langkah akun Anda diatur ulang"
+		message.Lines = []string{"Login dua langkah akun admin Anda diatur ulang pada " + format.DateTime(at.UnixMilli()) + ". Masuk dengan kata sandi Anda, lalu hubungkan aplikasi authenticator lagi."}
+		message.Notes = []string{"Tidak memintanya? Segera hubungi superadmin."}
+	}
+	return m.Queue(ctx, tx, Email{To: u.Email, Message: message})
+}
+
+// The token is in the fragment, as in passwordReset.
+func (m *Mail) twoStepUnlock(ctx context.Context, tx *repository.Store, u domain.User, token, key string) error {
+	return m.Queue(ctx, tx, Email{To: u.Email, Key: key, ValidFor: unlockTTL, Message: mail.Message{
+		Subject: "Matikan login dua langkah Hey Cloud", Greeting: u.Name,
+		Lines: []string{"Tim kami mengirim tautan ini karena ada permintaan bantuan: ponsel dan kode pemulihan akun Anda hilang.",
+			"Tombol di bawah mematikan login dua langkah. Setelah itu Anda bisa masuk seperti biasa dan mengaktifkannya lagi dengan ponsel baru."},
+		Button: &mail.Button{Label: "Matikan login dua langkah", URL: m.Link("/two-step/unlock#token=" + token)},
+		Notes:  []string{"Tautan ini berlaku 24 jam dan hanya bisa dipakai sekali.", "Tidak meminta bantuan ini? Jangan buka tautannya. Ganti kata sandi Anda dan beri tahu kami."},
 	}})
 }

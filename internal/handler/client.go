@@ -92,8 +92,12 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if u.Role != domain.RoleClient {
-		return a.beginTwoStep(w, r, u)
+	stage, err := a.beginTwoStep(w, r, u)
+	if err != nil {
+		return err
+	}
+	if stage != service.StageNone {
+		return ok(w, http.StatusAccepted, map[string]service.Stage{"two_step": stage})
 	}
 	if err := a.linkGoogle(w, r, u); err != nil {
 		return err
