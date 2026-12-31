@@ -1,0 +1,218 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strings"
+	"unicode"
+
+	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/orchestrator"
+	"github.com/rendratry/heycloud-backend/internal/repository"
+)
+
+// AppSource says where a client's own application comes from.
+type AppSource struct {
+	SourceType    string `json:"source_type" validate:"required,oneof=docker_app git_app"`
+	RepoOrImage   string `json:"repo_or_image" validate:"required,max=300"`
+	ContainerPort int    `json:"container_port" validate:"required,gte=1,lte=65535"`
+}
+
+func (in AppSource) apply(d *domain.Deployment) error {
+	source := strings.TrimSpace(in.RepoOrImage)
+	if in.SourceType == domain.TemplateDockerApp && !imagePattern.MatchString(source) {
+		return domain.E(domain.KindInvalid, "invalid_image", "repo_or_image must be a public Docker image such as nginx:alpine")
+	}
+	if in.SourceType == domain.TemplateGitApp && !repoPattern.MatchString(source) {
+		return domain.E(domain.KindInvalid, "invalid_repo", "repo_or_image must be a public https Git repository URL")
+	}
+	d.TemplateType, d.RepoOrImage, d.ContainerPort = in.SourceType, source, in.ContainerPort
+	return nil
+}
+
+type AppInput struct {
+	AppSource
+	Env []domain.EnvVar `json:"env" validate:"max=100,dive"`
+}
+
+var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func checkEnv(env []domain.EnvVar) error {
+	seen := map[string]bool{}
+	for _, v := range env {
+		if !envKeyPattern.MatchString(v.Key) || v.Key == "PORT" || seen[v.Key] {
+			return domain.E(domain.KindInvalid, "invalid_env", "%q is not a usable variable name: use letters, digits and underscores, each name once, and not PORT", v.Key)
+		}
+		seen[v.Key] = true
+		if strings.ContainsFunc(v.Value, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\r' }) {
+			return domain.E(domain.KindInvalid, "invalid_env", "the value of %q contains control characters", v.Key)
+		}
+	}
+	return nil
+}
+
+// Env decrypts the client's environment variables.
+func (s *Deployments) Env(d domain.Deployment) ([]domain.EnvVar, error) {
+	env := []domain.EnvVar{}
+	if d.EncryptedEnv == nil {
+		return env, nil
+	}
+	raw, err := s.Nodes.Cipher.Decrypt(*d.EncryptedEnv)
+	if err != nil {
+		return env, fmt.Errorf("read the environment variables: %w", err)
+	}
+	return env, json.Unmarshal([]byte(raw), &env)
+}
+
+// SaveApp stores the application's settings and deploys them, unless the
+// order is still unpaid.
+func (s *Deployments) SaveApp(ctx context.Context, d domain.Deployment, in AppInput) error {
+	if !d.IsApp() {
+		return domain.E(domain.KindConflict, "not_an_app", "this service is not a backend")
+	}
+	if d.Status != domain.StatusPendingPayment && d.Status != domain.StatusActive && d.Status != domain.StatusFailed {
+		return domain.E(domain.KindConflict, "invalid_state", "the settings of a %s deployment cannot be changed", d.Status)
+	}
+	if err := in.apply(&d); err != nil {
+		return err
+	}
+	if err := checkEnv(in.Env); err != nil {
+		return err
+	}
+	d.EncryptedEnv = nil
+	if len(in.Env) > 0 {
+		raw, err := json.Marshal(in.Env)
+		if err != nil {
+			return err
+		}
+		token, err := s.Nodes.Cipher.Encrypt(string(raw))
+		if err != nil {
+			return err
+		}
+		d.EncryptedEnv = &token
+	}
+	if err := s.Store.SaveApp(ctx, d); err != nil {
+		return err
+	}
+	if d.Status == domain.StatusPendingPayment {
+		return nil
+	}
+	return s.Provision(ctx, d.ID)
+}
+
+// Redeploy lets a client publish a new commit or image.
+func (s *Deployments) Redeploy(ctx context.Context, d domain.Deployment) error {
+	if !d.IsApp() {
+		return domain.E(domain.KindConflict, "not_an_app", "this service is not a backend")
+	}
+	return s.Provision(ctx, d.ID)
+}
+
+// --- Databases -------------------------------------------------------------
+
+func (s *Deployments) newDatabase(packageID int64) (*domain.ClientDatabase, error) {
+	db := &domain.ClientDatabase{PackageID: packageID, Status: domain.DatabasePendingPayment}
+	for _, secret := range []*string{&db.EncryptedPassword, &db.EncryptedRootPassword} {
+		// 26 letters and digits, so it is safe in URLs and config files.
+		token, err := s.Nodes.Cipher.Encrypt(rand.Text())
+		if err != nil {
+			return nil, err
+		}
+		*secret = token
+	}
+	return db, nil
+}
+
+func (s *Deployments) DatabasePassword(db domain.ClientDatabase) (string, error) {
+	return s.Nodes.Cipher.Decrypt(db.EncryptedPassword)
+}
+
+// attachDatabase adds the backend's paid database to the site, and where to
+// copy its data from when that is on another node. It returns nil without one.
+func (s *Deployments) attachDatabase(ctx context.Context, d domain.Deployment, site *orchestrator.Site) (*repository.DatabaseRow, error) {
+	db, err := s.Store.DatabaseOf(ctx, d.ID)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && db.Status == domain.DatabasePendingPayment {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	config := &orchestrator.Database{RAMMB: db.Features.RAMMB, CPU: db.Features.CPU}
+	if config.Password, err = s.DatabasePassword(db.ClientDatabase); err != nil {
+		return nil, err
+	}
+	if config.RootPassword, err = s.Nodes.Cipher.Decrypt(db.EncryptedRootPassword); err != nil {
+		return nil, err
+	}
+	site.Database = config
+	if db.NodeID != nil && *db.NodeID != *d.NodeID {
+		_, from, err := s.target(ctx, *db.NodeID)
+		if err != nil {
+			return nil, err
+		}
+		site.MoveDatabaseFrom = &from
+	}
+	return &db, nil
+}
+
+// CheckDatabases measures every running database. MySQL has no storage limit
+// of its own, so a full database becomes read-only until space is freed.
+func (s *Deployments) CheckDatabases(ctx context.Context) error {
+	rows, err := s.Store.RunningDatabases(ctx)
+	if err != nil {
+		return err
+	}
+	byNode := map[int64][]repository.DatabaseRow{}
+	for _, r := range rows {
+		byNode[*r.NodeID] = append(byNode[*r.NodeID], r)
+	}
+	for nodeID, list := range byNode {
+		if err := s.checkNodeDatabases(ctx, nodeID, list); err != nil && ctx.Err() == nil {
+			slog.Error("cannot measure databases", "node_id", nodeID, "error", err)
+		}
+	}
+	return ctx.Err()
+}
+
+func (s *Deployments) checkNodeDatabases(ctx context.Context, nodeID int64, list []repository.DatabaseRow) error {
+	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
+	defer cancel()
+	_, target, err := s.target(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	byDeployment := map[int64]repository.DatabaseRow{}
+	limits := make([]orchestrator.DatabaseLimit, len(list))
+	for i, r := range list {
+		byDeployment[r.DeploymentID] = r
+		limits[i] = orchestrator.DatabaseLimit{DeploymentID: r.DeploymentID, LimitMB: r.LimitMB()}
+	}
+	usage, err := s.Executor.CheckDatabases(ctx, target, limits)
+	if err != nil {
+		return err
+	}
+	for _, u := range usage {
+		db, known := byDeployment[u.DeploymentID]
+		if !known {
+			continue
+		}
+		if err := s.Store.SaveDatabaseUsage(ctx, db.ID, u.UsedMB, u.OverLimit); err != nil {
+			return err
+		}
+		if u.OverLimit != db.IsOverLimit {
+			log := s.logger(ctx, u.DeploymentID, &nodeID, domain.ActionHealthCheck)
+			if u.OverLimit {
+				log(domain.LevelWarn, "Database penuh. Data tetap bisa dibaca dan dihapus, tetapi tidak bisa ditambah.", true)
+			} else {
+				log(domain.LevelInfo, "Database bisa diisi lagi", true)
+			}
+		}
+	}
+	return nil
+}

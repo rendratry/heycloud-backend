@@ -6,26 +6,52 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/domain"
 )
 
+func bundleColumns(p *domain.Package) {
+	p.BundleLandingID, p.BundleBackendID, p.BundleDBID = nil, nil, nil
+	if b := p.Bundle; b != nil {
+		p.BundleLandingID, p.BundleBackendID, p.BundleDBID = &b.LandingPageID, &b.BackendID, &b.DatabaseID
+	}
+}
+
+func readBundle(p *domain.Package) {
+	if p.BundleLandingID != nil && p.BundleBackendID != nil && p.BundleDBID != nil {
+		p.Bundle = &domain.Bundle{LandingPageID: *p.BundleLandingID, BackendID: *p.BundleBackendID, DatabaseID: *p.BundleDBID}
+	}
+}
+
 func (s *Store) CreatePackage(ctx context.Context, p *domain.Package) (err error) {
 	p.CreatedAt = Now()
+	bundleColumns(p)
 	p.ID, err = s.insert(ctx, `INSERT INTO packages
-		(slug, name, description, price_monthly_idr, price_yearly_idr, features, target_node_tag, is_active, created_at)
-		VALUES (:slug, :name, :description, :price_monthly_idr, :price_yearly_idr, :features, :target_node_tag, :is_active, :created_at)`, p)
+		(product, slug, name, description, price_monthly_idr, price_yearly_idr, features, target_node_tag,
+		 bundle_landing_page_id, bundle_backend_id, bundle_database_id, is_active, created_at)
+		VALUES (:product, :slug, :name, :description, :price_monthly_idr, :price_yearly_idr, :features, :target_node_tag,
+		 :bundle_landing_page_id, :bundle_backend_id, :bundle_database_id, :is_active, :created_at)`, p)
 	return err
 }
 
+// UpdatePackage leaves the product out: services were already sold as it.
 func (s *Store) UpdatePackage(ctx context.Context, p *domain.Package) error {
+	bundleColumns(p)
 	_, err := s.exec(ctx, `UPDATE packages SET slug = ?, name = ?, description = ?, price_monthly_idr = ?,
-		price_yearly_idr = ?, features = ?, target_node_tag = ?, is_active = ? WHERE id = ?`,
-		p.Slug, p.Name, p.Description, p.PriceMonthlyIDR, p.PriceYearlyIDR, p.Features, p.TargetNodeTag, p.IsActive, p.ID)
+		price_yearly_idr = ?, features = ?, target_node_tag = ?, bundle_landing_page_id = ?, bundle_backend_id = ?,
+		bundle_database_id = ?, is_active = ? WHERE id = ?`,
+		p.Slug, p.Name, p.Description, p.PriceMonthlyIDR, p.PriceYearlyIDR, p.Features, p.TargetNodeTag,
+		p.BundleLandingID, p.BundleBackendID, p.BundleDBID, p.IsActive, p.ID)
 	return err
 }
 
 func (s *Store) PackageByID(ctx context.Context, id int64) (p domain.Package, err error) {
-	return p, s.get(ctx, &p, `SELECT * FROM packages WHERE id = ?`, id)
+	err = s.get(ctx, &p, `SELECT * FROM packages WHERE id = ?`, id)
+	readBundle(&p)
+	return p, err
 }
 
 func (s *Store) Packages(ctx context.Context, activeOnly bool) ([]domain.Package, error) {
 	out := []domain.Package{}
-	return out, s.list(ctx, &out, `SELECT * FROM packages WHERE is_active OR NOT ? ORDER BY price_monthly_idr, id`, activeOnly)
+	err := s.list(ctx, &out, `SELECT * FROM packages WHERE is_active OR NOT ? ORDER BY product, price_monthly_idr, id`, activeOnly)
+	for i := range out {
+		readBundle(&out[i])
+	}
+	return out, err
 }

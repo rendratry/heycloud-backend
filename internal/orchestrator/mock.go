@@ -42,19 +42,40 @@ func (m MockExecutor) Probe(ctx context.Context, t Target) (NodeSpecs, error) {
 }
 
 func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFunc) error {
-	image := "nginx:alpine"
-	if s.Template == "docker_app" {
-		image = s.RepoOrImage
+	steps := []mockStep{
+		{"Menghubungkan ke server", true},
+		{fmt.Sprintf("[mock] ssh handshake with %s@%s:%d ok", t.User, t.IP, t.Port), false},
+		{s.preparing(), true},
 	}
-	return m.play(ctx, log,
-		mockStep{"Menghubungkan ke server", true},
-		mockStep{fmt.Sprintf("[mock] ssh handshake with %s@%s:%d ok", t.User, t.IP, t.Port), false},
-		mockStep{"Menyiapkan berkas website", true},
-		mockStep{fmt.Sprintf("[mock] docker pull %s: image is up to date", image), false},
-		mockStep{"Menjalankan website", true},
+	if s.MoveDatabaseFrom != nil {
+		steps = append(steps, mockStep{"Memindahkan database", true},
+			mockStep{fmt.Sprintf("[mock] database copied from %s", s.MoveDatabaseFrom.IP), false})
+	}
+	if s.Database != nil {
+		steps = append(steps, mockStep{fmt.Sprintf("[mock] container hc-db-%d started, %d MB RAM", s.DeploymentID, s.Database.RAMMB), false})
+	}
+	running := "Menjalankan website"
+	if s.isApp() {
+		running = "Menjalankan aplikasi"
+	}
+	if source, repo := s.source(); source == "build" {
+		steps = append(steps, mockStep{"Membangun aplikasi dari repositori Git", true}, mockStep{"[mock] built " + repo, false})
+	} else {
+		steps = append(steps, mockStep{fmt.Sprintf("[mock] docker pull %s: image is up to date", s.image()), false})
+	}
+	return m.play(ctx, log, append(steps,
+		mockStep{running, true},
 		mockStep{fmt.Sprintf("[mock] container hc-site-%d started, %d MB RAM, %.2f CPU", s.DeploymentID, s.RAMMB, s.CPU), false},
 		mockStep{fmt.Sprintf("[mock] caddy reloaded for %v", s.Hosts), false},
-	)
+	)...)
+}
+
+func (m MockExecutor) CheckDatabases(_ context.Context, _ Target, limits []DatabaseLimit) ([]DatabaseUsage, error) {
+	out := []DatabaseUsage{}
+	for _, l := range limits {
+		out = append(out, DatabaseUsage{DeploymentID: l.DeploymentID, UsedMB: min(12, l.LimitMB)})
+	}
+	return out, nil
 }
 
 func (m MockExecutor) Restart(ctx context.Context, _ Target, s Site, log LogFunc) error {

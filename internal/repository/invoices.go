@@ -12,15 +12,13 @@ type InvoiceRow struct {
 	UserName         string `db:"user_name" json:"user_name"`
 	UserEmail        string `db:"user_email" json:"user_email"`
 	SiteName         string `db:"site_name" json:"site_name"`
-	PackageName      string `db:"package_name" json:"package_name"`
 	DeploymentStatus string `db:"deployment_status" json:"deployment_status"`
 }
 
-const invoiceRows = `SELECT i.*, u.name AS user_name, u.email AS user_email, d.site_name, p.name AS package_name, d.status AS deployment_status
+const invoiceRows = `SELECT i.*, u.name AS user_name, u.email AS user_email, d.site_name, d.status AS deployment_status
 	FROM invoices i
 	JOIN users u ON u.id = i.user_id
-	JOIN deployments d ON d.id = i.deployment_id
-	JOIN packages p ON p.id = d.package_id`
+	JOIN deployments d ON d.id = i.deployment_id`
 
 // NextInvoiceNumber must run inside the transaction that creates the invoice.
 func (s *Store) NextInvoiceNumber(ctx context.Context, year int) (string, error) {
@@ -36,8 +34,8 @@ func (s *Store) NextInvoiceNumber(ctx context.Context, year int) (string, error)
 func (s *Store) CreateInvoice(ctx context.Context, i *domain.Invoice) (err error) {
 	i.CreatedAt = Now()
 	i.ID, err = s.insert(ctx, `INSERT INTO invoices
-		(invoice_number, user_id, deployment_id, amount_idr, billing_cycle, status, payment_provider, due_at, created_at)
-		VALUES (:invoice_number, :user_id, :deployment_id, :amount_idr, :billing_cycle, :status, :payment_provider, :due_at, :created_at)`, i)
+		(invoice_number, user_id, deployment_id, description, amount_idr, billing_cycle, status, payment_provider, due_at, created_at)
+		VALUES (:invoice_number, :user_id, :deployment_id, :description, :amount_idr, :billing_cycle, :status, :payment_provider, :due_at, :created_at)`, i)
 	return err
 }
 
@@ -65,7 +63,9 @@ func (s *Store) InvoiceRows(ctx context.Context, f InvoiceFilter) ([]InvoiceRow,
 		where, args = where+" AND i.user_id = ?", append(args, f.UserID)
 	}
 	if f.DeploymentID != 0 {
-		where, args = where+" AND i.deployment_id = ?", append(args, f.DeploymentID)
+		// A bundle's invoice names one deployment but pays for all of them.
+		where += " AND (i.deployment_id = ? OR i.id = (SELECT x.invoice_id FROM deployments x WHERE x.id = ?))"
+		args = append(args, f.DeploymentID, f.DeploymentID)
 	}
 	if f.Status != "" {
 		where, args = where+" AND i.status = ?", append(args, f.Status)
@@ -102,4 +102,8 @@ func (s *Store) CloseInvoice(ctx context.Context, id int64, status string) (bool
 
 func (s *Store) OverdueInvoices(ctx context.Context, before int64) (out []domain.Invoice, err error) {
 	return out, s.list(ctx, &out, `SELECT * FROM invoices WHERE status = 'unpaid' AND due_at < ? ORDER BY due_at LIMIT 100`, before)
+}
+
+func (s *Store) CountUnpaidInvoices(ctx context.Context, userID int64) (n int, err error) {
+	return n, s.get(ctx, &n, `SELECT COUNT(*) FROM invoices WHERE user_id = ? AND status = 'unpaid'`, userID)
 }

@@ -30,8 +30,8 @@ func (s *Store) CreateDeployment(ctx context.Context, d *domain.Deployment) (err
 	d.CreatedAt = Now()
 	d.UpdatedAt = d.CreatedAt
 	d.ID, err = s.insert(ctx, `INSERT INTO deployments
-		(user_id, package_id, site_name, subdomain, custom_domain, template_type, template_id, content, repo_or_image, container_port, status, ssl_status, created_at, updated_at)
-		VALUES (:user_id, :package_id, :site_name, :subdomain, :custom_domain, :template_type, :template_id, :content, :repo_or_image, :container_port, :status, :ssl_status, :created_at, :updated_at)`, d)
+		(user_id, package_id, invoice_id, site_name, subdomain, custom_domain, template_type, template_id, content, repo_or_image, container_port, status, ssl_status, created_at, updated_at)
+		VALUES (:user_id, :package_id, :invoice_id, :site_name, :subdomain, :custom_domain, :template_type, :template_id, :content, :repo_or_image, :container_port, :status, :ssl_status, :created_at, :updated_at)`, d)
 	return err
 }
 
@@ -83,8 +83,21 @@ func escapeLike(q string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
 }
 
-func (s *Store) CountPendingOrders(ctx context.Context, userID int64) (n int, err error) {
-	return n, s.get(ctx, &n, `SELECT COUNT(*) FROM deployments WHERE user_id = ? AND status = 'pending_payment'`, userID)
+// SetDeploymentInvoice links a new service to the order that pays for it.
+func (s *Store) SetDeploymentInvoice(ctx context.Context, id, invoiceID int64) error {
+	_, err := s.exec(ctx, `UPDATE deployments SET invoice_id = ? WHERE id = ?`, invoiceID, id)
+	return err
+}
+
+func (s *Store) DeploymentsByInvoice(ctx context.Context, invoiceID int64) (out []domain.Deployment, err error) {
+	return out, s.list(ctx, &out, `SELECT * FROM deployments WHERE invoice_id = ? ORDER BY id FOR UPDATE`, invoiceID)
+}
+
+// SaveApp stores where a client's application comes from and its settings.
+func (s *Store) SaveApp(ctx context.Context, d domain.Deployment) error {
+	_, err := s.exec(ctx, `UPDATE deployments SET template_type = ?, repo_or_image = ?, container_port = ?, encrypted_env = ?, updated_at = ?
+		WHERE id = ?`, d.TemplateType, d.RepoOrImage, d.ContainerPort, d.EncryptedEnv, Now(), d.ID)
+	return err
 }
 
 func (s *Store) SubdomainTaken(ctx context.Context, name string) (ok bool, err error) {

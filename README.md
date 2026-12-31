@@ -1,6 +1,6 @@
 # Hey Cloud Backend
 
-REST API for [Hey Cloud](https://heycloud.id): accounts, hosting orders, iPaymu payments, and automated website deployment across VPS nodes from any provider.
+REST API for [Hey Cloud](https://heycloud.id): accounts, orders, iPaymu payments, and automated deployment of landing pages, backends and MySQL databases across VPS nodes from any provider.
 
 Go, Chi, `sqlx` and MySQL 8. The frontend lives in [`rendratry/heycloud`](https://github.com/rendratry/heycloud).
 
@@ -32,16 +32,31 @@ docker compose --env-file .env -f deploy/docker-compose.yml up -d mysql
 go run ./cmd/server
 ```
 
-The API listens on `http://localhost:8080`. Startup applies migrations and seeds a superadmin, three packages, three page templates and, in mock mode, two sample nodes. Seeding never overwrites existing data. `server migrate` and `server seed` run those steps alone.
+The API listens on `http://localhost:8080`. Startup applies migrations and seeds a superadmin, the default catalogue (**placeholder prices**), three page templates and, in mock mode, two sample nodes. Seeding never overwrites existing data. `server migrate` and `server seed` run those steps alone.
 
 By default nothing outside your machine is touched: nodes and payments are simulated.
 
-## How an order becomes a website
+## Products
 
-1. `POST /api/v1/orders` creates a `pending_payment` deployment and an invoice due in 24 hours.
+| Product | What the client gets | Runs as |
+| --- | --- | --- |
+| `landing_page` | A page from a template | nginx container |
+| `backend` | Their own app, from a public Docker image or a public Git repository with a `Dockerfile` | the client's container |
+| `database` | Private MySQL 8.4, an add-on to a backend | its own container on the backend's network |
+| `bundle` | One of each, for one price | the packages it names |
+
+Each product has any number of sizes, which are rows in `packages` and managed at `/admin/packages`. A bundle has no limits of its own: it names one package of each product and its parts get those limits.
+
+**Databases** have no public port, so only the client's own backend reaches them, through `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` and `DATABASE_URL`. Passwords and environment variables are encrypted at rest and never returned to admins. MySQL has no storage limit of its own, so the API measures every database each 5 minutes and makes a full one read-only (deleting still works) until there is room. Moving a backend to another node stops it, copies its database, and only then removes the old one.
+
+**Backends keep no files.** Every deployment starts a fresh container, so data belongs in the database.
+
+## How an order goes live
+
+1. `POST /api/v1/orders` creates a `pending_payment` deployment per part and one invoice due in 24 hours.
 2. `POST /api/v1/invoices/{id}/pay` returns the iPaymu payment page.
-3. iPaymu calls `POST /api/v1/webhooks/ipaymu`. The API reads the transaction back from iPaymu, marks the invoice `paid` and queues the deployment.
-4. A worker picks a node, deploys the site, checks its certificate and marks it `active`.
+3. iPaymu calls `POST /api/v1/webhooks/ipaymu`. The API reads the transaction back from iPaymu, marks the invoice `paid` and queues the deployments.
+4. A worker picks a node, deploys, checks its certificate and marks it `active`.
 
 In development with empty iPaymu credentials, `POST /api/v1/dev/invoices/{id}/simulate-payment` replaces step 3.
 
@@ -68,11 +83,13 @@ Every field may be empty, so wrap optional parts in `{{if .address}}...{{end}}`.
 
 Set `ORCHESTRATOR_MODE=live`. Each node needs:
 
-- Docker with the compose plugin, plus `flock` (part of `util-linux`)
+- Docker with the compose and buildx plugins, plus `flock` (part of `util-linux`)
 - ports 80 and 443 free and reachable
 - an SSH user that can run Docker and write to `/opt/heycloud`, normally `root`
 
 Add the node through `POST /api/v1/admin/nodes`, then call its `/test` endpoint. The first deployment installs Caddy, which obtains HTTPS certificates by itself. Every site gets its own container, network, and memory and CPU limits.
+
+The default catalogue needs nodes tagged `umkm-shared` (landing pages) and `high-cpu` (backends). One node can have both tags. `max_deployments` counts services, not memory: a backend with a database can use 1 GB or more, so set it with the sizes you sell in mind.
 
 The server's SSH host key is pinned on first contact, and a changed key is refused. After a reinstall, update the node with `reset_host_key: true`.
 
@@ -88,9 +105,12 @@ The server's SSH host key is pinned on first contact, and a changed key is refus
 
 - **Domains and DNS are simulated.** `MockRegistrar` returns made-up availability and creates no records. Until a real registrar is connected, `*.heycloud.id` records must be created by hand; each deployment log says which.
 - **No renewals.** `expires_at` is stored, but nothing bills or suspends a site when it passes.
-- **Storage is not enforced.** `storage_gb` is shown to clients, not limited on the node.
+- **Storage is only enforced for databases.** Between two checks a database can pass its limit.
+- **Builds have no memory or CPU limit.** Git builds run on the node that serves clients.
+- **Public sources only.** Private repositories and images are not supported.
+- **Sizes cannot be changed** after ordering, and databases are not sold without a backend.
 - **No image uploads.** Photos in page templates are links to images hosted elsewhere.
-- **No backups** are taken.
+- **No backups** are taken, of databases either.
 
 ## Tests
 

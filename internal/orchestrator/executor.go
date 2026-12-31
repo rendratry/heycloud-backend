@@ -36,7 +36,38 @@ type Site struct {
 	Page  string
 	RAMMB int
 	CPU   float64
+	// Env is set in the container next to PORT and the database login.
+	Env      []EnvVar
+	Database *Database
+	// MoveDatabaseFrom is the node that still holds the data.
+	MoveDatabaseFrom *Target
 }
+
+type EnvVar struct{ Key, Value string }
+
+// Database is a private MySQL server next to the site.
+type Database struct {
+	Password     string
+	RootPassword string
+	RAMMB        int
+	CPU          float64
+}
+
+type DatabaseLimit struct {
+	DeploymentID int64
+	LimitMB      int
+}
+
+type DatabaseUsage struct {
+	DeploymentID int64
+	UsedMB       int
+	OverLimit    bool
+}
+
+// ClientError is a failure the client can solve. Its message is Indonesian.
+type ClientError struct{ Message string }
+
+func (e *ClientError) Error() string { return e.Message }
 
 type NodeSpecs struct {
 	CPUCores        int    `json:"cpu_cores"`
@@ -51,7 +82,7 @@ type NodeSpecs struct {
 }
 
 // LogFunc records one line. Lines with clientVisible set are shown to the
-// client in Indonesian; the rest are for the superadmin.
+// client in Indonesian, or as raw "output" lines; the rest are for the superadmin.
 type LogFunc func(level, message string, clientVisible bool)
 
 // NodeExecutor runs deployment work on a node. Every method is idempotent, so
@@ -63,6 +94,9 @@ type NodeExecutor interface {
 	Suspend(ctx context.Context, t Target, s Site, log LogFunc) error
 	Unsuspend(ctx context.Context, t Target, s Site, log LogFunc) error
 	Teardown(ctx context.Context, t Target, s Site, log LogFunc) error
+	// CheckDatabases measures databases on one node and makes those over their
+	// limit read-only. Databases that cannot be measured are left out.
+	CheckDatabases(ctx context.Context, t Target, limits []DatabaseLimit) ([]DatabaseUsage, error)
 	// CheckSSL reports whether the node serves a trusted certificate for host.
 	CheckSSL(ctx context.Context, ip, host string) error
 }
