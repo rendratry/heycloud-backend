@@ -27,6 +27,7 @@ type API struct {
 	Billing     *service.Billing
 	Templates   *service.Templates
 	Vouchers    *service.Vouchers
+	Admins      *service.Admins
 	Monitoring  *service.Monitoring
 	Registrar   registrar.Registrar
 	// Mock is set only while the mock payment gateway is in use.
@@ -116,53 +117,70 @@ func (a *API) Routes() (http.Handler, error) {
 				post(r, "/dev/invoices/{id}/simulate-payment", a.simulatePayment)
 			}
 
-			r.Route("/admin", func(r chi.Router) {
-				r.Use(requireSuperadmin)
-				get(r, "/overview", a.adminOverview)
+			r.Route("/admin", func(admin chi.Router) {
+				// Routes on r are for superadmins only. To let a superadmin assign
+				// a route to admins, register it on the router of its feature.
+				r := admin.With(requireSuperadmin)
+				feature := func(name string) chi.Router { return admin.With(allow(name)) }
+				overview := feature(domain.FeatureOverview)
+				nodes := feature(domain.FeatureNodes)
+				monitoring := feature(domain.FeatureMonitoring)
+				deployments := feature(domain.FeatureDeployments)
+				orders := feature(domain.FeatureOrders)
+				packages := feature(domain.FeaturePackages)
+				vouchers := feature(domain.FeatureVouchers)
+				templates := feature(domain.FeatureTemplates)
 
-				get(r, "/nodes", a.adminListNodes)
-				post(r, "/nodes", a.adminCreateNode)
-				get(r, "/nodes/{id}", a.adminGetNode)
-				r.Method(http.MethodPut, "/nodes/{id}", endpoint(a.adminUpdateNode))
-				r.Method(http.MethodDelete, "/nodes/{id}", endpoint(a.adminDeleteNode))
-				post(r, "/nodes/{id}/test", a.adminTestNode)
-				post(r, "/nodes/{id}/setup", a.adminSetupNode)
-				get(r, "/nodes/{id}/logs", a.adminNodeLogs)
+				get(r, "/admins", a.adminListAdmins)
+				post(r, "/admins", a.adminCreateAdmin)
+				r.Method(http.MethodPut, "/admins/{id}", endpoint(a.adminUpdateAdmin))
+				r.Method(http.MethodDelete, "/admins/{id}", endpoint(a.adminDeleteAdmin))
 
-				get(r, "/monitoring/nodes", a.adminNodeMetrics)
-				get(r, "/monitoring/nodes/{id}", a.adminNodeSeries)
-				get(r, "/monitoring/sites", a.adminSiteUsage)
-				get(r, "/monitoring/sites/{id}", a.adminSiteSeries)
+				get(overview, "/overview", a.adminOverview)
 
-				get(r, "/deployments", a.adminListDeployments)
-				get(r, "/deployments/{id}", a.adminGetDeployment)
-				get(r, "/deployments/{id}/logs", a.adminDeploymentLogs)
-				r.Method(http.MethodPut, "/deployments/{id}/node", endpoint(a.adminAssignNode))
-				post(r, "/deployments/{id}/provision", a.adminProvision)
+				get(admin.With(allow(domain.FeatureNodes, domain.FeatureMonitoring, domain.FeatureDeployments)), "/nodes", a.adminListNodes)
+				post(nodes, "/nodes", a.adminCreateNode)
+				get(nodes, "/nodes/{id}", a.adminGetNode)
+				nodes.Method(http.MethodPut, "/nodes/{id}", endpoint(a.adminUpdateNode))
+				nodes.Method(http.MethodDelete, "/nodes/{id}", endpoint(a.adminDeleteNode))
+				post(nodes, "/nodes/{id}/test", a.adminTestNode)
+				post(nodes, "/nodes/{id}/setup", a.adminSetupNode)
+				get(nodes, "/nodes/{id}/logs", a.adminNodeLogs)
+
+				get(monitoring, "/monitoring/nodes", a.adminNodeMetrics)
+				get(monitoring, "/monitoring/nodes/{id}", a.adminNodeSeries)
+				get(monitoring, "/monitoring/sites", a.adminSiteUsage)
+				get(monitoring, "/monitoring/sites/{id}", a.adminSiteSeries)
+
+				get(deployments, "/deployments", a.adminListDeployments)
+				get(admin.With(allow(domain.FeatureDeployments, domain.FeatureMonitoring)), "/deployments/{id}", a.adminGetDeployment)
+				get(deployments, "/deployments/{id}/logs", a.adminDeploymentLogs)
+				deployments.Method(http.MethodPut, "/deployments/{id}/node", endpoint(a.adminAssignNode))
+				post(deployments, "/deployments/{id}/provision", a.adminProvision)
 				for _, action := range []string{domain.ActionRestart, domain.ActionSuspend, domain.ActionUnsuspend} {
-					post(r, "/deployments/{id}/"+action, a.adminAction(action))
+					post(deployments, "/deployments/{id}/"+action, a.adminAction(action))
 				}
 
-				get(r, "/packages", a.adminListPackages)
-				post(r, "/packages", a.adminCreatePackage)
-				r.Method(http.MethodPut, "/packages/{id}", endpoint(a.adminUpdatePackage))
+				get(packages, "/packages", a.adminListPackages)
+				post(packages, "/packages", a.adminCreatePackage)
+				packages.Method(http.MethodPut, "/packages/{id}", endpoint(a.adminUpdatePackage))
 
-				get(r, "/templates", a.adminListTemplates)
-				post(r, "/templates", a.adminCreateTemplate)
-				post(r, "/templates/preview", a.adminPreviewTemplate)
-				get(r, "/templates/{id}", a.adminGetTemplate)
-				r.Method(http.MethodPut, "/templates/{id}", endpoint(a.adminUpdateTemplate))
-				r.Method(http.MethodDelete, "/templates/{id}", endpoint(a.adminDeleteTemplate))
+				get(templates, "/templates", a.adminListTemplates)
+				post(templates, "/templates", a.adminCreateTemplate)
+				post(templates, "/templates/preview", a.adminPreviewTemplate)
+				get(templates, "/templates/{id}", a.adminGetTemplate)
+				templates.Method(http.MethodPut, "/templates/{id}", endpoint(a.adminUpdateTemplate))
+				templates.Method(http.MethodDelete, "/templates/{id}", endpoint(a.adminDeleteTemplate))
 
-				get(r, "/vouchers", a.adminListVouchers)
-				post(r, "/vouchers", a.adminCreateVoucher)
-				get(r, "/vouchers/{id}", a.adminGetVoucher)
-				r.Method(http.MethodPut, "/vouchers/{id}", endpoint(a.adminUpdateVoucher))
-				r.Method(http.MethodDelete, "/vouchers/{id}", endpoint(a.adminDeleteVoucher))
+				get(vouchers, "/vouchers", a.adminListVouchers)
+				post(vouchers, "/vouchers", a.adminCreateVoucher)
+				get(vouchers, "/vouchers/{id}", a.adminGetVoucher)
+				vouchers.Method(http.MethodPut, "/vouchers/{id}", endpoint(a.adminUpdateVoucher))
+				vouchers.Method(http.MethodDelete, "/vouchers/{id}", endpoint(a.adminDeleteVoucher))
 
-				get(r, "/invoices", a.adminListInvoices)
-				post(r, "/invoices/{id}/mark-paid", a.adminMarkPaid)
-				post(r, "/invoices/{id}/cancel", a.adminCancelInvoice)
+				get(orders, "/invoices", a.adminListInvoices)
+				post(orders, "/invoices/{id}/mark-paid", a.adminMarkPaid)
+				post(orders, "/invoices/{id}/cancel", a.adminCancelInvoice)
 			})
 		})
 	})

@@ -11,7 +11,11 @@ info:
 
     Authentication is an HttpOnly cookie, so send every request with credentials: ''include''. The cookie belongs
     to the API host only: frontend servers and middleware on heycloud.id never see it, so guard pages by calling
-    /api/v1/auth/me from the browser. Unknown request fields are rejected.'
+    /api/v1/auth/me from the browser. Unknown request fields are rejected.
+
+
+    Everything below /api/v1/admin is open to superadmins. An admin only reaches the operations whose x-features
+    name one of their permissions, and gets 403 elsewhere. Operations without x-features are for superadmins only.'
 servers:
 - url: http://localhost:8080
   description: Local
@@ -24,6 +28,7 @@ tags:
 - name: Catalogue
 - name: Client
 - name: Admin
+- name: Admin accounts
 - name: Admin nodes
 - name: Admin monitoring
 - name: Admin deployments
@@ -94,7 +99,7 @@ paths:
       - Auth
       summary: Sign in
       operationId: postApiV1AuthLogin
-      description: 'Sets the session cookie. Errors: invalid_credentials.'
+      description: 'Sets the session cookie. Errors: invalid_credentials, account_disabled (403).'
       requestBody:
         required: true
         content:
@@ -981,8 +986,132 @@ paths:
           $ref: '#/components/responses/Error'
         '502':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/admins:
+    get:
+      tags:
+      - Admin accounts
+      summary: All admins, newest first
+      operationId: getApiV1AdminAdmins
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Admin accounts
+      summary: Create an admin
+      operationId: postApiV1AdminAdmins
+      description: 'Errors: email_taken, password_required, invalid_password, invalid_permission.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/admins/{id}:
+    put:
+      tags:
+      - Admin accounts
+      summary: Replace an admin
+      operationId: putApiV1AdminAdminsId
+      description: 'Applies to the next request of the admin. Errors: email_taken, invalid_password, invalid_permission.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Admin accounts
+      summary: Delete an admin
+      operationId: deleteApiV1AdminAdminsId
+      description: 'Errors: admin_in_use.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/overview:
     get:
+      x-features:
+      - overview
       tags:
       - Admin
       summary: Counts for the console home
@@ -1005,6 +1134,10 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/nodes:
     get:
+      x-features:
+      - nodes
+      - monitoring
+      - deployments
       tags:
       - Admin nodes
       summary: All nodes
@@ -1028,6 +1161,8 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
     post:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: Add a node
@@ -1061,6 +1196,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/nodes/{id}:
     get:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: One node
@@ -1091,6 +1228,8 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
     put:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: Replace a node's settings
@@ -1131,6 +1270,8 @@ paths:
         '422':
           $ref: '#/components/responses/Error'
     delete:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: Delete an unused node
@@ -1156,6 +1297,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/nodes/{id}/test:
     post:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: Test connection and sync specs
@@ -1188,6 +1331,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/nodes/{id}/setup:
     post:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: Set a node up again in the background, to repair or update it
@@ -1219,6 +1364,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/nodes/{id}/logs:
     get:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: Setup log, oldest first, at most 500 entries
@@ -1253,6 +1400,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/monitoring/nodes:
     get:
+      x-features:
+      - monitoring
       tags:
       - Admin monitoring
       summary: Latest state of every node, measured each 30 seconds
@@ -1275,6 +1424,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/monitoring/nodes/{id}:
     get:
+      x-features:
+      - monitoring
       tags:
       - Admin monitoring
       summary: History of one node
@@ -1320,6 +1471,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/monitoring/sites:
     get:
+      x-features:
+      - monitoring
       tags:
       - Admin monitoring
       summary: Traffic and load of every deployed service over a period
@@ -1358,6 +1511,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/monitoring/sites/{id}:
     get:
+      x-features:
+      - monitoring
       tags:
       - Admin monitoring
       summary: History of one deployment on its current node
@@ -1403,6 +1558,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments:
     get:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: All websites
@@ -1469,6 +1626,9 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}:
     get:
+      x-features:
+      - deployments
+      - monitoring
       tags:
       - Admin deployments
       summary: One website
@@ -1500,6 +1660,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/logs:
     get:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: Full log with command output
@@ -1540,6 +1702,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/node:
     put:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: Choose the node, or migrate
@@ -1589,6 +1753,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/provision:
     post:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: Retry a failed site or redeploy an active one
@@ -1622,6 +1788,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/restart:
     post:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: Restart an active site
@@ -1659,6 +1827,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/suspend:
     post:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: Suspend an active site
@@ -1696,6 +1866,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/unsuspend:
     post:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: Bring a suspended site back
@@ -1733,6 +1905,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/packages:
     get:
+      x-features:
+      - packages
       tags:
       - Admin billing
       summary: All packages, including inactive ones
@@ -1756,6 +1930,8 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
     post:
+      x-features:
+      - packages
       tags:
       - Admin billing
       summary: Add a package
@@ -1789,6 +1965,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/packages/{id}:
     put:
+      x-features:
+      - packages
       tags:
       - Admin billing
       summary: Replace a package
@@ -1831,6 +2009,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/templates:
     get:
+      x-features:
+      - templates
       tags:
       - Admin billing
       summary: List all templates, without their HTML
@@ -1854,6 +2034,8 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
     post:
+      x-features:
+      - templates
       tags:
       - Admin billing
       summary: Add a template
@@ -1886,6 +2068,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/templates/preview:
     post:
+      x-features:
+      - templates
       tags:
       - Admin billing
       summary: Render an unsaved template with its sample
@@ -1921,6 +2105,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/templates/{id}:
     get:
+      x-features:
+      - templates
       tags:
       - Admin billing
       summary: Read a template with its HTML
@@ -1951,6 +2137,8 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
     put:
+      x-features:
+      - templates
       tags:
       - Admin billing
       summary: Replace a template
@@ -1991,6 +2179,8 @@ paths:
         '422':
           $ref: '#/components/responses/Error'
     delete:
+      x-features:
+      - templates
       tags:
       - Admin billing
       summary: Delete an unused template
@@ -2017,6 +2207,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/vouchers:
     get:
+      x-features:
+      - vouchers
       tags:
       - Admin billing
       summary: Vouchers with their usage, newest first
@@ -2064,6 +2256,8 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
     post:
+      x-features:
+      - vouchers
       tags:
       - Admin billing
       summary: Create a voucher
@@ -2098,6 +2292,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/vouchers/{id}:
     get:
+      x-features:
+      - vouchers
       tags:
       - Admin billing
       summary: Read a voucher
@@ -2128,6 +2324,8 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
     put:
+      x-features:
+      - vouchers
       tags:
       - Admin billing
       summary: Replace a voucher
@@ -2170,6 +2368,8 @@ paths:
         '422':
           $ref: '#/components/responses/Error'
     delete:
+      x-features:
+      - vouchers
       tags:
       - Admin billing
       summary: Delete an unused voucher
@@ -2196,6 +2396,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/invoices:
     get:
+      x-features:
+      - orders
       tags:
       - Admin billing
       summary: All invoices
@@ -2259,6 +2461,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/invoices/{id}/mark-paid:
     post:
+      x-features:
+      - orders
       tags:
       - Admin billing
       summary: Confirm a payment by hand and deploy
@@ -2307,6 +2511,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/invoices/{id}/cancel:
     post:
+      x-features:
+      - orders
       tags:
       - Admin billing
       summary: Cancel an unpaid order and free its hostname
@@ -2597,7 +2803,16 @@ components:
           type: string
           enum:
           - client
+          - admin
           - superadmin
+        permissions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Feature'
+          description: What an admin may use. Ignored for other roles.
+        is_active:
+          type: boolean
+          description: Deactivated accounts cannot sign in.
         created_at:
           type: integer
           format: int64
@@ -2612,8 +2827,49 @@ components:
       - email
       - phone
       - role
+      - permissions
+      - is_active
       - created_at
       - updated_at
+    Feature:
+      type: string
+      enum:
+      - overview
+      - nodes
+      - monitoring
+      - deployments
+      - orders
+      - packages
+      - vouchers
+      - templates
+    AdminInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 12
+          maxLength: 72
+          description: Required for a new admin. Leave out to keep the current one. A new password ends open sessions.
+        permissions:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Feature'
+        is_active:
+          type: boolean
+      required:
+      - name
+      - email
+      - permissions
+      - is_active
     RegisterInput:
       type: object
       properties:

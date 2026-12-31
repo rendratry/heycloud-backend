@@ -70,6 +70,19 @@ func (a *API) requireUser(next http.Handler) http.Handler {
 	})
 }
 
+// allow admits superadmins, and admins who were given one of the features.
+func allow(features ...string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return endpoint(func(w http.ResponseWriter, r *http.Request) error {
+			if !currentUser(r).Can(features...) {
+				return domain.E(domain.KindForbidden, "forbidden", "you have no access to this feature")
+			}
+			next.ServeHTTP(w, r)
+			return nil
+		})
+	}
+}
+
 func requireSuperadmin(next http.Handler) http.Handler {
 	return endpoint(func(w http.ResponseWriter, r *http.Request) error {
 		if currentUser(r).Role != domain.RoleSuperadmin {

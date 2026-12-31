@@ -9,8 +9,8 @@ import (
 func (s *Store) CreateUser(ctx context.Context, u *domain.User) (err error) {
 	u.CreatedAt = Now()
 	u.UpdatedAt = u.CreatedAt
-	u.ID, err = s.insert(ctx, `INSERT INTO users (name, email, phone, password_hash, role, created_at, updated_at)
-		VALUES (:name, :email, :phone, :password_hash, :role, :created_at, :updated_at)`, u)
+	u.ID, err = s.insert(ctx, `INSERT INTO users (name, email, phone, password_hash, role, permissions, is_active, created_at, updated_at)
+		VALUES (:name, :email, :phone, :password_hash, :role, :permissions, :is_active, :created_at, :updated_at)`, u)
 	return err
 }
 

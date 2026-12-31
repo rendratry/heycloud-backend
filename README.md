@@ -64,6 +64,18 @@ In development with empty iPaymu credentials, `POST /api/v1/dev/invoices/{id}/si
 
 **Unpaid orders** are closed 6 hours after the due date, which frees the hostname.
 
+## Admins
+
+The superadmin creates admins at `/admin/admins` and picks the console features each one may use. An admin has full use of an assigned feature and no access to the others, in the console and in the API. Only superadmins manage admins.
+
+- `internal/domain/features.go` lists the features.
+- `internal/handler/router.go` ties each `/admin` route to one. A route registered on `r` is for superadmins only, so new routes start closed.
+- `TestConsoleRoutesAreGuarded` calls every console route as each kind of admin.
+
+Changes apply to an admin's next request. Deactivating an admin or setting a new password ends their open sessions.
+
+To add a feature: add its constant to `domain.Features`, register its routes with `feature(domain.FeatureX)`, and add it to `Feature` in the OpenAPI file and to `src/lib/features.ts` in the frontend.
+
 ## Vouchers
 
 Superadmins manage discount codes at `/admin/vouchers`. A voucher takes off a percentage (optionally capped) or a fixed amount, and can be limited by minimum order, product, billing cycle, period, total uses and uses per client.
@@ -135,6 +147,7 @@ Visits to `http://` addresses are counted once, after the redirect. A site that 
 - **Sizes cannot be changed** after ordering, and databases are not sold without a backend.
 - **No image uploads.** Photos in page templates are links to images hosted elsewhere.
 - **No backups** are taken, of databases either.
+- **No activity log** of what each admin changed, and admins cannot change their own password.
 - **No alerts.** Monitoring shows problems in the console but sends no messages.
 - **Disk use per site is not measured**, only per server.
 

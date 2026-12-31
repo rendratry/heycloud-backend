@@ -3,7 +3,9 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"regexp"
 	"strconv"
@@ -58,20 +60,29 @@ func normalizePhone(raw string) (string, bool) {
 	return p, phonePattern.MatchString(p)
 }
 
+func cleanName(name string) string { return strings.TrimSpace(name) }
+
+func normalizeEmail(email string) string { return strings.ToLower(strings.TrimSpace(email)) }
+
+func hashPassword(password string) (string, error) {
+	if len(password) > 72 {
+		return "", domain.E(domain.KindInvalid, "invalid_password", "password must be at most 72 bytes")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+	return string(hash), err
+}
+
 func (a *Auth) Register(ctx context.Context, in RegisterInput) (domain.User, error) {
 	phone, ok := normalizePhone(in.Phone)
 	if !ok {
 		return domain.User{}, domain.E(domain.KindInvalid, "invalid_phone", "phone must be an Indonesian mobile number")
 	}
-	if len(in.Password) > 72 {
-		return domain.User{}, domain.E(domain.KindInvalid, "invalid_password", "password must be at most 72 bytes")
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcryptCost)
+	hash, err := hashPassword(in.Password)
 	if err != nil {
 		return domain.User{}, err
 	}
-	u := domain.User{Name: strings.TrimSpace(in.Name), Email: strings.ToLower(strings.TrimSpace(in.Email)), Phone: phone,
-		PasswordHash: string(hash), Role: domain.RoleClient}
+	u := domain.User{Name: cleanName(in.Name), Email: normalizeEmail(in.Email), Phone: phone,
+		PasswordHash: hash, Role: domain.RoleClient, IsActive: true}
 	err = a.Store.CreateUser(ctx, &u)
 	if repository.IsDuplicate(err) {
 		return u, domain.E(domain.KindConflict, "email_taken", "email is already registered")
@@ -80,7 +91,7 @@ func (a *Auth) Register(ctx context.Context, in RegisterInput) (domain.User, err
 }
 
 func (a *Auth) Login(ctx context.Context, in LoginInput) (domain.User, error) {
-	u, err := a.Store.UserByEmail(ctx, strings.ToLower(strings.TrimSpace(in.Email)))
+	u, err := a.Store.UserByEmail(ctx, normalizeEmail(in.Email))
 	unknown := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !unknown {
 		return u, err
@@ -92,21 +103,37 @@ func (a *Auth) Login(ctx context.Context, in LoginInput) (domain.User, error) {
 	if bcrypt.CompareHashAndPassword(hash, []byte(in.Password)) != nil || unknown {
 		return domain.User{}, domain.E(domain.KindUnauthorized, "invalid_credentials", "email or password is incorrect")
 	}
+	if !u.IsActive {
+		return domain.User{}, domain.E(domain.KindForbidden, "account_disabled", "this account is deactivated")
+	}
 	return u, nil
+}
+
+// sessionClaims tie a session to the password it was opened with, so that a new
+// password ends every older session.
+type sessionClaims struct {
+	jwt.RegisteredClaims
+	Password string `json:"pwd"`
+}
+
+func passwordMark(u domain.User) string {
+	sum := sha256.Sum256([]byte(u.PasswordHash))
+	return hex.EncodeToString(sum[:8])
 }
 
 func (a *Auth) IssueToken(u domain.User) (string, error) {
 	now := time.Now()
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{jwt.RegisteredClaims{
 		Issuer: jwtIssuer, Subject: strconv.FormatInt(u.ID, 10),
 		IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(a.TTL)),
-	}).SignedString(a.Secret)
+	}, passwordMark(u)}).SignedString(a.Secret)
 }
 
-// Authenticate loads the user on every call, so role changes apply at once.
+// Authenticate loads the user on every call, so role, permission and password
+// changes apply at once.
 func (a *Auth) Authenticate(ctx context.Context, token string) (domain.User, error) {
 	denied := domain.E(domain.KindUnauthorized, "unauthenticated", "sign in to continue")
-	var claims jwt.RegisteredClaims
+	var claims sessionClaims
 	_, err := jwt.ParseWithClaims(token, &claims, func(*jwt.Token) (any, error) { return a.Secret, nil },
 		jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(jwtIssuer), jwt.WithExpirationRequired())
 	if err != nil {
@@ -120,7 +147,13 @@ func (a *Auth) Authenticate(ctx context.Context, token string) (domain.User, err
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, denied
 	}
-	return u, err
+	if err != nil {
+		return u, err
+	}
+	if !u.IsActive || claims.Password != passwordMark(u) {
+		return domain.User{}, denied
+	}
+	return u, nil
 }
 
 // orNotFound turns a missing row into a 404.

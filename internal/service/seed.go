@@ -46,7 +46,7 @@ func seedSuperadmin(ctx context.Context, cfg *config.Config, store *repository.S
 	if err != nil {
 		return err
 	}
-	user := &domain.User{Name: cfg.SuperadminName, Email: cfg.SuperadminEmail, PasswordHash: string(hash), Role: domain.RoleSuperadmin}
+	user := &domain.User{Name: cfg.SuperadminName, Email: cfg.SuperadminEmail, PasswordHash: string(hash), Role: domain.RoleSuperadmin, IsActive: true}
 	if err := store.CreateUser(ctx, user); err != nil {
 		return err
 	}

@@ -14,6 +14,8 @@ type Role string
 const (
 	RoleClient     Role = "client"
 	RoleSuperadmin Role = "superadmin"
+	// RoleAdmin is staff limited to the features in User.Permissions.
+	RoleAdmin Role = "admin"
 )
 
 type User struct {
@@ -23,8 +25,12 @@ type User struct {
 	Phone        string `db:"phone" json:"phone"`
 	PasswordHash string `db:"password_hash" json:"-"`
 	Role         Role   `db:"role" json:"role"`
-	CreatedAt    int64  `db:"created_at" json:"created_at"`
-	UpdatedAt    int64  `db:"updated_at" json:"updated_at"`
+	// Permissions only matter for admins, see Can.
+	Permissions StringList `db:"permissions" json:"permissions"`
+	// IsActive is false for accounts that may not sign in.
+	IsActive  bool  `db:"is_active" json:"is_active"`
+	CreatedAt int64 `db:"created_at" json:"created_at"`
+	UpdatedAt int64 `db:"updated_at" json:"updated_at"`
 }
 
 const (

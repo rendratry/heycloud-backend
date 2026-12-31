@@ -1,0 +1,32 @@
+package domain
+
+import "slices"
+
+// Features are the parts of the console a superadmin can assign to an admin.
+// Managing admins is not one of them: only superadmins can do that.
+const (
+	FeatureOverview    = "overview"
+	FeatureNodes       = "nodes"
+	FeatureMonitoring  = "monitoring"
+	FeatureDeployments = "deployments"
+	FeatureOrders      = "orders"
+	FeaturePackages    = "packages"
+	FeatureVouchers    = "vouchers"
+	FeatureTemplates   = "templates"
+)
+
+// Features lists every assignable feature, in console order.
+var Features = []string{FeatureOverview, FeatureNodes, FeatureMonitoring, FeatureDeployments,
+	FeatureOrders, FeaturePackages, FeatureVouchers, FeatureTemplates}
+
+// Can reports whether the user may use at least one of the features.
+func (u User) Can(features ...string) bool {
+	switch u.Role {
+	case RoleSuperadmin:
+		return true
+	case RoleAdmin:
+		return slices.ContainsFunc(features, u.Permissions.Contains)
+	default:
+		return false
+	}
+}
