@@ -13,7 +13,13 @@ compose() { docker compose --ansi never --progress plain -f "$DIR/compose.yml" "
 
 reload_caddy() { docker exec "$CADDY" caddy reload --config /etc/caddy/Caddyfile 2>&1; }
 
+# Serializes work on the shared Caddy. Parallel first deployments would
+# otherwise both try to install it.
+lock() { exec 9>"$ROOT/caddy/.lock"; flock 9; }
+unlock() { flock -u 9; }
+
 ensure_caddy() {
+  lock
   if ! docker inspect "$CADDY" >/dev/null 2>&1; then
     echo "installing Caddy on this node"
     docker run -d --name "$CADDY" --restart unless-stopped \
@@ -21,6 +27,7 @@ ensure_caddy() {
       -v "$ROOT/caddy:/etc/caddy" -v heycloud-caddy-data:/data caddy:2-alpine
   fi
   docker start "$CADDY" >/dev/null
+  unlock
 }
 
 ensure_network() {
@@ -45,8 +52,7 @@ wait_ready() {
 # Swaps in the uploaded config, and puts the old one back if Caddy rejects it,
 # so one bad site can never block the others on the node.
 activate_config() {
-  exec 9>"$ROOT/caddy/.lock"
-  flock 9
+  lock
   [ -f "$CONF" ] && cp "$CONF" "$CONF.bak"
   mv "$CONF.new" "$CONF"
   if ! docker exec "$CADDY" caddy validate --config /etc/caddy/Caddyfile >/tmp/hc-caddy-$ID.log 2>&1; then
@@ -56,6 +62,7 @@ activate_config() {
   fi
   rm -f "$CONF.bak" "/tmp/hc-caddy-$ID.log"
   reload_caddy
+  unlock
 }
 
 case $CMD in
@@ -97,7 +104,7 @@ case $CMD in
     activate_config
     ;;
   teardown)
-    rm -f "$CONF"
+    rm -f "$CONF" "$CONF.new"
     reload_caddy || true
     [ -f "$DIR/compose.yml" ] && compose down
     docker network disconnect "hc-net-$ID" "$CADDY" 2>/dev/null || true

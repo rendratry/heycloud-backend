@@ -1,0 +1,2225 @@
+openapi: 3.1.0
+info:
+  title: Hey Cloud API
+  version: 1.0.0
+  license:
+    name: Proprietary
+    url: https://heycloud.id
+  description: 'Success bodies are {data} or {data, meta}; failures are {error}. Timestamps are Unix epoch milliseconds,
+    money is whole rupiah.
+
+
+    Authentication is an HttpOnly cookie, so send every request with credentials: ''include''. The cookie belongs
+    to the API host only: frontend servers and middleware on heycloud.id never see it, so guard pages by calling
+    /api/v1/auth/me from the browser. Unknown request fields are rejected.'
+servers:
+- url: http://localhost:8080
+  description: Local
+- url: https://api.heycloud.id
+  description: Production
+security:
+- session: []
+tags:
+- name: Auth
+- name: Catalogue
+- name: Client
+- name: Admin
+- name: Admin nodes
+- name: Admin deployments
+- name: Admin billing
+- name: System
+paths:
+  /healthz:
+    get:
+      tags:
+      - System
+      summary: Liveness and database check
+      operationId: getHealthz
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      status:
+                        type: string
+                    required:
+                    - status
+                required:
+                - data
+        '503':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/register:
+    post:
+      tags:
+      - Auth
+      summary: Create a client account and sign in
+      operationId: postApiV1AuthRegister
+      description: 'Sets the session cookie. Errors: email_taken, invalid_phone.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                - data
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/login:
+    post:
+      tags:
+      - Auth
+      summary: Sign in
+      operationId: postApiV1AuthLogin
+      description: 'Sets the session cookie. Errors: invalid_credentials.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/logout:
+    post:
+      tags:
+      - Auth
+      summary: Clear the session cookie
+      operationId: postApiV1AuthLogout
+      responses:
+        '204':
+          description: OK
+      security: []
+  /api/v1/auth/me:
+    get:
+      tags:
+      - Auth
+      summary: The signed-in user
+      operationId: getApiV1AuthMe
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/packages:
+    get:
+      tags:
+      - Catalogue
+      summary: Packages on sale, cheapest first
+      operationId: getApiV1Packages
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Package'
+                required:
+                - data
+      security: []
+  /api/v1/domains/check:
+    get:
+      tags:
+      - Catalogue
+      summary: Domain availability
+      operationId: getApiV1DomainsCheck
+      parameters:
+      - name: name
+        in: query
+        schema:
+          type: string
+        description: tokoku checks .id, .my.id, .com and .biz.id; tokoku.id checks one.
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DomainCheck'
+                required:
+                - data
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/subdomains/check:
+    get:
+      tags:
+      - Catalogue
+      summary: Free subdomain availability
+      operationId: getApiV1SubdomainsCheck
+      parameters:
+      - name: name
+        in: query
+        schema:
+          type: string
+        required: true
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SubdomainCheck'
+                required:
+                - data
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/orders:
+    post:
+      tags:
+      - Client
+      summary: Order a website
+      operationId: postApiV1Orders
+      description: 'Creates a pending_payment deployment and an unpaid invoice due in 24 hours. Then call pay on
+        the invoice. Errors: hostname_required, invalid_subdomain, subdomain_taken, hostname_taken, invalid_custom_domain,
+        invalid_image, invalid_repo, too_many_pending_orders.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      deployment:
+                        $ref: '#/components/schemas/Deployment'
+                      invoice:
+                        $ref: '#/components/schemas/Invoice'
+                    required:
+                    - deployment
+                    - invoice
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments:
+    get:
+      tags:
+      - Client
+      summary: My websites, newest first
+      operationId: getApiV1Deployments
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - pending_payment
+          - queued
+          - provisioning
+          - active
+          - suspended
+          - failed
+          - cancelled
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Deployment'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}:
+    get:
+      tags:
+      - Client
+      summary: One website
+      operationId: getApiV1DeploymentsByid
+      description: Poll every 2 to 3 seconds while status is queued or provisioning.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Deployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    patch:
+      tags:
+      - Client
+      summary: Rename the site
+      operationId: patchApiV1DeploymentsByid
+      description: An active site made from a page template is redeployed, so its status goes back to queued for
+        a moment.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                site_name:
+                  type: string
+                  minLength: 2
+                  maxLength: 120
+              required:
+              - site_name
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Deployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/logs:
+    get:
+      tags:
+      - Client
+      summary: Deployment timeline
+      operationId: getApiV1DeploymentsByidLogs
+      description: Messages are in Indonesian and ready to show.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: after_id
+        in: query
+        schema:
+          type: integer
+          format: int64
+        description: Return only entries after this log id. Poll with the last id you have; 500 entries at most
+          per call.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/DeploymentLog'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/invoices:
+    get:
+      tags:
+      - Client
+      summary: My invoices, newest first
+      operationId: getApiV1Invoices
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - unpaid
+          - paid
+          - expired
+          - cancelled
+      - name: deployment_id
+        in: query
+        schema:
+          type: integer
+          format: int64
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InvoiceDetail'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/invoices/{id}:
+    get:
+      tags:
+      - Client
+      summary: One invoice
+      operationId: getApiV1InvoicesByid
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/InvoiceDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/invoices/{id}/pay:
+    post:
+      tags:
+      - Client
+      summary: Open a payment session
+      operationId: postApiV1InvoicesByidPay
+      description: Redirect the browser to payment_url. Calling again returns the same session. iPaymu sends the
+        buyer back to /dashboard/billing?invoice={invoice_number}; poll the invoice there, because the webhook may
+        arrive a little later.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
+  /api/v1/dev/invoices/{id}/simulate-payment:
+    post:
+      tags:
+      - Client
+      summary: Confirm a mock payment (development only)
+      operationId: postApiV1DevInvoicesByidSimulatePayment
+      description: Only exists while iPaymu credentials are empty. In that mode payment_url points to /dashboard/billing?mock_payment=1&invoice=…,
+        where the UI can show a button that calls this.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/InvoiceDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/webhooks/ipaymu:
+    post:
+      tags:
+      - System
+      summary: iPaymu payment notification
+      operationId: ipaymuWebhook
+      security: []
+      description: 'Called by iPaymu, not by the frontend. The payload is only a hint: the paid state is read back
+        from iPaymu. Safe to repeat.'
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                trx_id:
+                  type:
+                  - string
+                  - integer
+                reference_id:
+                  type: string
+                  description: Invoice number
+              required:
+              - trx_id
+              - reference_id
+          application/json:
+            schema:
+              type: object
+              properties:
+                trx_id:
+                  type:
+                  - string
+                  - integer
+                reference_id:
+                  type: string
+                  description: Invoice number
+              required:
+              - trx_id
+              - reference_id
+      responses:
+        '200':
+          description: Accepted
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/overview:
+    get:
+      tags:
+      - Admin
+      summary: Counts for the console home
+      operationId: getApiV1AdminOverview
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Overview'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/nodes:
+    get:
+      tags:
+      - Admin nodes
+      summary: All nodes
+      operationId: getApiV1AdminNodes
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Node'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Admin nodes
+      summary: Add a node
+      operationId: postApiV1AdminNodes
+      description: 'Errors: credential_required, invalid_credential, invalid_tag, node_exists.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Node'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/nodes/{id}:
+    get:
+      tags:
+      - Admin nodes
+      summary: One node
+      operationId: getApiV1AdminNodesByid
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Node'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - Admin nodes
+      summary: Replace a node's settings
+      operationId: putApiV1AdminNodesByid
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Node'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Admin nodes
+      summary: Delete an unused node
+      operationId: deleteApiV1AdminNodesByid
+      description: 'Errors: node_in_use.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/nodes/{id}/test:
+    post:
+      tags:
+      - Admin nodes
+      summary: Test connection and sync specs
+      operationId: postApiV1AdminNodesByidTest
+      description: Takes up to 40 seconds. An unreachable node returns 200 with ok set to false.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/NodeTest'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/deployments:
+    get:
+      tags:
+      - Admin deployments
+      summary: All websites
+      operationId: getApiV1AdminDeployments
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - pending_payment
+          - queued
+          - provisioning
+          - active
+          - suspended
+          - failed
+          - cancelled
+      - name: node_id
+        in: query
+        schema:
+          type: integer
+          format: int64
+      - name: user_id
+        in: query
+        schema:
+          type: integer
+          format: int64
+      - name: q
+        in: query
+        schema:
+          type: string
+        description: Search in site name, hostname and client email.
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminDeployment'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/deployments/{id}:
+    get:
+      tags:
+      - Admin deployments
+      summary: One website
+      operationId: getApiV1AdminDeploymentsByid
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminDeployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/deployments/{id}/logs:
+    get:
+      tags:
+      - Admin deployments
+      summary: Full log with command output
+      operationId: getApiV1AdminDeploymentsByidLogs
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: after_id
+        in: query
+        schema:
+          type: integer
+          format: int64
+        description: Return only entries after this log id. Poll with the last id you have; 500 entries at most
+          per call.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminDeploymentLog'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/deployments/{id}/node:
+    put:
+      tags:
+      - Admin deployments
+      summary: Choose the node, or migrate
+      operationId: putApiV1AdminDeploymentsByidNode
+      description: 'An active site starts migrating at once. For pending_payment, queued and failed sites the choice
+        applies to the next provisioning run. Errors: node_unavailable, migration_pending, invalid_state.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                node_id:
+                  type: integer
+                  format: int64
+              required:
+              - node_id
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminDeployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/deployments/{id}/provision:
+    post:
+      tags:
+      - Admin deployments
+      summary: Retry a failed site or redeploy an active one
+      operationId: postApiV1AdminDeploymentsByidProvision
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminDeployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/deployments/{id}/restart:
+    post:
+      tags:
+      - Admin deployments
+      summary: Restart an active site
+      operationId: postApiV1AdminDeploymentsByidRestart
+      description: Runs in the background. The returned status is the one before the change; poll the site and its
+        logs.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminDeployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/deployments/{id}/suspend:
+    post:
+      tags:
+      - Admin deployments
+      summary: Suspend an active site
+      operationId: postApiV1AdminDeploymentsByidSuspend
+      description: Runs in the background. The returned status is the one before the change; poll the site and its
+        logs.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminDeployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/deployments/{id}/unsuspend:
+    post:
+      tags:
+      - Admin deployments
+      summary: Bring a suspended site back
+      operationId: postApiV1AdminDeploymentsByidUnsuspend
+      description: Runs in the background. The returned status is the one before the change; poll the site and its
+        logs.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminDeployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/packages:
+    get:
+      tags:
+      - Admin billing
+      summary: All packages, including inactive ones
+      operationId: getApiV1AdminPackages
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Package'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Admin billing
+      summary: Add a package
+      operationId: postApiV1AdminPackages
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PackageInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Package'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/packages/{id}:
+    put:
+      tags:
+      - Admin billing
+      summary: Replace a package
+      operationId: putApiV1AdminPackagesByid
+      description: Set is_active to false to stop selling it. Existing sites keep it.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PackageInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Package'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/invoices:
+    get:
+      tags:
+      - Admin billing
+      summary: All invoices
+      operationId: getApiV1AdminInvoices
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - unpaid
+          - paid
+          - expired
+          - cancelled
+      - name: user_id
+        in: query
+        schema:
+          type: integer
+          format: int64
+      - name: deployment_id
+        in: query
+        schema:
+          type: integer
+          format: int64
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InvoiceDetail'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/invoices/{id}/mark-paid:
+    post:
+      tags:
+      - Admin billing
+      summary: Confirm a payment by hand and deploy
+      operationId: postApiV1AdminInvoicesByidMarkPaid
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note:
+                  type: string
+                  minLength: 3
+                  maxLength: 180
+              required:
+              - note
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/InvoiceDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/invoices/{id}/cancel:
+    post:
+      tags:
+      - Admin billing
+      summary: Cancel an unpaid order and free its hostname
+      operationId: postApiV1AdminInvoicesByidCancel
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/InvoiceDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-hc_session
+      description: Named hc_session in development.
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              description: Stable identifier. Map it to Indonesian copy in the UI.
+            message:
+              type: string
+              description: English, for developers.
+            fields:
+              type: object
+              additionalProperties:
+                type: string
+              description: 'Only for validation_failed: field name to failed rule.'
+          required:
+          - code
+          - message
+      required:
+      - error
+    PageMeta:
+      type: object
+      properties:
+        page:
+          type: integer
+        per_page:
+          type: integer
+        total:
+          type: integer
+      required:
+      - page
+      - per_page
+      - total
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+          description: Normalized to 628xxxxxxxxxx.
+        role:
+          type: string
+          enum:
+          - client
+          - superadmin
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        updated_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - name
+      - email
+      - phone
+      - role
+      - created_at
+      - updated_at
+    RegisterInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          description: 'Indonesian mobile number: 08…, 628… or +628…'
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+      required:
+      - name
+      - email
+      - phone
+      - password
+    LoginInput:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+      required:
+      - email
+      - password
+    PackageFeatures:
+      type: object
+      properties:
+        storage_gb:
+          type: integer
+        ram_mb:
+          type: integer
+        cpu:
+          type: number
+        items:
+          type: array
+          items:
+            type: string
+            description: Line shown on the pricing page, in Indonesian.
+      required:
+      - storage_gb
+      - ram_mb
+      - cpu
+      - items
+    Package:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        slug:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        price_monthly_idr:
+          type: integer
+          format: int64
+        price_yearly_idr:
+          type: integer
+          format: int64
+        features:
+          $ref: '#/components/schemas/PackageFeatures'
+        target_node_tag:
+          type: string
+          description: Empty means any node.
+        is_active:
+          type: boolean
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - slug
+      - name
+      - description
+      - price_monthly_idr
+      - price_yearly_idr
+      - features
+      - target_node_tag
+      - is_active
+      - created_at
+    PackageInput:
+      type: object
+      properties:
+        slug:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        price_monthly_idr:
+          type: integer
+          format: int64
+        price_yearly_idr:
+          type: integer
+          format: int64
+        features:
+          $ref: '#/components/schemas/PackageFeatures'
+        target_node_tag:
+          type: string
+          description: Empty means any node.
+        is_active:
+          type: boolean
+      required:
+      - slug
+      - name
+      - price_monthly_idr
+      - price_yearly_idr
+      - features
+      - is_active
+    DomainCheck:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              domain:
+                type: string
+              available:
+                type: boolean
+              price_yearly_idr:
+                type: integer
+                format: int64
+            required:
+            - domain
+            - available
+            - price_yearly_idr
+        simulated:
+          type: boolean
+          description: True while no real registrar is connected. Do not present these results as real.
+      required:
+      - results
+      - simulated
+    SubdomainCheck:
+      type: object
+      properties:
+        subdomain:
+          type: string
+        hostname:
+          type: string
+        available:
+          type: boolean
+      required:
+      - subdomain
+      - hostname
+      - available
+    OrderInput:
+      type: object
+      properties:
+        package_id:
+          type: integer
+          format: int64
+        billing_cycle:
+          type: string
+          enum:
+          - monthly
+          - yearly
+        site_name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        subdomain:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$
+        custom_domain:
+          type: string
+          maxLength: 253
+        template_type:
+          type: string
+          enum:
+          - company_profile
+          - product_catalog
+          - static_site
+          - docker_app
+        repo_or_image:
+          type: string
+          maxLength: 300
+          description: 'docker_app: public image such as nginx:alpine. static_site: public https Git URL with index.html
+            at its root. Ignored for other templates.'
+        container_port:
+          type: integer
+          default: 80
+          description: 'docker_app only: the port the container listens on.'
+      required:
+      - package_id
+      - billing_cycle
+      - site_name
+      - template_type
+      description: At least one of subdomain and custom_domain is required.
+    DNSRecord:
+      type: object
+      properties:
+        type:
+          type: string
+          enum:
+          - A
+          - AAAA
+        name:
+          type: string
+        value:
+          type: string
+      required:
+      - type
+      - name
+      - value
+    Deployment:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        package_id:
+          type: integer
+          format: int64
+        package_name:
+          type: string
+        site_name:
+          type: string
+        subdomain:
+          type:
+          - string
+          - 'null'
+        custom_domain:
+          type:
+          - string
+          - 'null'
+        template_type:
+          type: string
+          enum:
+          - company_profile
+          - product_catalog
+          - static_site
+          - docker_app
+        repo_or_image:
+          type: string
+        container_port:
+          type: integer
+        status:
+          type: string
+          enum:
+          - pending_payment
+          - queued
+          - provisioning
+          - active
+          - suspended
+          - failed
+          - cancelled
+        ssl_status:
+          type: string
+          enum:
+          - pending
+          - active
+          - failed
+        live_url:
+          type:
+          - string
+          - 'null'
+          description: Set after the first successful deployment.
+        dns_records:
+          type: array
+          items:
+            $ref: '#/components/schemas/DNSRecord'
+          description: Records the client must create for a custom domain. Empty until a node is assigned.
+        deployed_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        expires_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        updated_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - package_id
+      - package_name
+      - site_name
+      - subdomain
+      - custom_domain
+      - template_type
+      - repo_or_image
+      - container_port
+      - status
+      - ssl_status
+      - live_url
+      - dns_records
+      - deployed_at
+      - expires_at
+      - created_at
+      - updated_at
+    AdminDeployment:
+      allOf:
+      - $ref: '#/components/schemas/Deployment'
+      - type: object
+        properties:
+          user_id:
+            type: integer
+            format: int64
+          user_name:
+            type: string
+          user_email:
+            type: string
+          vps_node_id:
+            type:
+            - integer
+            - 'null'
+            format: int64
+          node_name:
+            type:
+            - string
+            - 'null'
+          node_ip:
+            type:
+            - string
+            - 'null'
+          previous_node_id:
+            type:
+            - integer
+            - 'null'
+            format: int64
+            description: Set while a migration is unfinished. Assign this node again to revert.
+        required:
+        - user_id
+        - user_name
+        - user_email
+        - vps_node_id
+        - node_name
+        - node_ip
+        - previous_node_id
+    DeploymentLog:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        action:
+          type: string
+          enum:
+          - provision
+          - restart
+          - suspend
+          - unsuspend
+          - migrate
+          - health_check
+        level:
+          type: string
+          enum:
+          - info
+          - warn
+          - error
+        message:
+          type: string
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - action
+      - level
+      - message
+      - created_at
+    AdminDeploymentLog:
+      allOf:
+      - $ref: '#/components/schemas/DeploymentLog'
+      - type: object
+        properties:
+          deployment_id:
+            type: integer
+            format: int64
+          vps_node_id:
+            type:
+            - integer
+            - 'null'
+            format: int64
+          is_client_visible:
+            type: boolean
+        required:
+        - deployment_id
+        - vps_node_id
+        - is_client_visible
+    Invoice:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        invoice_number:
+          type: string
+          examples:
+          - HC-2026-0001
+        user_id:
+          type: integer
+          format: int64
+        deployment_id:
+          type: integer
+          format: int64
+        amount_idr:
+          type: integer
+          format: int64
+        billing_cycle:
+          type: string
+          enum:
+          - monthly
+          - yearly
+        status:
+          type: string
+          enum:
+          - unpaid
+          - paid
+          - expired
+          - cancelled
+        payment_provider:
+          type: string
+          enum:
+          - ipaymu
+          - mock
+          - manual
+        payment_reference:
+          type:
+          - string
+          - 'null'
+        payment_url:
+          type:
+          - string
+          - 'null'
+        paid_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        due_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - invoice_number
+      - user_id
+      - deployment_id
+      - amount_idr
+      - billing_cycle
+      - status
+      - payment_provider
+      - payment_reference
+      - payment_url
+      - paid_at
+      - due_at
+      - created_at
+    InvoiceDetail:
+      allOf:
+      - $ref: '#/components/schemas/Invoice'
+      - type: object
+        properties:
+          user_name:
+            type: string
+          user_email:
+            type: string
+          site_name:
+            type: string
+          package_name:
+            type: string
+          deployment_status:
+            type: string
+            enum:
+            - pending_payment
+            - queued
+            - provisioning
+            - active
+            - suspended
+            - failed
+            - cancelled
+        required:
+        - user_name
+        - user_email
+        - site_name
+        - package_name
+        - deployment_status
+    NodeInput:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 120
+        provider:
+          type: string
+          maxLength: 60
+          description: Free text, for example Contabo, OVH, DigitalOcean, Vultr, Biznet, Custom Bare Metal.
+        region:
+          type: string
+          maxLength: 60
+        ip_address:
+          type: string
+        ssh_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        ssh_user:
+          type: string
+          maxLength: 64
+        auth_type:
+          type: string
+          enum:
+          - ssh_key
+          - password
+        ssh_credential:
+          type: string
+          writeOnly: true
+          description: Password, or an unencrypted private key. Required on create and when auth_type changes; leave
+            out to keep the stored one.
+        max_deployments:
+          type: integer
+          minimum: 1
+          maximum: 10000
+        status:
+          type: string
+          enum:
+          - active
+          - maintenance
+          - offline
+          default: active
+          description: full is set automatically and cannot be sent.
+        tags:
+          type: array
+          items:
+            type: string
+            pattern: ^[a-z0-9][a-z0-9-]*$
+        reset_host_key:
+          type: boolean
+          default: false
+          description: Trust a new SSH host key on the next connection, for example after a reinstall.
+      required:
+      - name
+      - provider
+      - region
+      - ip_address
+      - ssh_port
+      - ssh_user
+      - auth_type
+      - max_deployments
+    Node:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        provider:
+          type: string
+        region:
+          type: string
+        ip_address:
+          type: string
+        ssh_port:
+          type: integer
+        ssh_user:
+          type: string
+        auth_type:
+          type: string
+          enum:
+          - ssh_key
+          - password
+        max_deployments:
+          type: integer
+        has_credential:
+          type: boolean
+        host_key_fingerprint:
+          type:
+          - string
+          - 'null'
+          description: Pinned on the first connection.
+        current_deployments:
+          type: integer
+        cpu_cores:
+          type: integer
+        ram_mb:
+          type: integer
+        disk_gb:
+          type: integer
+        status:
+          type: string
+          enum:
+          - active
+          - maintenance
+          - offline
+          - full
+        tags:
+          type: array
+          items:
+            type: string
+        last_checked_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        updated_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - name
+      - provider
+      - region
+      - ip_address
+      - ssh_port
+      - ssh_user
+      - auth_type
+      - max_deployments
+      - has_credential
+      - host_key_fingerprint
+      - current_deployments
+      - cpu_cores
+      - ram_mb
+      - disk_gb
+      - status
+      - tags
+      - last_checked_at
+      - created_at
+      - updated_at
+    NodeTest:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        error:
+          type: string
+          description: Only when ok is false.
+        latency_ms:
+          type: integer
+          format: int64
+        specs:
+          anyOf:
+          - type: object
+            properties:
+              cpu_cores:
+                type: integer
+              ram_total_mb:
+                type: integer
+              ram_used_mb:
+                type: integer
+              disk_total_gb:
+                type: integer
+              disk_used_gb:
+                type: integer
+              docker_version:
+                type: string
+              docker_available:
+                type: boolean
+                description: Docker and its compose plugin. Without it deployments fail.
+              caddy_available:
+                type: boolean
+                description: False on a new node; the first deployment installs Caddy.
+            required:
+            - cpu_cores
+            - ram_total_mb
+            - ram_used_mb
+            - disk_total_gb
+            - disk_used_gb
+            - docker_version
+            - docker_available
+            - caddy_available
+          - type: 'null'
+      required:
+      - ok
+      - latency_ms
+      - specs
+    Overview:
+      type: object
+      properties:
+        deployments:
+          type: object
+          additionalProperties:
+            type: integer
+          description: Count by status. Statuses with no rows are left out.
+        nodes:
+          type: object
+          additionalProperties:
+            type: integer
+          description: Count by status. Statuses with no rows are left out.
+        invoices:
+          type: object
+          additionalProperties:
+            type: integer
+          description: Count by status. Statuses with no rows are left out.
+        clients:
+          type: integer
+        paid_revenue_idr:
+          type: integer
+          format: int64
+      required:
+      - deployments
+      - nodes
+      - invoices
+      - clients
+      - paid_revenue_idr
