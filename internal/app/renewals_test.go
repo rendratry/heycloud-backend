@@ -68,14 +68,14 @@ func TestRenewalCycle(t *testing.T) {
 	budi.pay(order)
 	admin.awaitStatus(id, "active")
 
-	// Eight days before the end nothing happens, six days before there is one
+	// Eleven days before the end nothing happens, nine days before there is one
 	// invoice at the full price.
-	e.endIn(budi, id, order, 8*dayM)
+	e.endIn(budi, id, order, 11*dayM)
 	e.renew()
 	if r := budi.renewal(id); r["invoice_id"] != nil || num(r["amount_idr"]) != 49_000 {
 		t.Fatalf("unexpected renewal %v", r)
 	}
-	e.endIn(budi, id, order, 6*dayM)
+	e.endIn(budi, id, order, 9*dayM)
 	e.renew()
 	e.renew()
 	r := budi.renewal(id)
@@ -102,10 +102,10 @@ func TestRenewalCycle(t *testing.T) {
 	budi.want(409, "POST", fmt.Sprintf("/invoices/%d/pay", inv), nil)
 
 	// The next term is not paid: reminders, grace, suspension.
-	e.endIn(budi, id, order, 6*dayM)
+	e.endIn(budi, id, order, 9*dayM)
 	e.renew()
 	second := num(budi.renewal(id)["invoice_id"])
-	for _, left := range []int64{2 * dayM, 12 * hour, -2 * dayM} {
+	for _, left := range []int64{4 * dayM, 12 * hour, -2 * dayM} {
 		e.endIn(budi, id, order, left)
 		e.renew()
 		e.renew()
@@ -131,7 +131,7 @@ func TestRenewalCycle(t *testing.T) {
 	}
 	e.renew()
 	reminders := 0
-	for _, subject := range []string{"Perpanjang Toko Budi sebelum", "Perpanjangan Toko Budi lewat jatuh tempo", "Layanan Toko Budi ditangguhkan"} {
+	for _, subject := range []string{"Perpanjang Toko Budi sebelum", "Perpanjangan Toko Budi jatuh tempo", "Layanan Toko Budi ditangguhkan"} {
 		for _, m := range e.mails(box, subject) {
 			reminders++
 			if m.to != "budi@example.com" || !strings.Contains(m.Button.URL, "/dashboard/billing?invoice=HC-") {
@@ -281,18 +281,23 @@ func TestUnpaidDatabaseBecomesReadOnly(t *testing.T) {
 	admin.awaitDatabase(ids[0], "active")
 
 	// The backend has weeks left, the database term is over.
-	end := time.Now().UnixMilli() + 20*dayM
+	end := time.Now().UnixMilli() + 11*dayM
 	e.backdate(`UPDATE client_databases SET expires_at = ? WHERE invoice_id = ?`, end, added)
+	e.renew()
+	if r := budi.want(200, "GET", path, nil)["renewal"].(object); r["invoice_id"] != nil {
+		t.Fatalf("invoiced too early: %v", r)
+	}
+	e.shift(added, -2*dayM)
 	e.renew()
 	db := budi.want(200, "GET", path, nil)
 	r := db["renewal"].(object)
 	if num(r["amount_idr"]) != 490_000 || r["invoice_id"] == nil {
-		t.Fatalf("yearly terms are invoiced 30 days ahead: %v", r)
+		t.Fatalf("yearly terms are invoiced 10 days ahead too: %v", r)
 	}
 	if budi.renewal(ids[0])["invoice_id"] != nil {
 		t.Fatal("the backend is not due yet")
 	}
-	e.shift(added, -24*dayM)
+	e.shift(added, -13*dayM)
 	e.renew()
 	check := func(want bool) {
 		t.Helper()
@@ -330,4 +335,22 @@ func TestBrokenAppReturnsAsFailed(t *testing.T) {
 	e.exec.setFail(nil)
 	admin.want(202, "POST", fmt.Sprintf("/admin/deployments/%d/provision", id), nil)
 	admin.awaitStatus(id, "active")
+}
+
+// A client may ask for the invoice early. The emails still come at their times.
+func TestEarlyRenewalKeepsReminders(t *testing.T) {
+	e, box := newMailEnv(t)
+	admin, budi := e.admin(), e.client("budi@example.com")
+	id, order := budi.order("tokobudi")
+	budi.pay(order)
+	admin.awaitStatus(id, "active")
+	budi.want(200, "POST", fmt.Sprintf("/deployments/%d/renewal", id), nil)
+	for i, left := range []int64{20 * dayM, 10 * dayM, 5 * dayM, dayM, 0} {
+		e.endIn(budi, id, order, left)
+		e.renew()
+		e.renew()
+		if got := len(e.mails(box, "Perpanjang")); got != i {
+			t.Fatalf("%d days before the end: got %d mails, want %d", left/dayM, got, i)
+		}
+	}
 }

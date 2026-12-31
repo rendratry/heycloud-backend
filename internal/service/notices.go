@@ -94,7 +94,7 @@ func (m *Mail) renewalDue(ctx context.Context, tx *repository.Store, inv reposit
 				"Data Anda tetap tersimpan. Database bisa ditulis lagi otomatis setelah tagihannya dibayar."}
 		}
 	case domain.NoticeOverdue:
-		message.Subject = "Perpanjangan " + inv.SiteName + " lewat jatuh tempo"
+		message.Subject = "Perpanjangan " + inv.SiteName + " jatuh tempo " + format.Date(inv.DueAt)
 		message.Lines = []string{service + " masih berjalan, tetapi tagihan perpanjangannya sudah jatuh tempo. Kalau belum dibayar sampai " + end + ", " + consequence + "."}
 	default:
 		message.Subject = "Perpanjang " + inv.SiteName + " sebelum " + format.Date(inv.DueAt)
