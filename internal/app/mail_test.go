@@ -177,8 +177,10 @@ func TestTicketReplyEmail(t *testing.T) {
 	admin, client := e.admin(), e.client("budi@example.com")
 	id := num(client.want(201, "POST", "/tickets", object{"subject": "Website lambat", "category": "technical", "message": "Tolong"})["id"])
 	client.want(201, "POST", fmt.Sprintf("/tickets/%d/messages", id), object{"message": "Halo?"})
-	if n := len(e.mails(box, "")); n != 0 {
-		t.Fatalf("a client's own messages sent %d emails", n)
+	for _, m := range e.mails(box, "") {
+		if m.Subject != setupNotice {
+			t.Fatalf("a client's own messages sent %q to %s", m.Subject, m.to)
+		}
 	}
 	admin.want(201, "POST", fmt.Sprintf("/admin/tickets/%d/messages", id), object{"message": "Sudah kami\nperbaiki"})
 	m := e.one(box, "Balasan tiket: Website lambat")
