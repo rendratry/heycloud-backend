@@ -1,0 +1,7 @@
+DROP TABLE IF EXISTS deployment_logs;
+DROP TABLE IF EXISTS invoice_sequences;
+DROP TABLE IF EXISTS invoices;
+DROP TABLE IF EXISTS deployments;
+DROP TABLE IF EXISTS packages;
+DROP TABLE IF EXISTS vps_nodes;
+DROP TABLE IF EXISTS users;

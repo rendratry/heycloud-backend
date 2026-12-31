@@ -1,0 +1,156 @@
+// Package config loads and validates the environment.
+package config
+
+import (
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	ModeMock = "mock"
+	ModeLive = "live"
+)
+
+type Config struct {
+	Env               string
+	HTTPAddr          string
+	WebURL            string
+	SitesDomain       string
+	AllowedOrigins    []string
+	TrustProxyHeaders bool
+
+	DBDSN         string
+	JWTSecret     []byte
+	JWTTTL        time.Duration
+	EncryptionKey []byte
+
+	SuperadminName     string
+	SuperadminEmail    string
+	SuperadminPassword string
+
+	OrchestratorMode string
+	DeployWorkers    int
+	ACMEEmail        string
+
+	IPaymuEnv         string
+	IPaymuVA          string
+	IPaymuAPIKey      string
+	IPaymuCallbackURL string
+}
+
+func (c *Config) IsProduction() bool { return c.Env == "production" }
+
+// UseMockPayments is true when no iPaymu credentials are set. Load rejects
+// that combination in production.
+func (c *Config) UseMockPayments() bool { return c.IPaymuVA == "" && c.IPaymuAPIKey == "" }
+
+// Load reads the process environment and reports every problem at once.
+func Load() (*Config, error) {
+	var errs []error
+	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+
+	c := &Config{
+		Env:                get("APP_ENV", "development"),
+		HTTPAddr:           get("HTTP_ADDR", ":8080"),
+		WebURL:             strings.TrimRight(get("WEB_URL", "http://localhost:3000"), "/"),
+		SitesDomain:        strings.ToLower(get("SITES_DOMAIN", "heycloud.id")),
+		DBDSN:              get("DB_DSN", ""),
+		JWTSecret:          []byte(get("JWT_SECRET", "")),
+		SuperadminName:     get("SUPERADMIN_NAME", "Hey Cloud Admin"),
+		SuperadminEmail:    strings.ToLower(get("SUPERADMIN_EMAIL", "")),
+		SuperadminPassword: os.Getenv("SUPERADMIN_PASSWORD"),
+		OrchestratorMode:   get("ORCHESTRATOR_MODE", ModeMock),
+		ACMEEmail:          get("ACME_EMAIL", ""),
+		IPaymuEnv:          get("IPAYMU_ENV", "sandbox"),
+		IPaymuVA:           get("IPAYMU_VA", ""),
+		IPaymuAPIKey:       get("IPAYMU_API_KEY", ""),
+		IPaymuCallbackURL:  get("IPAYMU_CALLBACK_URL", ""),
+	}
+
+	switch c.Env {
+	case "development", "staging", "production":
+	default:
+		fail("APP_ENV must be development, staging or production")
+	}
+	for _, o := range strings.Split(get("CORS_ALLOWED_ORIGINS", "https://heycloud.id,https://www.heycloud.id,http://localhost:3000"), ",") {
+		o = strings.TrimRight(strings.TrimSpace(o), "/")
+		if u, err := url.Parse(o); err != nil || u.Scheme == "" || u.Host == "" || strings.Contains(o, "*") {
+			fail("CORS_ALLOWED_ORIGINS: %q is not an exact origin", o)
+			continue
+		}
+		c.AllowedOrigins = append(c.AllowedOrigins, o)
+	}
+	var err error
+	if c.TrustProxyHeaders, err = strconv.ParseBool(get("TRUST_PROXY_HEADERS", "false")); err != nil {
+		fail("TRUST_PROXY_HEADERS must be true or false")
+	}
+	if c.DBDSN == "" {
+		fail("DB_DSN is required")
+	}
+	if len(c.JWTSecret) < 32 {
+		fail("JWT_SECRET must be at least 32 bytes")
+	}
+	hours, err := strconv.Atoi(get("JWT_TTL_HOURS", "24"))
+	if err != nil || hours < 1 {
+		fail("JWT_TTL_HOURS must be a positive integer")
+	}
+	c.JWTTTL = time.Duration(hours) * time.Hour
+	if c.EncryptionKey, err = ParseKey(get("ENCRYPTION_MASTER_KEY", "")); err != nil {
+		fail("ENCRYPTION_MASTER_KEY: %w", err)
+	}
+	if (c.SuperadminEmail == "") != (c.SuperadminPassword == "") {
+		fail("SUPERADMIN_EMAIL and SUPERADMIN_PASSWORD must be set together")
+	}
+	if n := len(c.SuperadminPassword); n > 0 && (n < 12 || n > 72) {
+		fail("SUPERADMIN_PASSWORD must be 12 to 72 bytes")
+	}
+	if c.OrchestratorMode != ModeMock && c.OrchestratorMode != ModeLive {
+		fail("ORCHESTRATOR_MODE must be mock or live")
+	}
+	if c.DeployWorkers, err = strconv.Atoi(get("DEPLOY_WORKERS", "3")); err != nil || c.DeployWorkers < 1 {
+		fail("DEPLOY_WORKERS must be a positive integer")
+	}
+	if c.IPaymuEnv != "sandbox" && c.IPaymuEnv != "production" {
+		fail("IPAYMU_ENV must be sandbox or production")
+	}
+	if (c.IPaymuVA == "") != (c.IPaymuAPIKey == "") {
+		fail("IPAYMU_VA and IPAYMU_API_KEY must be set together")
+	}
+	if !c.UseMockPayments() && c.IPaymuCallbackURL == "" {
+		fail("IPAYMU_CALLBACK_URL is required with iPaymu credentials")
+	}
+	if c.IsProduction() {
+		if c.UseMockPayments() {
+			fail("IPAYMU_VA and IPAYMU_API_KEY are required in production")
+		}
+		if c.OrchestratorMode == ModeMock {
+			fail("ORCHESTRATOR_MODE=mock is not allowed in production")
+		}
+	}
+	return c, errors.Join(errs...)
+}
+
+// ParseKey accepts 32 bytes encoded as base64 or hex.
+func ParseKey(s string) ([]byte, error) {
+	if b, err := hex.DecodeString(s); err == nil && len(b) == 32 {
+		return b, nil
+	}
+	if b, err := base64.StdEncoding.DecodeString(s); err == nil && len(b) == 32 {
+		return b, nil
+	}
+	return nil, errors.New("must be 32 bytes encoded as base64 or hex")
+}
+
+func get(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
