@@ -142,14 +142,14 @@ func addBackups(d *service.Deployments, cfg *config.Config) (err error) {
 	var storage backup.Storage = backup.Dir(filepath.Join(os.TempDir(), "heycloud-simulated-backups"))
 	if cfg.OrchestratorMode == config.ModeLive {
 		if cfg.Backup.Endpoint == "" {
-			slog.Warn("BACKUP_S3_ENDPOINT is not set: client databases are not backed up")
+			slog.Warn("BACKUP_S3_ENDPOINT is not set: client databases and files are not backed up")
 			return nil
 		}
 		if storage, err = backup.NewS3(cfg.Backup); err != nil {
 			return fmt.Errorf("backup storage: %w", err)
 		}
 	}
-	d.RetentionDays = cfg.BackupRetentionDays
+	d.RetentionDays, d.FilesRetentionDays = cfg.BackupRetentionDays, cfg.BackupFilesRetentionDays
 	d.Backups, err = backup.NewVault(storage, cfg.EncryptionKey, cfg.Env)
 	return err
 }

@@ -161,7 +161,7 @@ func (a *API) Routes() (http.Handler, error) {
 				post(r, "/deployments/{id}/database/upgrade", a.upgrade(true))
 			})
 			get(r, "/deployments/{id}/backups", a.listBackups)
-			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/deployments/{id}/restore", endpoint(a.restoreDatabase))
+			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/deployments/{id}/restore", endpoint(a.restoreBackup))
 			r.Group(func(r chi.Router) {
 				// These cause DNS lookups.
 				r.Use(limit(30, time.Minute))
@@ -245,12 +245,12 @@ func (a *API) Routes() (http.Handler, error) {
 					post(deployments, "/deployments/{id}/"+action, a.adminAction(action))
 				}
 
-				get(backups, "/backups", a.adminListDatabases)
+				get(backups, "/backups", a.adminListProtected)
 				get(backups, "/backups/summary", a.adminBackupSummary)
 				post(backups, "/backups/check", a.adminCheckStorage)
 				get(backups, "/backups/{id}", a.adminListBackups)
 				post(backups, "/backups/{id}/run", a.adminRunBackup)
-				post(backups, "/backups/{id}/restore", a.adminRestoreDatabase)
+				post(backups, "/backups/{id}/restore", a.adminRestoreBackup)
 
 				get(security, "/security/mining", a.adminMining)
 				get(security, "/security/mining/summary", a.adminMiningSummary)

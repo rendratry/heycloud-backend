@@ -680,7 +680,7 @@ paths:
     get:
       tags:
       - Catalogue
-      summary: Whether client databases are backed up
+      summary: Whether databases and files of clients are backed up
       operationId: getApiV1BackupPolicy
       description: >-
         Do not promise backups while enabled is false.
@@ -1248,7 +1248,7 @@ paths:
       summary: Replace a backend's source and environment variables
       operationId: putApiV1DeploymentsByidApp
       description: >-
-        Allowed while status is pending_payment, active or failed. A paid backend is redeployed. Errors: invalid_image, invalid_repo, invalid_env, invalid_state.
+        Allowed while status is pending_payment, active or failed. A paid backend is redeployed. Errors: invalid_image, invalid_repo, invalid_env, invalid_folder, invalid_state.
       parameters:
       - name: id
         in: path
@@ -1261,7 +1261,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/App'
+              $ref: '#/components/schemas/AppSettingsInput'
       responses:
         '200':
           description: OK
@@ -1286,10 +1286,10 @@ paths:
     get:
       tags:
       - Client
-      summary: Backups of a backend's database, newest first
+      summary: Backups of a backend's database and files, newest first
       operationId: getApiV1DeploymentsByidBackups
       description: >-
-        Only backups that can be restored. 404 while there is no database.
+        Only backups that can be restored. 404 while there is neither a database nor kept files.
       parameters:
       - name: id
         in: path
@@ -1317,10 +1317,10 @@ paths:
     post:
       tags:
       - Client
-      summary: Replace the database with a backup
+      summary: Replace the database or the files with a backup
       operationId: postApiV1DeploymentsByidRestore
       description: >-
-        Runs in the background; the deployment is queued and provisioning meanwhile. The current data is saved first as a backup of kind before_restore. If that fails, nothing changes. The backend must be active or failed. Errors: backups_disabled, invalid_state.
+        Replaces what the backup holds, see its content. Runs in the background; the deployment is queued and provisioning meanwhile. The current data is saved first as a backup of kind before_restore. If that fails, nothing changes. The backend must be active or failed. Errors: backups_disabled, invalid_state.
       parameters:
       - name: id
         in: path
@@ -3618,10 +3618,10 @@ paths:
       - backups
       tags:
       - Admin backups
-      summary: Client databases with their latest backup
+      summary: Databases and files of clients with their latest backup
       operationId: getApiV1AdminBackups
       description: >-
-        Databases without a recent backup come first.
+        One row for the database and one for the files of a backend. Those without a recent backup come first.
       parameters:
       - name: q
         in: query
@@ -3650,7 +3650,7 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: '#/components/schemas/ProtectedDatabase'
+                      $ref: '#/components/schemas/ProtectedData'
                   meta:
                     $ref: '#/components/schemas/PageMeta'
                 required:
@@ -3757,7 +3757,7 @@ paths:
       summary: Back up now
       operationId: postApiV1AdminBackupsByidRun
       description: >-
-        Errors: backups_disabled, invalid_state, backup_running.
+        Saves the database and the files, whichever the backend has. Errors: backups_disabled, invalid_state, backup_running.
       parameters:
       - name: id
         in: path
@@ -3793,10 +3793,10 @@ paths:
       - backups
       tags:
       - Admin backups
-      summary: Replace the database with a backup
+      summary: Replace the database or the files with a backup
       operationId: postApiV1AdminBackupsByidRestore
       description: >-
-        Like the restore of clients, optionally on another node and without saving the current data. Errors also: node_unavailable, migration_pending.
+        Like the restore of clients, optionally on another node and without saving the current data. On another node the backend also gets its other data, from the latest backup when without_copy is true. Errors also: node_unavailable, migration_pending, no_backup.
       parameters:
       - name: id
         in: path
@@ -4690,16 +4690,26 @@ components:
           description: False while no storage is configured.
           type: boolean
         retention_days:
+          description: Of databases.
+          type: integer
+        files_retention_days:
           type: integer
       required:
       - enabled
       - retention_days
+      - files_retention_days
     ClientBackup:
       type: object
       properties:
         id:
           type: integer
           format: int64
+        content:
+          description: What the backup holds. files are the kept folders of a backend.
+          type: string
+          enum:
+          - database
+          - files
         kind:
           description: before_restore keeps what a restore replaced.
           type: string
@@ -4715,10 +4725,18 @@ components:
           description: The state of the data that the backup holds.
           type: integer
           format: int64
+        unchanged_at:
+          description: Files only. When they were last found to be the same as in this backup.
+          type:
+          - integer
+          - 'null'
+          format: int64
       required:
       - id
+      - content
       - kind
       - size_bytes
+      - unchanged_at
       - started_at
     ClientBackups:
       allOf:
@@ -4745,6 +4763,12 @@ components:
         id:
           type: integer
           format: int64
+        content:
+          description: What the backup holds. files are the kept folders of a backend.
+          type: string
+          enum:
+          - database
+          - files
         kind:
           description: before_restore keeps what a restore replaced.
           type: string
@@ -4777,12 +4801,20 @@ components:
         created_at:
           type: integer
           format: int64
+        unchanged_at:
+          description: Files only. When they were last found to be the same as in this backup.
+          type:
+          - integer
+          - 'null'
+          format: int64
       required:
       - id
+      - content
       - kind
       - status
       - size_bytes
       - error
+      - unchanged_at
       - started_at
       - finished_at
       - created_at
@@ -4803,12 +4835,18 @@ components:
           type: boolean
       required:
       - backup_id
-    ProtectedDatabase:
+    ProtectedData:
       type: object
       properties:
         deployment_id:
           type: integer
           format: int64
+        content:
+          description: What the backup holds. files are the kept folders of a backend.
+          type: string
+          enum:
+          - database
+          - files
         site_name:
           type: string
         status:
@@ -4843,6 +4881,7 @@ components:
           type: boolean
       required:
       - deployment_id
+      - content
       - site_name
       - status
       - user_name
@@ -4861,6 +4900,9 @@ components:
         properties:
           databases:
             type: integer
+          files:
+            description: Backends that keep files.
+            type: integer
           late:
             type: integer
           size_bytes:
@@ -4874,6 +4916,7 @@ components:
             type: string
         required:
         - databases
+        - files
         - late
         - size_bytes
         - simulated
@@ -5459,7 +5502,7 @@ components:
       properties:
         storage_gb:
           type: integer
-          description: Enforced for databases. Otherwise informative, and 0 promises nothing.
+          description: The hard limit of a database, or of the files that a backend keeps. 0 for landing pages.
         ram_mb:
           type: integer
         cpu:
@@ -5897,9 +5940,22 @@ components:
       - code
       - path
       - detail
-    AppSettings:
+    AppSettingsInput:
       allOf:
       - $ref: '#/components/schemas/App'
+      - type: object
+        properties:
+          storage_folders:
+            description: >-
+              Folders to keep between deployments, besides the automatic ones (/data, the usual upload folders of the
+              tech stack and the volumes of the image). Relative to the working folder of the app, or absolute.
+            type: array
+            maxItems: 10
+            items:
+              type: string
+    AppSettings:
+      allOf:
+      - $ref: '#/components/schemas/AppSettingsInput'
       - type: object
         properties:
           upload:
@@ -5909,6 +5965,7 @@ components:
             - type: 'null'
         required:
         - upload
+        - storage_folders
     App:
       allOf:
       - $ref: '#/components/schemas/AppSource'
@@ -6267,6 +6324,30 @@ components:
       - host
       - name
       - value
+    Storage:
+      type: object
+      properties:
+        limit_mb:
+          description: The app cannot write more, but can still delete.
+          type: integer
+        used_mb:
+          type: integer
+        folders:
+          description: Absolute paths in the container. Empty until the first deployment.
+          type: array
+          items:
+            type: string
+        checked_at:
+          description: When the use was measured.
+          type:
+          - integer
+          - 'null'
+          format: int64
+      required:
+      - limit_mb
+      - used_mb
+      - folders
+      - checked_at
     Deployment:
       type: object
       properties:
@@ -6284,6 +6365,11 @@ components:
           type:
           - string
           - 'null'
+        storage:
+          description: The files that a backend keeps between deployments. Null for other services.
+          anyOf:
+          - $ref: '#/components/schemas/Storage'
+          - type: 'null'
         custom_domain:
           type:
           - string
@@ -6381,6 +6467,7 @@ components:
           format: int64
           description: Unix epoch milliseconds (UTC)
       required:
+      - storage
       - id
       - package_id
       - package_name

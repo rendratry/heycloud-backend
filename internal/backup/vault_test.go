@@ -45,7 +45,7 @@ func TestVault(t *testing.T) {
 	if err := v.Check(t.Context()); err != nil || len(files(t, dir)) != 0 {
 		t.Fatalf("the check must pass and clean up: %v %v", err, files(t, dir))
 	}
-	name := v.Key("42-toko", time.UnixMilli(1767150000000))
+	name := v.Key("database", "42-toko", time.UnixMilli(1767150000000))
 	if !strings.HasPrefix(name, "staging/databases/42-toko/20251231T030000Z-") {
 		t.Fatalf("unexpected key %s", name)
 	}

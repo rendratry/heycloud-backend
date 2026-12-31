@@ -54,6 +54,8 @@ func (s *Deployments) setSource(ctx context.Context, d *domain.Deployment, in Ap
 type AppInput struct {
 	AppSource
 	Env []domain.EnvVar `json:"env" validate:"max=100,dive"`
+	// StorageFolders are kept between deployments, next to the automatic ones.
+	StorageFolders []string `json:"storage_folders" validate:"max=20"`
 }
 
 var errMining = domain.E(domain.KindInvalid, "mining_not_allowed", "mining cryptocurrency is not allowed")
@@ -105,6 +107,11 @@ func (s *Deployments) SaveApp(ctx context.Context, d domain.Deployment, in AppIn
 	if err := checkEnv(in.Env); err != nil {
 		return err
 	}
+	folders, err := cleanFolders(in.StorageFolders)
+	if err != nil {
+		return err
+	}
+	d.StorageFolders = folders
 	d.EncryptedEnv = nil
 	if len(in.Env) > 0 {
 		raw, err := json.Marshal(in.Env)
