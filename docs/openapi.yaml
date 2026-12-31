@@ -1840,6 +1840,92 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/update:
+    get:
+      tags:
+      - Client
+      summary: Look for a newer version of an application
+      operationId: getApiV1DeploymentsByidUpdate
+      description: >-
+        Backends from a Docker image or Git repository, while status is active. Compares what runs with the image tag in its registry, or
+        the default branch of the repository. Takes a few seconds. At most 20 per minute. Errors: invalid_state, update_running,
+        no_update_check (a ZIP has nothing to compare with), source_unavailable, and 503 update_check_failed.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UpdateCheck'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Update an application without interrupting it
+      operationId: postApiV1DeploymentsByidUpdate
+      description: >-
+        Backends only, while status is active. The new version starts next to the old one, and visitors move over once it works. When it does
+        not, the old version stays and update.state becomes failed. The status stays active all the time, so follow update.state.
+        Errors: invalid_state, update_running, upload_required, upload_missing.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                upload_id:
+                  type: integer
+                  format: int64
+                  description: The new project, required when the application is made from a ZIP.
+      responses:
+        '202':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Deployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/upgrade:
     get:
       tags:
@@ -6955,6 +7041,34 @@ components:
       - host
       - name
       - value
+    AppUpdate:
+      type: object
+      properties:
+        state:
+          type: string
+          enum: [none, queued, running, failed]
+        error:
+          type:
+          - string
+          - 'null'
+          description: Why the last update failed, in Indonesian. Null otherwise.
+      required:
+      - state
+      - error
+    UpdateCheck:
+      type: object
+      properties:
+        available:
+          type: boolean
+        current_version:
+          type: string
+          description: Image digest or commit that runs. Empty when it is not known.
+        latest_version:
+          type: string
+      required:
+      - available
+      - current_version
+      - latest_version
     Storage:
       type: object
       properties:
@@ -7069,6 +7183,11 @@ components:
           anyOf:
           - $ref: '#/components/schemas/Database'
           - type: 'null'
+        update:
+          description: Backends only, null for websites. The application keeps running during an update.
+          anyOf:
+          - $ref: '#/components/schemas/AppUpdate'
+          - type: 'null'
         suspended_unpaid:
           type: boolean
           description: True while suspended for a missed renewal. Paying it brings the service back by itself.
@@ -7119,6 +7238,7 @@ components:
       - domain
       - dns_records
       - database
+      - update
       - suspended_unpaid
       - suspended_mining
       - renewal

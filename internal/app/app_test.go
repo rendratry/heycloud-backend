@@ -39,8 +39,10 @@ type fakeExecutor struct {
 	calls    []string
 	page     string // last page deployed
 	site     orchestrator.Site
-	usage    int               // MB reported for every database
-	hold     chan struct{}     // keeps setups from finishing
+	usage    int           // MB reported for every database
+	hold     chan struct{} // keeps setups from finishing
+	updates  chan error    // when set, updates wait for their result here
+	versions orchestrator.Versions
 	data     map[string]string // node IP to the content of its database
 	files    map[string]string // node IP to the files of its application
 	filesMB  int               // reported for all files
@@ -116,6 +118,29 @@ func (f *fakeExecutor) Provision(ctx context.Context, t orchestrator.Target, s o
 	f.page, f.site = s.Page, s
 	f.mu.Unlock()
 	return f.MockExecutor.Provision(ctx, t, s, log)
+}
+
+func (f *fakeExecutor) Update(ctx context.Context, t orchestrator.Target, s orchestrator.Site, log orchestrator.LogFunc) error {
+	if err := f.record("update", t); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.site = s
+	updates := f.updates
+	f.mu.Unlock()
+	if updates != nil {
+		select {
+		case err := <-updates:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func (f *fakeExecutor) CheckUpdate(_ context.Context, t orchestrator.Target, _ orchestrator.Site) (orchestrator.Versions, error) {
+	return f.versions, f.record("check", t)
 }
 
 func (f *fakeExecutor) Unsuspend(ctx context.Context, t orchestrator.Target, s orchestrator.Site, log orchestrator.LogFunc) error {

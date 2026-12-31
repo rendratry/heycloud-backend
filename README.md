@@ -165,6 +165,20 @@ The website is in Indonesian and English. `users.language` is `id` or `en` and d
 - **The rest.** Error codes, log messages and template texts are translated by the frontend. A log message that clients see needs its English text in `src/lib/i18n/en-api.ts` there, or English pages show it in Indonesian.
 - **Client websites** are not translated: their content belongs to the client.
 
+## Updates without downtime
+
+`POST /api/v1/deployments/{id}/update` brings a client's application to its newest version while the old one keeps serving. `GET` on the same path first tells whether there is one: the node compares the running image digest with the registry, or the running commit with the default branch. An application from a ZIP is updated with a new upload, which passes the same checks.
+
+`node.sh update` builds or pulls the new version, starts it as a second container, and waits until it opens its port. It must survive the first seconds, and must not answer `/` with a 5xx error unless the old version does too. Only then Caddy moves over, and the old container gets time to finish its requests. If anything fails before that, the new container is removed and the old one was never touched.
+
+- The deployment stays `active`; `update_state` holds the progress, so an update survives a restart of the API.
+- Changed settings of a running application go the same way. "Pasang ulang" (`/redeploy`) still stops and reinstalls.
+- Both versions run for about a minute, with the same database. The node needs memory for both, and a migration that the new version runs must not break the old one.
+- Kept folders are mounted in both versions for that minute. A new version that needs a folder that cannot be kept is refused.
+- WebSocket connections are cut at the switch and have to reconnect.
+
+`TEST_DOCKER=1 go test ./internal/orchestrator -run TestUpdateKeepsServing` loads a page all through good and bad updates, and fails on any lost request. It needs port 80.
+
 ## ZIP uploads
 
 A client sends a project as a ZIP to `POST /api/v1/uploads`, gets the list of problems or an upload ID, and uses the ID as the source of a backend. Nothing is stored, built or run before the checks pass (`internal/projectzip`).

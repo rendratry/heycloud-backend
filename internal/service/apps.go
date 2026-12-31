@@ -101,6 +101,9 @@ func (s *Deployments) SaveApp(ctx context.Context, d domain.Deployment, in AppIn
 	if d.Status != domain.StatusPendingPayment && d.Status != domain.StatusActive && d.Status != domain.StatusFailed {
 		return domain.E(domain.KindConflict, "invalid_state", "the settings of a %s deployment cannot be changed", d.Status)
 	}
+	if d.IsUpdating() {
+		return errUpdating
+	}
 	if err := s.setSource(ctx, &d, in.AppSource); err != nil {
 		return err
 	}
@@ -130,10 +133,14 @@ func (s *Deployments) SaveApp(ctx context.Context, d domain.Deployment, in AppIn
 	if d.Status == domain.StatusPendingPayment {
 		return nil
 	}
+	if d.Status == domain.StatusActive {
+		return s.queueUpdate(ctx, d.ID, nil)
+	}
 	return s.Provision(ctx, d.ID)
 }
 
-// Redeploy lets a client publish a new commit or image.
+// Redeploy installs the application again from scratch, with a short
+// interruption. See Update for the way without one.
 func (s *Deployments) Redeploy(ctx context.Context, d domain.Deployment) error {
 	if !d.IsApp() {
 		return domain.E(domain.KindConflict, "not_an_app", "this service is not a backend")

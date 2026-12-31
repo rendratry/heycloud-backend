@@ -180,6 +180,9 @@ func (a *API) Routes() (http.Handler, error) {
 			get(r, "/deployments/{id}/app", a.getApp)
 			r.Method(http.MethodPut, "/deployments/{id}/app", endpoint(a.updateApp))
 			post(r, "/deployments/{id}/redeploy", a.redeploy)
+			// Asks the Docker registry or Git server, through the node.
+			r.With(limit(20, time.Minute)).Method(http.MethodGet, "/deployments/{id}/update", endpoint(a.checkUpdate))
+			post(r, "/deployments/{id}/update", a.updateToLatest)
 			get(r, "/deployments/{id}/database", a.getDatabase)
 			post(r, "/deployments/{id}/renewal", a.renew(a.ownDeployment, false))
 			post(r, "/deployments/{id}/database/renewal", a.renew(a.ownDeployment, true))

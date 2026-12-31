@@ -117,7 +117,7 @@ func TestDeployFromZip(t *testing.T) {
 		t.Fatalf("got %d stored uploads, want the used one and 5 more", n)
 	}
 	client.want(200, "PUT", path+"/app", object{"source_type": "zip_app", "upload_id": up["id"], "container_port": 8080, "env": []object{}})
-	admin.awaitStatus(ids[0], "active")
+	client.awaitUpdate(path, "none")
 
 	// A project that changed on disk after its check is not deployed.
 	files, _ := os.ReadDir(e.app.Uploads.Dir)

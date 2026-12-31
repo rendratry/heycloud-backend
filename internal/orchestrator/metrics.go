@@ -244,8 +244,14 @@ func (SSHExecutor) NodeSeries(ctx context.Context, t Target, r Range) (out Serie
 	return out, err
 }
 
+// byService labels containers with hc-site-<id> or hc-db-<id>. cAdvisor keeps the
+// name a container was created with, and updates create it under another one.
+func byService(query string) string {
+	return `label_replace(` + query + `, "service", "$1", "name", "(hc-[a-z]+-[0-9]+).*")`
+}
+
 func (SSHExecutor) SitesUsage(ctx context.Context, t Target, sites []SiteRef, r Range) (map[int64]SiteUsage, error) {
-	const containers = `{name=~"hc-(site|db)-[0-9]+"}`
+	const containers = `{name=~"hc-(site|db)-[0-9]+(-.+)?"}`
 	period := seconds(r.Length)
 	out := map[int64]SiteUsage{}
 	owner := map[string]int64{}
@@ -256,21 +262,25 @@ func (SSHExecutor) SitesUsage(ctx context.Context, t Target, sites []SiteRef, r 
 		}
 		owner[fmt.Sprintf("hc-site-%d", s.ID)], owner[fmt.Sprintf("hc-db-%d", s.ID)] = s.ID, s.ID
 	}
+	// Adds up the containers of a service at each moment, and averages only the
+	// time that it had one.
+	average := func(metric string) string {
+		return `avg_over_time(sum by (service) (` + byService(metric) + `)[` + period + `:` + seconds(r.Step) + `])`
+	}
 	query := union([]metric{
 		{"requests", `sum by (host) (increase(` + requestCount + `{` + noRedirect + `}[` + period + `]))`},
 		{"errors", `sum by (host) (increase(` + requestCount + `{` + visitors + `,code=~"5.."}[` + period + `]))`},
 		{"bytes", `sum by (host) (increase(caddy_http_response_size_bytes_sum{` + visitors + `}[` + period + `]))`},
 		{"p95", `1000 * histogram_quantile(0.95, sum by (host, le) (increase(caddy_http_request_duration_seconds_bucket{` + noRedirect + `}[` + period + `])))`},
-		// Averages only the time a container existed, unlike a rate over the period.
-		{"cpu", `sum by (name) (avg_over_time(rate(container_cpu_usage_seconds_total` + containers + `[` + r.window() + `])[` + period + `:` + seconds(r.Step) + `]))`},
-		{"cpu_limit", `max by (name) (container_spec_cpu_quota` + containers + ` / container_spec_cpu_period` + containers + `)`},
-		{"ram", `sum by (name) (avg_over_time(container_memory_working_set_bytes` + containers + `[` + period + `])) / 1048576`},
-		{"ram_limit", `max by (name) (container_spec_memory_limit_bytes` + containers + `) / 1048576`},
+		{"cpu", average(`rate(container_cpu_usage_seconds_total` + containers + `[` + r.window() + `])`)},
+		{"cpu_limit", `max by (service) (` + byService(`container_spec_cpu_quota`+containers+` / container_spec_cpu_period`+containers) + `)`},
+		{"ram", average(`container_memory_working_set_bytes`+containers) + ` / 1048576`},
+		{"ram_limit", `max by (service) (` + byService(`container_spec_memory_limit_bytes`+containers) + `) / 1048576`},
 	})
 	err := withNode(ctx, t, func(c *connection) error {
 		result, err := prometheus{c}.now(ctx, query)
 		for _, s := range result {
-			id, known := owner[s.Metric["host"]+s.Metric["name"]]
+			id, known := owner[s.Metric["host"]+s.Metric["service"]]
 			_, v, ok := number(s.Value)
 			if !known || !ok {
 				continue
@@ -310,7 +320,7 @@ func siteMetrics(site SiteRef, window string) []metric {
 		hosts[i] = regexp.QuoteMeta(h)
 	}
 	host := fmt.Sprintf("host=~%q", strings.Join(hosts, "|"))
-	containers := fmt.Sprintf(`{name=~"hc-(site|db)-%d"}`, site.ID)
+	containers := fmt.Sprintf(`{name=~"hc-(site|db)-%d(-.+)?"}`, site.ID)
 	perMinute := func(code string) string {
 		return `60 * sum(rate(` + requestCount + `{` + host + `,` + code + `}[` + window + `]))` + orZero
 	}

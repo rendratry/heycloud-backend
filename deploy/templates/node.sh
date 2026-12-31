@@ -2,7 +2,7 @@
 # "prepare" turns a fresh server into a node. Everything else needs Docker with
 # the compose plugin, and write access to /opt/heycloud.
 #
-# Exit codes 20 to 28 are problems the client can solve, and 30 to 34 problems
+# Exit codes 20 to 29 are problems the client can solve, and 30 to 34 problems
 # the superadmin can solve. ssh.go and setup.go explain them.
 set -eu
 
@@ -15,11 +15,13 @@ CONF=$ROOT/caddy/sites/$ID.caddy
 # The file system tools are not in the path of every SSH user.
 PATH=$PATH:/usr/sbin:/sbin
 
+# "update" sets FILE while the new version is not the current one yet.
+FILE=$DIR/compose.yml
 # files.yml adds the kept folders. See keep_files.
 compose() {
   kept=
   if [ -f "$DIR/files.yml" ]; then kept="-f $DIR/files.yml"; fi
-  docker compose --ansi never --progress plain -f "$DIR/compose.yml" $kept "$@" 2>&1
+  docker compose --ansi never --progress plain -f "$FILE" $kept "$@" 2>&1
 }
 
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi; }
@@ -321,7 +323,7 @@ in_files() { docker run --rm -i --network none -v "$ROOT/files/$ID:/to" caddy:2-
 keep_files() { # <mb> <folder>...
   ensure_files "$1"
   shift
-  image=$(sed -n 's/^    image: "\(.*\)"$/\1/p' "$DIR/compose.yml")
+  image=$(sed -n 's/^    image: "\(.*\)"$/\1/p' "$FILE")
   workdir=$(docker image inspect -f '{{.Config.WorkingDir}}' "$image")
   workdir=/$(echo "$workdir" | sed 's|^/*||; s|/*$||')
   # Never started, only read from.
@@ -446,6 +448,7 @@ clone() { # <git url> <target folder in $DIR>
   rm -rf "$DIR/$2"
   shown docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GIT_TERMINAL_PROMPT=0 -v "$DIR:/out" \
     alpine/git clone --quiet --depth 1 -- "$1" "/out/$2" || exit 21
+  docker run --rm --network none --user "$(id -u):$(id -g)" -v "$DIR:/out" alpine/git -C "/out/$2" rev-parse HEAD >"$DIR/version.new"
   rm -rf "$DIR/$2/.git"
   # The same words that refuse a ZIP. guard.sh finds what this cannot see.
   if grep -rIlqiE 'stratum\+(tcp|ssl)://|xmrig|coinhive' "$DIR/$2"; then
@@ -479,13 +482,58 @@ build_image() {
   if [ "$s" != 0 ]; then exit 22; fi
 }
 
-wait_ready() {
+# Gets the image of an application: "image" pulls it, "build" makes it from the
+# repository, or from the project that "unpack" left. Also notes which version
+# this is; "update-check" compares it with the newest one.
+fetch_app() { # <image|build> <git url or empty>
+  rm -f "$DIR/version.new"
+  if [ "$1" = build ]; then
+    [ -z "$2" ] || clone "$2" src
+    [ -f "$DIR/src/Dockerfile" ] && [ ! -L "$DIR/src/Dockerfile" ] || exit 20
+    build_image
+  else
+    shown compose pull --quiet web || exit 24
+    image=$(compose config --images web)
+    docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | sed -n 's/.*@//p' >"$DIR/version.new"
+  fi
+}
+
+# The fetched version is now the one that runs.
+keep_version() {
+  if [ -f "$DIR/version.new" ]; then mv "$DIR/version.new" "$DIR/version"; else rm -f "$DIR/version"; fi
+}
+
+prune_images() { docker image prune -f --filter "label=hc-site=$ID" >/dev/null 2>&1 || true; }
+
+web_containers() { docker ps -aq --no-trunc --filter "label=com.docker.compose.project=hc-site-$ID" --filter "label=com.docker.compose.service=web"; }
+
+# Prints the status code that a container answers a visitor with, or nothing.
+# nc and not wget, because a redirect could lead to another client's site. The
+# sleep keeps the connection open, as some servers give up when it half closes.
+http_status() { # <address> <port> <host>
+  { printf 'GET / HTTP/1.1\r\nHost: %s\r\nX-Forwarded-Proto: https\r\nUser-Agent: HeyCloud-Check\r\nConnection: close\r\n\r\n' "$3"; sleep 5; } |
+    docker exec -i "$CADDY" nc -w 10 "$1" "$2" 2>/dev/null | head -n 1 | tr -d '\r' | sed -n 's|^HTTP/[0-9.]* \([0-9][0-9][0-9]\).*|\1|p'
+}
+
+# Undoes an update that did not make it. The old version never stopped.
+drop_next() {
+  docker rm -f "hc-site-$ID-next" >/dev/null 2>&1 || true
+  # Otherwise the name of the image would belong to a version that never ran.
+  if [ "$1" = build ] && [ -n "$old_image" ]; then docker tag "$old_image" "hc-app-$ID" || true; fi
+  rm -f "$DIR/compose.new.yml" "$DIR/compose.next.yml" "$DIR/version.new" "$CONF.new" "$CONF.final"
+  rm -rf "$DIR/src" "$DIR/build.env"
+  if [ -f "$DIR/files.old" ]; then mv "$DIR/files.old" "$DIR/files.yml"; fi
+  prune_images
+}
+
+wait_ready() { # <port> [container]
+  web=${2:-hc-site-$ID}
   n=0
-  until docker exec "$CADDY" nc -z -w 2 "hc-site-$ID" "$1" >/dev/null 2>&1; do
+  until docker exec "$CADDY" nc -z -w 2 "$web" "$1" >/dev/null 2>&1; do
     n=$((n + 1))
     if [ "$n" -ge 90 ]; then
       echo "the container did not open port $1 in time"
-      shown docker logs --tail 50 "hc-site-$ID" || true
+      shown docker logs --tail 50 "$web" || true
       exit 23
     fi
     sleep 1
@@ -724,14 +772,8 @@ case $CMD in
         fi
         compose pull --quiet web
         ;;
-      build)
-        # Uploaded projects were put there by "unpack".
-        [ -z "$6" ] || clone "$6" src
-        [ -f "$DIR/src/Dockerfile" ] && [ ! -L "$DIR/src/Dockerfile" ] || exit 20
-        # The running version stays up until the new image is ready.
-        build_image
-        ;;
-      *) shown compose pull --quiet web || exit 24 ;;
+      # The running version stays up until the new image is ready.
+      *) fetch_app "$5" "$6" ;;
     esac
     port=$4 source=$5
     shift 6
@@ -740,9 +782,97 @@ case $CMD in
     compose up -d --no-deps --force-recreate --remove-orphans web
     wait_ready "$port"
     activate_config
-    if [ "$source" = build ]; then
-      docker image prune -f --filter "label=hc-site=$ID" >/dev/null 2>&1 || true
+    keep_version
+    if [ "$source" = build ]; then prune_images; fi
+    ;;
+  update) # <id> <port> <image|build> <git url or empty> <host> [<mb for files> <folder>...], reads compose.new.yml
+    # Runs the new version next to the old one, and only switches once it works.
+    # A run whose connection broke may still be busy.
+    exec 8>"$DIR/.update.lock"
+    flock 8
+    site=hc-site-$ID
+    # A run that stopped halfway through the switch had already removed the old one.
+    if ! docker inspect "$site" >/dev/null 2>&1; then docker rename "$site-next" "$site" 2>/dev/null || true; fi
+    old=$(docker inspect -f '{{.Id}}' "$site" 2>/dev/null || true)
+    old_image=$(docker inspect -f '{{.Image}}' "$site" 2>/dev/null || true)
+    for c in $(web_containers); do [ "$c" = "$old" ] || docker rm -f "$c" >/dev/null; done
+
+    rm -f "$DIR/files.old"
+    trap 'drop_next "$4"' EXIT
+    # A subshell, because build_image has an EXIT trap of its own.
+    FILE=$DIR/compose.new.yml
+    (fetch_app "$4" "$5")
+    # Both versions use the same folders for a moment. The new one may keep others.
+    cp -p "$DIR/files.yml" "$DIR/files.old" 2>/dev/null || rm -f "$DIR/files.old"
+    if [ "$#" -gt 6 ]; then (shift 6 && keep_files "$@") </dev/null; fi
+    # Two containers of one service cannot share a fixed name. Compose makes the
+    # second one, so that it also treats it as its own later.
+    (umask 077 && sed "/container_name: $site\$/d" "$DIR/compose.new.yml" >"$DIR/compose.next.yml")
+    count=1
+    [ -z "$old" ] || count=2
+    FILE=$DIR/compose.next.yml
+    compose up -d --no-deps --no-recreate --scale "web=$count" web
+    new=
+    for c in $(web_containers); do [ "$c" = "$old" ] || new=$c; done
+    docker rename "$new" "$site-next"
+    echo "@step check"
+    wait_ready "$3" "$site-next"
+    status=$(http_status "$site-next" "$3" "$6")
+    case $status in
+      '' | 5*)
+        # Fine only if the old version is no better.
+        before=$(http_status "$site" "$3" "$6")
+        case $before in
+          '' | 5*) ;;
+          *)
+            echo "the new version answers \"$status\", the old one $before"
+            shown docker logs --tail 50 "$new" || true
+            exit 29
+            ;;
+        esac
+        ;;
+    esac
+    # http_status took five seconds, enough for a crash right after the start.
+    if [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$new")" != "true 0" ]; then
+      shown docker logs --tail 50 "$new" || true
+      exit 27
     fi
+
+    echo "@step switch"
+    # By address, because the name changes in a moment.
+    ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"hc-net-$ID\").IPAddress}}" "$new")
+    cp "$CONF.new" "$CONF.final"
+    sed "s/reverse_proxy $site:/reverse_proxy $ip:/" "$CONF.final" >"$CONF.new"
+    activate_config
+    # From here on visitors use the new version, so nothing is undone any more.
+    trap - EXIT
+    FILE=$DIR/compose.yml
+    mv "$DIR/compose.new.yml" "$FILE"
+    rm -f "$DIR/compose.next.yml" "$DIR/files.old"
+    keep_version
+    if [ -n "$old" ]; then
+      # Requests that the old version is still answering get time to finish.
+      sleep 5
+      docker stop -t 30 "$old" >/dev/null
+      docker rm -f "$old" >/dev/null
+    fi
+    docker rename "$new" "$site"
+    mv "$CONF.final" "$CONF.new"
+    activate_config
+    if [ "$4" = build ]; then prune_images; fi
+    ;;
+  update-check) # <id> <image|build> <image or git url>
+    if [ "$3" = build ]; then
+      latest=$(docker run --rm -e GIT_TERMINAL_PROMPT=0 alpine/git ls-remote -- "$4" HEAD | cut -f 1) || exit 21
+      [ -n "$latest" ] || exit 21
+    else
+      latest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$4") || exit 24
+    fi
+    current=$(head -n 1 "$DIR/version" 2>/dev/null || true)
+    # An image can be known under several digests.
+    if grep -qxF "$latest" "$DIR/version" 2>/dev/null; then current=$latest; fi
+    echo "current=$current"
+    echo "latest=$latest"
     ;;
   restart) # <id> <port>
     if has_db; then

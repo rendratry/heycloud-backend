@@ -212,7 +212,8 @@ func (s *Store) SaveContent(ctx context.Context, id int64, c domain.Content) err
 
 func (s *Store) MarkDeployed(ctx context.Context, id int64, ssl string) error {
 	now := Now()
-	_, err := s.exec(ctx, `UPDATE deployments SET status = 'active', ssl_status = ?, deployed_at = ?, updated_at = ?
+	_, err := s.exec(ctx, `UPDATE deployments SET status = 'active', ssl_status = ?, deployed_at = ?, updated_at = ?,
+		update_error = NULL, update_state = IF(update_state = 'failed', 'none', update_state)
 		WHERE id = ? AND status = 'provisioning'`, ssl, now, now, id)
 	return err
 }
@@ -236,6 +237,9 @@ func (s *Store) QueuedDeployments(ctx context.Context) (ids []int64, err error) 
 // RequeueInterrupted recovers work a previous process did not finish, also an
 // upgrade that was paid but not deployed.
 func (s *Store) RequeueInterrupted(ctx context.Context) (int64, error) {
+	if _, err := s.exec(ctx, `UPDATE deployments SET update_state = 'queued' WHERE update_state = 'running'`); err != nil {
+		return 0, err
+	}
 	return s.exec(ctx, `UPDATE deployments SET status = 'queued', updated_at = ?
 		WHERE status = 'provisioning' OR status = 'active' AND resized_from IS NOT NULL`, Now())
 }

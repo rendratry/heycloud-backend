@@ -41,7 +41,8 @@ func TestFilesOfABackend(t *testing.T) {
 	if got := b.client.want(200, "PUT", b.path+"/app", app(" public/images/ ", "/var/lib/app", "public/images", ""))["storage_folders"]; fmt.Sprint(got) != "[public/images /var/lib/app]" {
 		t.Fatalf("got %v", got)
 	}
-	b.admin.awaitStatus(b.id, "active")
+	// The settings arrive through an update, with the application still active.
+	b.client.awaitUpdate(b.path, "none")
 	if folders := b.exec.lastSite().Files.Folders; !slices.Contains(folders, "+public/images") || !slices.Contains(folders, "+/var/lib/app") {
 		t.Fatalf("got %v", folders)
 	}

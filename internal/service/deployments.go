@@ -67,6 +67,7 @@ type Deployments struct {
 	jobs chan job
 	// databasesDue asks for a check now, instead of at the next interval.
 	databasesDue chan struct{}
+	updating     sync.Map // ids of the deployments with a running update
 	locks        sync.Map // deployment id -> *sync.Mutex
 	// dataLocks keep a backup from reading a database during a restore.
 	dataLocks   sync.Map // deployment id -> *sync.Mutex
@@ -143,6 +144,13 @@ func (s *Deployments) pickUpQueued(ctx context.Context) error {
 	for _, id := range ids {
 		s.wake(id)
 	}
+	if err != nil {
+		return err
+	}
+	ids, err = s.Store.QueuedUpdates(ctx)
+	for _, id := range ids {
+		s.wakeUpdate(id)
+	}
 	return err
 }
 
@@ -163,6 +171,9 @@ func (s *Deployments) Provision(ctx context.Context, id int64) error {
 	}
 	if d.Status != domain.StatusFailed && d.Status != domain.StatusActive {
 		return domain.E(domain.KindConflict, "invalid_state", "a %s deployment cannot be provisioned", d.Status)
+	}
+	if d.Status == domain.StatusActive && d.IsUpdating() {
+		return errUpdating
 	}
 	ok, err := s.Store.Transition(ctx, id, d.Status, domain.StatusQueued)
 	if err != nil {
@@ -189,6 +200,10 @@ func (s *Deployments) Request(ctx context.Context, id int64, action string) erro
 	}
 	if d.Status != requiredStatus[action] {
 		return domain.E(domain.KindConflict, "invalid_state", "cannot %s a %s deployment", action, d.Status)
+	}
+	// A suspension waits until the update is done, so that nothing starts again.
+	if action == domain.ActionRestart && d.IsUpdating() {
+		return errUpdating
 	}
 	if action == domain.ActionUnsuspend {
 		// It would be suspended again within minutes.
@@ -258,15 +273,28 @@ func (s *Deployments) process(ctx context.Context, j job) {
 		}
 		return
 	}
+	// These are asked for again later. Waiting for an update would keep every
+	// worker busy with the same deployment.
+	if _, busy := s.updating.Load(j.id); busy && (j.action == domain.ActionProvision || j.action == actionUpdate || j.unpaid) {
+		return
+	}
 	defer lock(&s.locks, j.id)()
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("deployment job panicked", "deployment_id", j.id, "action", j.action, "panic", p)
+			if j.action == actionUpdate {
+				s.settleUpdate(ctx, domain.Deployment{ID: j.id}, fmt.Errorf("internal error: %v", p))
+				return
+			}
 			s.settleFailure(ctx, j, nil, fmt.Errorf("internal error: %v", p))
 		}
 	}()
 	if j.action == domain.ActionProvision {
 		s.provision(ctx, j)
+		return
+	}
+	if j.action == actionUpdate {
+		s.update(ctx, j.id)
 		return
 	}
 	s.act(ctx, j)
