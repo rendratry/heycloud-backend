@@ -54,7 +54,7 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
 
 	api := &handler.API{Config: cfg, Store: store, Auth: auth, Nodes: nodes, Deployments: deployments, Billing: billing,
-		Templates: &service.Templates{Store: store}, Registrar: domains, Mock: mock}
+		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Registrar: domains, Mock: mock}
 	routes, err := api.Routes()
 	return &App{Handler: routes, Billing: billing, Deployments: deployments}, err
 }

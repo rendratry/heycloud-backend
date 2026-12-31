@@ -34,8 +34,10 @@ func (s *Store) NextInvoiceNumber(ctx context.Context, year int) (string, error)
 func (s *Store) CreateInvoice(ctx context.Context, i *domain.Invoice) (err error) {
 	i.CreatedAt = Now()
 	i.ID, err = s.insert(ctx, `INSERT INTO invoices
-		(invoice_number, user_id, deployment_id, description, amount_idr, billing_cycle, status, payment_provider, due_at, created_at)
-		VALUES (:invoice_number, :user_id, :deployment_id, :description, :amount_idr, :billing_cycle, :status, :payment_provider, :due_at, :created_at)`, i)
+		(invoice_number, user_id, deployment_id, description, subtotal_idr, discount_idr, amount_idr, voucher_id, voucher_code,
+		 billing_cycle, status, payment_provider, due_at, created_at)
+		VALUES (:invoice_number, :user_id, :deployment_id, :description, :subtotal_idr, :discount_idr, :amount_idr, :voucher_id, :voucher_code,
+		 :billing_cycle, :status, :payment_provider, :due_at, :created_at)`, i)
 	return err
 }
 
@@ -52,9 +54,9 @@ func (s *Store) InvoiceRowByID(ctx context.Context, id int64) (i InvoiceRow, err
 }
 
 type InvoiceFilter struct {
-	UserID, DeploymentID int64
-	Status               string
-	Limit, Offset        int
+	UserID, DeploymentID, VoucherID int64
+	Status                          string
+	Limit, Offset                   int
 }
 
 func (s *Store) InvoiceRows(ctx context.Context, f InvoiceFilter) ([]InvoiceRow, int, error) {
@@ -66,6 +68,9 @@ func (s *Store) InvoiceRows(ctx context.Context, f InvoiceFilter) ([]InvoiceRow,
 		// A bundle's invoice names one deployment but pays for all of them.
 		where += " AND (i.deployment_id = ? OR i.id = (SELECT x.invoice_id FROM deployments x WHERE x.id = ?))"
 		args = append(args, f.DeploymentID, f.DeploymentID)
+	}
+	if f.VoucherID != 0 {
+		where, args = where+" AND i.voucher_id = ?", append(args, f.VoucherID)
 	}
 	if f.Status != "" {
 		where, args = where+" AND i.status = ?", append(args, f.Status)

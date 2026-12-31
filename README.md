@@ -53,7 +53,7 @@ Each product has any number of sizes, which are rows in `packages` and managed a
 
 ## How an order goes live
 
-1. `POST /api/v1/orders` creates a `pending_payment` deployment per part and one invoice due in 24 hours.
+1. `POST /api/v1/orders` creates a `pending_payment` deployment per part and one invoice due in 24 hours, less any voucher.
 2. `POST /api/v1/invoices/{id}/pay` returns the iPaymu payment page.
 3. iPaymu calls `POST /api/v1/webhooks/ipaymu`. The API reads the transaction back from iPaymu, marks the invoice `paid` and queues the deployments.
 4. A worker picks a node, deploys, checks its certificate and marks it `active`.
@@ -63,6 +63,15 @@ In development with empty iPaymu credentials, `POST /api/v1/dev/invoices/{id}/si
 **Routing.** The least loaded `active` node that carries the package's `target_node_tag` wins. There is no fallback to other tags. If no node fits, the deployment becomes `failed` with the reason in its log, and a superadmin can choose a node and retry.
 
 **Unpaid orders** are closed 6 hours after the due date, which frees the hostname.
+
+## Vouchers
+
+Superadmins manage discount codes at `/admin/vouchers`. A voucher takes off a percentage (optionally capped) or a fixed amount, and can be limited by minimum order, product, billing cycle, period, total uses and uses per client.
+
+- The discount applies to one invoice. The invoice keeps its subtotal, discount and code, so later changes to the voucher do not alter it.
+- With a product limit, only the matching packages of an order are discounted. The minimum order looks at the whole order.
+- Uses are counted from invoices. An unpaid order holds its use, and gives it back when it expires or is cancelled.
+- At least Rp10,000 (`domain.MinPaymentIDR`) stays to be paid, because payment channels refuse tiny amounts. A voucher that covers the whole order skips payment and deploys at once, so give such codes a usage limit.
 
 ## Page templates
 

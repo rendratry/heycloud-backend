@@ -26,6 +26,7 @@ type API struct {
 	Deployments *service.Deployments
 	Billing     *service.Billing
 	Templates   *service.Templates
+	Vouchers    *service.Vouchers
 	Registrar   registrar.Registrar
 	// Mock is set only while the mock payment gateway is in use.
 	Mock *payment.MockGateway
@@ -89,7 +90,14 @@ func (a *API) Routes() (http.Handler, error) {
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireUser)
 			get(r, "/auth/me", a.me)
-			post(r, "/orders", a.createOrder)
+			// One budget for everything that accepts a voucher code, so that
+			// codes cannot be guessed.
+			r.Group(func(r chi.Router) {
+				r.Use(limit(30, time.Minute))
+				post(r, "/vouchers/check", a.checkVoucher)
+				post(r, "/orders", a.createOrder)
+				post(r, "/deployments/{id}/database", a.addDatabase)
+			})
 			get(r, "/deployments", a.listDeployments)
 			get(r, "/deployments/{id}", a.getDeployment)
 			r.Method(http.MethodPatch, "/deployments/{id}", endpoint(a.updateDeployment))
@@ -100,7 +108,6 @@ func (a *API) Routes() (http.Handler, error) {
 			r.Method(http.MethodPut, "/deployments/{id}/app", endpoint(a.updateApp))
 			post(r, "/deployments/{id}/redeploy", a.redeploy)
 			get(r, "/deployments/{id}/database", a.getDatabase)
-			post(r, "/deployments/{id}/database", a.addDatabase)
 			get(r, "/invoices", a.listInvoices)
 			get(r, "/invoices/{id}", a.getInvoice)
 			post(r, "/invoices/{id}/pay", a.payInvoice)
@@ -138,6 +145,12 @@ func (a *API) Routes() (http.Handler, error) {
 				get(r, "/templates/{id}", a.adminGetTemplate)
 				r.Method(http.MethodPut, "/templates/{id}", endpoint(a.adminUpdateTemplate))
 				r.Method(http.MethodDelete, "/templates/{id}", endpoint(a.adminDeleteTemplate))
+
+				get(r, "/vouchers", a.adminListVouchers)
+				post(r, "/vouchers", a.adminCreateVoucher)
+				get(r, "/vouchers/{id}", a.adminGetVoucher)
+				r.Method(http.MethodPut, "/vouchers/{id}", endpoint(a.adminUpdateVoucher))
+				r.Method(http.MethodDelete, "/vouchers/{id}", endpoint(a.adminDeleteVoucher))
 
 				get(r, "/invoices", a.adminListInvoices)
 				post(r, "/invoices/{id}/mark-paid", a.adminMarkPaid)
