@@ -1,6 +1,6 @@
 package domain
 
-// TwoStepLogin is the second login step of a superadmin or admin.
+// TwoStepLogin is the second login step of an account.
 type TwoStepLogin struct {
 	UserID                 int64  `db:"user_id"`
 	EncryptedSecret        string `db:"encrypted_secret"`

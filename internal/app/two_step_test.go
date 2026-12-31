@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rendratry/heycloud-backend/internal/crypto"
 	"github.com/rendratry/heycloud-backend/internal/service"
 	"github.com/rendratry/heycloud-backend/internal/totp"
 )
@@ -124,9 +126,12 @@ func TestStaffNeedsTheSecondStep(t *testing.T) {
 	s.want(200, "POST", "/auth/two-step/verify", object{"code": next[:3] + " " + next[3:]})
 	s.want(200, "GET", "/admin/nodes", nil)
 
-	// Clients have no second step.
+	// Staff cannot turn it off, and clients do not have to turn it on.
+	s.refused(403, "two_step_mandatory", "POST", "/auth/two-step/disable", object{"code": e.recoveryCode(rootEmail)})
 	client := e.client("budi@example.com")
-	client.want(404, "GET", "/auth/two-step", nil)
+	if got := client.want(200, "GET", "/auth/two-step", nil); got["enabled_at"] != nil || got["needs_password"] != true {
+		t.Fatalf("unexpected status %v", got)
+	}
 	if e.anonymous().password("budi@example.com", "rahasia-123") != "" {
 		t.Fatal("a client was asked for a code")
 	}
@@ -220,17 +225,143 @@ func TestSecondStepReset(t *testing.T) {
 	}
 
 	// Only the command on the server resets a superadmin.
+	root.want(404, "POST", "/admin/customers/1/two-step-unlock", nil)
 	root.want(404, "DELETE", "/admin/admins/1/two-step", nil)
 	command := &service.TwoStep{Auth: &service.Auth{Store: e.store}}
-	e.client("budi@example.com")
-	for _, email := range []string{"budi@example.com", "nobody@example.com"} {
-		if command.ResetByEmail(context.Background(), email) == nil {
-			t.Fatalf("%s was accepted", email)
-		}
+	if command.ResetByEmail(context.Background(), "nobody@example.com") == nil {
+		t.Fatal("an unknown address was accepted")
 	}
 	if err := command.ResetByEmail(context.Background(), "Admin@heycloud.id"); err != nil {
 		t.Fatal(err)
 	}
 	root.want(401, "GET", "/auth/me", nil)
 	e.admin().want(200, "GET", "/admin/nodes", nil)
+}
+
+const (
+	budiEmail    = "budi@example.com"
+	budiPassword = "rahasia-123"
+)
+
+// turnOn sets up the second step of a signed-in client.
+func (s *session) turnOn(email, password string) {
+	s.t.Helper()
+	s.want(204, "POST", "/auth/two-step/start", object{"password": password})
+	s.enable(email, s.want(200, "GET", "/auth/two-step/setup", nil)["secret"].(string))
+}
+
+func TestClientsMayUseTheSecondStep(t *testing.T) {
+	e := newEnv(t)
+	budi := e.client(budiEmail)
+	other := e.login(budiEmail, budiPassword)
+	budi.refused(422, "wrong_password", "POST", "/auth/two-step/start", object{"password": "salah-sekali"})
+	budi.turnOn(budiEmail, budiPassword)
+	budi.want(200, "GET", "/deployments", nil)
+	other.want(401, "GET", "/auth/me", nil)
+	budi.refused(409, "two_step_enabled", "POST", "/auth/two-step/start", object{"password": budiPassword})
+
+	s := e.anonymous()
+	if stage := s.password(budiEmail, budiPassword); stage != "verify" {
+		t.Fatalf("got stage %q", stage)
+	}
+	s.want(401, "GET", "/auth/me", nil)
+	s.want(200, "POST", "/auth/two-step/verify", object{"code": e.recoveryCode(budiEmail)})
+
+	// Off again: this browser stays signed in, the other one does not.
+	s.refused(422, "two_step_code_invalid", "POST", "/auth/two-step/disable", object{"code": "000"})
+	s.want(204, "POST", "/auth/two-step/disable", object{"code": e.recoveryCode(budiEmail)})
+	s.want(200, "GET", "/auth/me", nil)
+	budi.want(401, "GET", "/auth/me", nil)
+	if stage := e.anonymous().password(budiEmail, budiPassword); stage != "" {
+		t.Fatalf("got stage %q", stage)
+	}
+}
+
+func TestConfirmGuardsAccountChanges(t *testing.T) {
+	e := newEnv(t)
+	budi := e.client(budiEmail)
+	auth := &service.Auth{Store: e.store}
+	cipher, _ := crypto.New(bytes.Repeat([]byte{1}, 32))
+	step := &service.TwoStep{Auth: auth, Cipher: cipher}
+	u, _ := e.store.UserByEmail(t.Context(), budiEmail)
+	if err := step.Confirm(t.Context(), u, ""); err != nil {
+		t.Fatalf("an account without a second step: %v", err)
+	}
+	budi.turnOn(budiEmail, budiPassword)
+	code := e.recoveryCode(budiEmail)
+	for i, try := range []struct {
+		code string
+		ok   bool
+	}{{"", false}, {"123", false}, {code, true}, {code, false}} {
+		if err := step.Confirm(t.Context(), u, try.code); (err == nil) != try.ok {
+			t.Errorf("try %d: %v", i, err)
+		}
+	}
+}
+
+func TestGoogleLoginNeedsTheSecondStep(t *testing.T) {
+	e := newEnv(t)
+	g := withGoogle(e)
+	sari := e.anonymous()
+	sari.google(g, "g-1", "sari@gmail.com")
+	sari.want(201, "POST", "/auth/google/register", object{"name": "Sari", "phone": "081234567890"})
+	if got := sari.want(200, "GET", "/auth/two-step", nil); got["needs_password"] != false {
+		t.Fatalf("unexpected status %v", got)
+	}
+	sari.turnOn("sari@gmail.com", "")
+	s := e.anonymous()
+	if got := s.google(g, "g-1", "sari@gmail.com"); got != webLogin+"google=two_step&"+afterNext {
+		t.Fatalf("sent to %s", got)
+	}
+	s.want(401, "GET", "/auth/me", nil)
+	s.want(200, "POST", "/auth/two-step/verify", object{"code": e.recoveryCode("sari@gmail.com")})
+	s.want(200, "GET", "/auth/me", nil)
+
+	// Linking Google to an account takes the code as well.
+	e.client(budiEmail).turnOn(budiEmail, budiPassword)
+	s = e.anonymous()
+	s.google(g, "g-2", budiEmail)
+	s.password(budiEmail, budiPassword)
+	if _, err := e.store.UserByGoogle(t.Context(), "g-2"); err == nil {
+		t.Fatal("linked before the code")
+	}
+	s.want(200, "POST", "/auth/two-step/verify", object{"code": e.recoveryCode(budiEmail)})
+	if _, err := e.store.UserByGoogle(t.Context(), "g-2"); err != nil {
+		t.Fatalf("not linked: %v", err)
+	}
+}
+
+func TestStaffUnlocksAClient(t *testing.T) {
+	e, box := newMailEnv(t)
+	root, budi := e.admin(), e.client(budiEmail)
+	u, _ := e.store.UserByEmail(t.Context(), budiEmail)
+	path := fmt.Sprintf("/admin/customers/%d", u.ID)
+	root.refused(409, "two_step_off", "POST", path+"/two-step-unlock", nil)
+	budi.turnOn(budiEmail, budiPassword)
+	if root.want(200, "GET", path, nil)["has_two_step"] != true {
+		t.Fatal("staff must see that it is on")
+	}
+	root.want(204, "POST", path+"/two-step-unlock", nil)
+	root.want(204, "POST", path+"/two-step-unlock", nil)
+	m := e.one(box, "Matikan login") // the second press within minutes sends nothing
+	if m.to != budiEmail {
+		t.Fatalf("sent to %s", m.to)
+	}
+	// Asking for the link changes nothing yet.
+	if stage := e.anonymous().password(budiEmail, budiPassword); stage != "verify" {
+		t.Fatalf("got stage %q", stage)
+	}
+	_, token, _ := strings.Cut(m.Button.URL, "http://localhost:3000/two-step/unlock#token=")
+	anyone := e.anonymous()
+	anyone.refused(401, "unlock_link_invalid", "POST", "/auth/two-step/unlock", object{"token": token + "x"})
+	anyone.want(204, "POST", "/auth/two-step/unlock", object{"token": token})
+	anyone.want(401, "GET", "/auth/me", nil)
+	budi.want(401, "GET", "/auth/me", nil)
+	budi = e.login(budiEmail, budiPassword)
+	// A used link does not remove a later setup.
+	budi.turnOn(budiEmail, budiPassword)
+	anyone.refused(401, "unlock_link_invalid", "POST", "/auth/two-step/unlock", object{"token": token})
+
+	e.app.Mail.Sender = nil
+	root.refused(503, "email_unavailable", "POST", path+"/two-step-unlock", nil)
 }

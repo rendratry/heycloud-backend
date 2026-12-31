@@ -104,11 +104,14 @@ func (a *API) Routes() (http.Handler, error) {
 			post(r, "/auth/two-step/verify", a.twoStepVerify)
 			get(r, "/auth/two-step/setup", a.twoStepSetup)
 			post(r, "/auth/two-step/enable", a.twoStepEnable)
+			post(r, "/auth/two-step/unlock", a.twoStepUnlock)
 			r.Group(func(r chi.Router) {
 				r.Use(a.requireUser)
 				get(r, "/auth/two-step", a.twoStepStatus)
 				post(r, "/auth/two-step/recovery-codes", a.twoStepRenewCodes)
 				post(r, "/auth/two-step/replace", a.twoStepReplace)
+				post(r, "/auth/two-step/start", a.twoStepStart)
+				post(r, "/auth/two-step/disable", a.twoStepDisable)
 			})
 		})
 		post(r, "/auth/logout", a.logout)
@@ -203,6 +206,7 @@ func (a *API) Routes() (http.Handler, error) {
 
 				get(customers, "/customers", a.adminListCustomers)
 				get(customers, "/customers/{id}", a.adminGetCustomer)
+				post(customers, "/customers/{id}/two-step-unlock", a.adminSendTwoStepUnlock)
 
 				get(admin.With(allow(domain.FeatureNodes, domain.FeatureMonitoring, domain.FeatureDeployments, domain.FeatureBackups)), "/nodes", a.adminListNodes)
 				post(nodes, "/nodes", a.adminCreateNode)

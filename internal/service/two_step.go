@@ -9,12 +9,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/rendratry/heycloud-backend/internal/crypto"
 	"github.com/rendratry/heycloud-backend/internal/domain"
@@ -27,7 +29,11 @@ const (
 	TwoStepTTL = 10 * time.Minute
 
 	twoStepIssuer = "heycloud-two-step"
-	twoStepApp    = "Hey Cloud"
+	unlockIssuer  = "heycloud-two-step-unlock"
+	unlockTTL     = 24 * time.Hour
+	// unlockPause is how often one account can be sent an unlock link.
+	unlockPause = 5 * time.Minute
+	twoStepApp  = "Hey Cloud"
 
 	recoveryCodes      = 10
 	recoveryCodeLength = 16
@@ -37,19 +43,21 @@ const (
 	twoStepPause  = 15 * time.Minute
 )
 
-// TwoStep is the second login step of superadmins and admins: a code from an
-// authenticator app, or a recovery code when the phone is gone. It cannot be
-// skipped, because Auth.Authenticate refuses staff sessions without it.
+// TwoStep is the second login step: a code from an authenticator app, or a
+// recovery code when the phone is gone. Superadmins and admins must use it,
+// clients may. It cannot be skipped, however the login began, because
+// Auth.Authenticate refuses sessions without it.
 type TwoStep struct {
 	Auth   *Auth
 	Cipher *crypto.Cipher
 	Mail   *Mail
 }
 
-// Stage tells what staff has to do after the password.
+// Stage tells what follows the password or Google.
 type Stage string
 
 const (
+	StageNone   Stage = ""
 	StageVerify Stage = "verify"
 	StageSetup  Stage = "setup"
 )
@@ -64,11 +72,23 @@ type TwoStepSetup struct {
 }
 
 type TwoStepStatus struct {
-	EnabledAt         int64 `json:"enabled_at"`
-	RecoveryCodesLeft int   `json:"recovery_codes_left"`
+	// EnabledAt is nil while the account has no second step.
+	EnabledAt         *int64 `json:"enabled_at"`
+	RecoveryCodesLeft int    `json:"recovery_codes_left"`
+	// NeedsPassword tells whether Start asks for one. Accounts that were opened
+	// with Google may not have any.
+	NeedsPassword bool `json:"needs_password"`
 }
 
-// twoStepClaims prove a correct password. They are not a session.
+type TwoStepStartInput struct {
+	Password string `json:"password" validate:"max=72"`
+}
+
+type UnlockInput struct {
+	Token string `json:"token" validate:"required,max=1000"`
+}
+
+// twoStepClaims prove a correct password or Google login. They are not a session.
 type twoStepClaims struct {
 	sessionClaims // TwoStep is the login that a setup replaces, if any
 	// Secret is the encrypted key to set up. Every setup gets a new one, so that
@@ -77,8 +97,10 @@ type twoStepClaims struct {
 }
 
 var (
-	errStepExpired = domain.E(domain.KindUnauthorized, "two_step_expired", "sign in with the password again")
+	errStepExpired = domain.E(domain.KindUnauthorized, "two_step_expired", "sign in again")
 	errWrongCode   = domain.E(domain.KindInvalid, "two_step_code_invalid", "the code is wrong or was used before")
+	errCodeNeeded  = domain.E(domain.KindForbidden, "two_step_code_required", "enter a code of the second login step")
+	errUnlockLink  = domain.E(domain.KindUnauthorized, "unlock_link_invalid", "the link was used before or is too old")
 	errStepLocked  = domain.E(domain.KindForbidden, "two_step_locked", "too many wrong codes, try again in 15 minutes")
 )
 
@@ -89,10 +111,14 @@ func twoStepMark(t domain.TwoStepLogin) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// Begin follows a correct password and returns the token for the second step.
+// Begin follows a correct password or Google login and returns the token for the
+// second step. With StageNone there is no token and the session can start.
 func (s *TwoStep) Begin(ctx context.Context, u domain.User) (string, Stage, error) {
 	_, err := s.Auth.Store.TwoStep(ctx, u.ID)
 	if errors.Is(err, sql.ErrNoRows) {
+		if u.Role == domain.RoleClient {
+			return "", StageNone, nil
+		}
 		token, err := s.setupToken(u, "")
 		return token, StageSetup, err
 	}
@@ -101,6 +127,22 @@ func (s *TwoStep) Begin(ctx context.Context, u domain.User) (string, Stage, erro
 	}
 	token, err := s.sign(u, "", "")
 	return token, StageVerify, err
+}
+
+// Start lets a signed-in client set up the second step. It asks for the password,
+// so that an open browser is not enough to lock the owner out.
+func (s *TwoStep) Start(ctx context.Context, u domain.User, in TwoStepStartInput) (string, error) {
+	mark, err := s.Auth.twoStepMark(ctx, u)
+	if err != nil {
+		return "", err
+	}
+	if mark != "" {
+		return "", domain.E(domain.KindConflict, "two_step_enabled", "two-step login is already on")
+	}
+	if u.PasswordHash != "" && bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(in.Password)) != nil {
+		return "", domain.E(domain.KindInvalid, "wrong_password", "the password is incorrect")
+	}
+	return s.setupToken(u, "")
 }
 
 func (s *TwoStep) setupToken(u domain.User, replaces string) (string, error) {
@@ -219,9 +261,23 @@ func (s *TwoStep) Verify(ctx context.Context, token string, in CodeInput) (u dom
 	return u, session, err
 }
 
+// Confirm guards a sensitive change by someone who is signed in. Accounts
+// without a second step pass.
+func (s *TwoStep) Confirm(ctx context.Context, u domain.User, code string) error {
+	mark, err := s.Auth.twoStepMark(ctx, u)
+	if err != nil || mark == "" {
+		return err
+	}
+	if code == "" {
+		return errCodeNeeded
+	}
+	_, err = s.check(ctx, u, code, nil)
+	return err
+}
+
 // check accepts a code once. then runs in the same transaction and may change
 // the row before it is saved.
-func (s *TwoStep) check(ctx context.Context, u domain.User, code string, then func(*domain.TwoStepLogin) error) (row domain.TwoStepLogin, err error) {
+func (s *TwoStep) check(ctx context.Context, u domain.User, code string, then func(*repository.Store, *domain.TwoStepLogin) error) (row domain.TwoStepLogin, err error) {
 	// Refusals are saved, so they must not roll the transaction back.
 	var refused error
 	err = s.Auth.Store.InTx(ctx, func(tx *repository.Store) error {
@@ -255,7 +311,7 @@ func (s *TwoStep) check(ctx context.Context, u domain.User, code string, then fu
 		}
 		row.FailedAttempts = 0
 		if then != nil {
-			if err := then(&row); err != nil {
+			if err := then(tx, &row); err != nil {
 				return err
 			}
 		}
@@ -292,14 +348,19 @@ func (s *TwoStep) use(row *domain.TwoStepLogin, code string, now time.Time) (boo
 	return true, err
 }
 
-// Status is for the account page of signed-in staff.
+// Status is for the account page.
 func (s *TwoStep) Status(ctx context.Context, u domain.User) (TwoStepStatus, error) {
 	row, err := s.Auth.Store.TwoStep(ctx, u.ID)
+	status := TwoStepStatus{NeedsPassword: u.PasswordHash != ""}
+	if errors.Is(err, sql.ErrNoRows) {
+		return status, nil
+	}
 	if err != nil {
-		return TwoStepStatus{}, orNotFound(err, "two-step login")
+		return status, err
 	}
 	left, err := s.recoveryCodes(row)
-	return TwoStepStatus{EnabledAt: row.CreatedAt, RecoveryCodesLeft: len(left)}, err
+	status.EnabledAt, status.RecoveryCodesLeft = &row.CreatedAt, len(left)
+	return status, err
 }
 
 // RenewCodes replaces the recovery codes.
@@ -308,7 +369,7 @@ func (s *TwoStep) RenewCodes(ctx context.Context, u domain.User, in CodeInput) (
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.check(ctx, u, in.Code, func(row *domain.TwoStepLogin) error {
+	_, err = s.check(ctx, u, in.Code, func(_ *repository.Store, row *domain.TwoStepLogin) error {
 		row.EncryptedRecoveryCodes = encrypted
 		return nil
 	})
@@ -325,27 +386,103 @@ func (s *TwoStep) Replace(ctx context.Context, u domain.User, in CodeInput) (str
 	return s.setupToken(u, twoStepMark(row))
 }
 
-// Reset removes the second step of someone who lost the phone and the recovery
-// codes. It ends their sessions, and the next login sets the step up again.
-func (s *TwoStep) Reset(ctx context.Context, u domain.User) error {
+// Disable lets a client go back to the password alone. It ends all sessions, so
+// it returns a new one for this browser.
+func (s *TwoStep) Disable(ctx context.Context, u domain.User, in CodeInput) (string, error) {
+	if u.Role != domain.RoleClient {
+		return "", domain.E(domain.KindForbidden, "two_step_mandatory", "staff cannot turn two-step login off")
+	}
+	_, err := s.check(ctx, u, in.Code, func(tx *repository.Store, _ *domain.TwoStepLogin) error { return s.remove(ctx, tx, u) })
+	if err != nil {
+		return "", err
+	}
+	return s.Auth.RenewSession(ctx, u)
+}
+
+// SendUnlock helps a client who lost the phone and the recovery codes. Staff only
+// has the link sent to the account's own address, and cannot open the account:
+// using the link still takes the mailbox, and signing in the password.
+func (s *TwoStep) SendUnlock(ctx context.Context, userID int64) error {
+	if !s.Mail.Enabled() {
+		return domain.E(domain.KindUnavailable, "email_unavailable", "emails are not configured")
+	}
+	u, err := s.Auth.Store.UserByID(ctx, userID)
+	if err == nil && u.Role != domain.RoleClient {
+		return domain.NotFound("customer")
+	}
+	if err != nil {
+		return orNotFound(err, "customer")
+	}
+	mark, err := s.Auth.twoStepMark(ctx, u)
+	if err != nil {
+		return err
+	}
+	if mark == "" {
+		return domain.E(domain.KindConflict, "two_step_off", "this customer has no two-step login")
+	}
+	now := time.Now()
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{jwt.RegisteredClaims{
+		Issuer: unlockIssuer, Subject: strconv.FormatInt(u.ID, 10), ExpiresAt: jwt.NewNumericDate(now.Add(unlockTTL)),
+	}, "", mark}).SignedString(s.Auth.Secret)
+	if err != nil {
+		return err
+	}
+	key := fmt.Sprintf("two-step-unlock:%d:%s:%d", u.ID, mark, now.UnixMilli()/unlockPause.Milliseconds())
+	return s.Mail.twoStepUnlock(ctx, s.Auth.Store, u, token, key)
+}
+
+// Unlock turns the second step off with the link of SendUnlock. The link works
+// once, because it is tied to the setup it removes.
+func (s *TwoStep) Unlock(ctx context.Context, in UnlockInput) error {
+	var claims sessionClaims
+	_, err := jwt.ParseWithClaims(in.Token, &claims, func(*jwt.Token) (any, error) { return s.Auth.Secret, nil },
+		jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(unlockIssuer), jwt.WithExpirationRequired())
+	if err != nil {
+		return errUnlockLink
+	}
+	id, err := strconv.ParseInt(claims.Subject, 10, 64)
+	if err != nil {
+		return errUnlockLink
+	}
 	return s.Auth.Store.InTx(ctx, func(tx *repository.Store) error {
-		removed, err := tx.DeleteTwoStep(ctx, u.ID)
-		if err != nil || !removed {
+		row, err := tx.LockTwoStep(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && twoStepMark(row) != claims.TwoStep {
+			return errUnlockLink
+		}
+		if err != nil {
 			return err
 		}
-		return s.Mail.twoStepReset(ctx, tx, u, time.Now())
+		u, err := tx.UserByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if u.Role != domain.RoleClient {
+			return errUnlockLink
+		}
+		return s.remove(ctx, tx, u)
 	})
 }
 
-// ResetByEmail serves the command line, where the server's owner recovers a
-// superadmin account.
+// Reset removes the second step of someone who lost the phone and the recovery
+// codes. It ends their sessions. Staff sets the step up again at the next login.
+func (s *TwoStep) Reset(ctx context.Context, u domain.User) error {
+	return s.Auth.Store.InTx(ctx, func(tx *repository.Store) error { return s.remove(ctx, tx, u) })
+}
+
+func (s *TwoStep) remove(ctx context.Context, tx *repository.Store, u domain.User) error {
+	removed, err := tx.DeleteTwoStep(ctx, u.ID)
+	if err != nil || !removed {
+		return err
+	}
+	return s.Mail.twoStepRemoved(ctx, tx, u, time.Now())
+}
+
+// ResetByEmail serves the command line, where the server's owner recovers any
+// account, their own above all.
 func (s *TwoStep) ResetByEmail(ctx context.Context, email string) error {
 	u, err := s.Auth.Store.UserByEmail(ctx, normalizeEmail(email))
-	if err == nil && u.Role == domain.RoleClient {
-		return errors.New("this is a client account, which has no two-step login")
-	}
 	if err != nil {
-		return orNotFound(err, "staff account")
+		return orNotFound(err, "account")
 	}
 	return s.Reset(ctx, u)
 }

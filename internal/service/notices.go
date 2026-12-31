@@ -150,9 +150,10 @@ func (m *Mail) twoStepEnabled(ctx context.Context, tx *repository.Store, u domai
 	l := format.Language(u.Language)
 	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{Language: l,
 		Subject: l.Pick("Login dua langkah akun Anda sudah aktif", "Two-step login is now on for your account"), Greeting: u.Name,
-		Lines: []string{l.Pick("Aplikasi authenticator dihubungkan ke akun admin Anda pada "+l.DateTime(at.UnixMilli())+". Mulai sekarang, setiap kali masuk Anda perlu kode dari aplikasi itu.", "An authenticator app was connected to your admin account on "+l.DateTime(at.UnixMilli())+". From now on you need a code from that app every time you sign in."),
+		Lines: []string{l.Pick("Aplikasi authenticator dihubungkan ke akun Anda pada "+l.DateTime(at.UnixMilli())+". Mulai sekarang, setiap kali masuk Anda perlu kode dari aplikasi itu.",
+			"An authenticator app was connected to your account on "+l.DateTime(at.UnixMilli())+". From now on you need a code from that app every time you sign in."),
 			l.Pick("Simpan kode pemulihan Anda di tempat yang aman, terpisah dari ponsel.", "Keep your recovery codes in a safe place, away from your phone.")},
-		Notes: []string{l.Pick("Bukan Anda yang melakukannya? Segera ganti kata sandi Anda dan hubungi superadmin.", "Was this not you? Change your password right away and contact a superadmin.")},
+		Notes: []string{l.Pick("Bukan Anda yang melakukannya? Segera ganti kata sandi Anda dan hubungi kami.", "Was this not you? Change your password right away and contact us.")},
 	}})
 }
 
@@ -161,18 +162,42 @@ func (m *Mail) twoStepLocked(ctx context.Context, tx *repository.Store, u domain
 	l := format.Language(u.Language)
 	return m.Queue(ctx, tx, Email{To: u.Email, Key: fmt.Sprintf("two-step-locked:%d:%s", u.ID, at.UTC().Format(time.DateOnly)), Message: mail.Message{Language: l,
 		Subject: l.Pick("Kode login salah berkali-kali di akun Anda", "Repeated wrong login codes on your account"), Greeting: u.Name,
-		Lines:  []string{l.Pick("Pada "+l.DateTime(at.UnixMilli())+" kode login akun admin Anda salah 5 kali berturut-turut. Kode baru bisa dicoba lagi setelah 15 menit.", "On "+l.DateTime(at.UnixMilli())+" a wrong login code was entered 5 times in a row for your admin account. New codes can be tried after 15 minutes.")},
-		Notes:  []string{l.Pick("Bukan Anda? Berarti orang lain tahu kata sandi Anda. Segera ganti kata sandinya.", "Was this not you? Then someone else knows your password. Change it right away.")},
+		Lines: []string{l.Pick("Pada "+l.DateTime(at.UnixMilli())+" kode login akun Anda salah 5 kali berturut-turut. Kode baru bisa dicoba lagi setelah 15 menit.",
+			"On "+l.DateTime(at.UnixMilli())+" a wrong login code was entered 5 times in a row for your account. New codes can be tried after 15 minutes.")},
+		Notes:  []string{l.Pick("Bukan Anda? Berarti orang lain bisa melewati langkah pertama login Anda. Segera ganti kata sandinya.", "Was this not you? Then someone else can get past the first step of your login. Change your password right away.")},
 		Button: &mail.Button{Label: l.Pick("Ganti kata sandi", "Change password"), URL: m.Link("/forgot-password")},
 	}})
 }
 
-func (m *Mail) twoStepReset(ctx context.Context, tx *repository.Store, u domain.User, at time.Time) error {
+func (m *Mail) twoStepRemoved(ctx context.Context, tx *repository.Store, u domain.User, at time.Time) error {
 	l := format.Language(u.Language)
-	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{Language: l,
-		Subject: l.Pick("Login dua langkah akun Anda diatur ulang", "Two-step login was reset on your account"), Greeting: u.Name,
-		Lines:  []string{l.Pick("Login dua langkah akun admin Anda diatur ulang pada "+l.DateTime(at.UnixMilli())+". Masuk dengan kata sandi Anda, lalu hubungkan aplikasi authenticator lagi.", "Two-step login of your admin account was reset on "+l.DateTime(at.UnixMilli())+". Sign in with your password, then connect an authenticator app again.")},
-		Notes:  []string{l.Pick("Tidak memintanya? Segera hubungi superadmin.", "Did you not ask for this? Contact a superadmin right away.")},
+	message := mail.Message{Language: l,
+		Subject: l.Pick("Login dua langkah akun Anda dimatikan", "Two-step login was turned off for your account"), Greeting: u.Name,
+		Lines: []string{l.Pick("Login dua langkah akun Anda dimatikan pada "+l.DateTime(at.UnixMilli())+". Masuk ke akun ini sekarang tidak memerlukan kode lagi.",
+			"Two-step login of your account was turned off on "+l.DateTime(at.UnixMilli())+". Signing in no longer needs a code.")},
+		Notes:  []string{l.Pick("Bukan Anda yang melakukannya? Segera ganti kata sandi Anda dan hubungi kami.", "Was this not you? Change your password right away and contact us.")},
 		Button: &mail.Button{Label: l.Pick("Masuk", "Sign in"), URL: m.Link("/login")},
+	}
+	if u.Role != domain.RoleClient {
+		message.Subject = l.Pick("Login dua langkah akun Anda diatur ulang", "Two-step login was reset on your account")
+		message.Lines = []string{l.Pick("Login dua langkah akun admin Anda diatur ulang pada "+l.DateTime(at.UnixMilli())+". Masuk dengan kata sandi Anda, lalu hubungkan aplikasi authenticator lagi.",
+			"Two-step login of your admin account was reset on "+l.DateTime(at.UnixMilli())+". Sign in with your password, then connect an authenticator app again.")}
+		message.Notes = []string{l.Pick("Tidak memintanya? Segera hubungi superadmin.", "Did you not ask for this? Contact a superadmin right away.")}
+	}
+	return m.Queue(ctx, tx, Email{To: u.Email, Message: message})
+}
+
+// The token is in the fragment, as in passwordReset.
+func (m *Mail) twoStepUnlock(ctx context.Context, tx *repository.Store, u domain.User, token, key string) error {
+	l := format.Language(u.Language)
+	return m.Queue(ctx, tx, Email{To: u.Email, Key: key, ValidFor: unlockTTL, Message: mail.Message{Language: l,
+		Subject: l.Pick("Matikan login dua langkah Hey Cloud", "Turn off Hey Cloud two-step login"), Greeting: u.Name,
+		Lines: []string{l.Pick("Tim kami mengirim tautan ini karena ada permintaan bantuan: ponsel dan kode pemulihan akun Anda hilang.",
+			"Our team sent this link because of a support request: the phone and recovery codes of your account are lost."),
+			l.Pick("Tombol di bawah mematikan login dua langkah. Setelah itu Anda bisa masuk seperti biasa dan mengaktifkannya lagi dengan ponsel baru.",
+				"The button below turns off two-step login. After that you can sign in as usual and turn it on again with a new phone.")},
+		Button: &mail.Button{Label: l.Pick("Matikan login dua langkah", "Turn off two-step login"), URL: m.Link("/two-step/unlock#token=" + token)},
+		Notes: []string{l.Pick("Tautan ini berlaku 24 jam dan hanya bisa dipakai sekali.", "This link is valid for 24 hours and works only once."),
+			l.Pick("Tidak meminta bantuan ini? Jangan buka tautannya. Ganti kata sandi Anda dan beri tahu kami.", "Did you not ask for this? Do not open the link. Change your password and let us know.")},
 	}})
 }

@@ -76,6 +76,13 @@ func (a *API) googleCallback(w http.ResponseWriter, r *http.Request) error {
 	}
 	switch outcome {
 	case service.GoogleSignedIn:
+		stage, err := a.beginTwoStep(w, r, u)
+		if err != nil {
+			return failed(err)
+		}
+		if stage != service.StageNone {
+			return finish("/login", string(service.GoogleTwoStep))
+		}
 		if err := a.openSession(w, u); err != nil {
 			return failed(err)
 		}
@@ -126,7 +133,7 @@ func (a *API) googleRegister(w http.ResponseWriter, r *http.Request) error {
 	return a.startSession(w, http.StatusCreated, u)
 }
 
-// linkGoogle completes GoogleLink after a password login.
+// linkGoogle completes GoogleLink after a complete password login.
 func (a *API) linkGoogle(w http.ResponseWriter, r *http.Request, u domain.User) error {
 	p, err := a.googleProfile(r)
 	if err != nil {
