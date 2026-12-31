@@ -80,6 +80,11 @@ func (s *Store) RunningDatabases(ctx context.Context) (out []DatabaseRow, err er
 		WHERE b.status = 'active' AND d.status = 'active' AND b.vps_node_id = d.vps_node_id ORDER BY b.vps_node_id, b.id`)
 }
 
+// UnpaidDatabases returns the ids of databases whose renewal was missed.
+func (s *Store) UnpaidDatabases(ctx context.Context) (ids []int64, err error) {
+	return ids, s.list(ctx, &ids, `SELECT b.id FROM client_databases b WHERE b.status = 'active' AND `+cutOff("b"), graceStart())
+}
+
 func (s *Store) SaveDatabaseUsage(ctx context.Context, id int64, usedMB int, overLimit bool) error {
 	_, err := s.exec(ctx, `UPDATE client_databases SET used_mb = ?, is_over_limit = ?, checked_at = ? WHERE id = ?`, usedMB, overLimit, Now(), id)
 	return err

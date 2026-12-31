@@ -64,6 +64,25 @@ In development with empty iPaymu credentials, `POST /api/v1/dev/invoices/{id}/si
 
 **Unpaid orders** are closed 6 hours after the due date, which frees the hostname.
 
+## Renewals
+
+Every 5 minutes the API moves each service along. `internal/domain/renewal.go` holds the rules:
+
+| When | What happens |
+| --- | --- |
+| 7 days before a monthly term ends, 30 days before a yearly one | the renewal invoice is created and emailed |
+| 3 days and 1 day before | reminder |
+| at the end of the term | reminder, the service keeps running for 3 more days |
+| 3 days after | the service is suspended; its data stays |
+| 30 days after | the invoice expires; the client can ask for a new one from the service page |
+
+- **Price.** A renewal costs what the order cost before its voucher. Changing a package's price only affects new orders.
+- **Term.** Paying before the suspension continues the old term, so no days are lost or given away. Paying after it starts a term at that moment.
+- **Coming back.** Payment lifts the suspension by itself, but never one by an admin (`suspended_unpaid` tells them apart). An admin who confirms a bank transfer marks the invoice as paid.
+- **One invoice per order.** A bundle, or a backend ordered with its database, is renewed as a whole. A database added later has its own term and invoice. If only that one is unpaid, the backend keeps running and the database becomes read-only.
+- **Always a warning first.** Nothing is suspended unless a renewal invoice was due at least 3 days earlier, and an invoice is due no sooner than 3 days after it was created. This also covers services from before renewals existed.
+- **Cancelling** a renewal invoice does not make the service free: it is suspended when the grace period ends.
+
 ## Invoices and payment history
 
 Clients see their payments, newest first, through `GET /api/v1/invoices?status=paid&sort=paid_at` and download any invoice from `GET /api/v1/invoices/{id}/pdf`. `internal/invoicepdf` draws the PDF on request, so nothing is stored.
@@ -139,7 +158,7 @@ Superadmins manage discount codes at `/admin/vouchers`. A voucher takes off a pe
 - Revenue is what clients paid after vouchers, on the day the payment arrived. Days and months are WIB.
 - The current period ends now, so the previous one stops at the same time of its last day or month.
 - An invoice has no lines, so revenue is split by what the order contained. A backend ordered with a database is a kind of its own.
-- `monthly_value_idr` is the list price of everything that runs. It is not income: there are no renewals yet.
+- `monthly_value_idr` is the list price of everything that runs. It is not income: a client may not renew. Renewals count as revenue of the product they renew, but not as placed orders.
 
 ## Support tickets
 
@@ -256,8 +275,9 @@ Keep in mind:
 ### Known limits
 
 - **Domain sales are simulated.** `MockRegistrar` returns made-up availability.
+- **Renewals have no recurring charge.** iPaymu payments are one-off, so clients pay each renewal by hand.
+- **Suspended services are never deleted.** They keep their data and their place on the node until someone removes them.
 - **New tickets do not notify staff.** Clients get answers by email, staff sees new messages in the console only. Messages are text without attachments.
-- **No renewals.** `expires_at` is stored, but nothing bills or suspends a site when it passes.
 - **Storage is only enforced for databases.** Between two checks a database can pass its limit.
 - **Builds have no memory or CPU limit.** Git builds run on the node that serves clients.
 - **Public sources only.** Private repositories and images are not supported.

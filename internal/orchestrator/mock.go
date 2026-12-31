@@ -73,7 +73,7 @@ func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFu
 func (m MockExecutor) CheckDatabases(_ context.Context, _ Target, limits []DatabaseLimit) ([]DatabaseUsage, error) {
 	out := []DatabaseUsage{}
 	for _, l := range limits {
-		out = append(out, DatabaseUsage{DeploymentID: l.DeploymentID, UsedMB: min(12, l.LimitMB)})
+		out = append(out, DatabaseUsage{DeploymentID: l.DeploymentID, UsedMB: 12, OverLimit: 12 > l.LimitMB})
 	}
 	return out, nil
 }

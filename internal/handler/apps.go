@@ -91,7 +91,14 @@ func (a *API) getDatabase(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	view := databaseDetail{databaseView: viewDatabase(db)}
+	views, err := a.views(r.Context(), []repository.DeploymentRow{d})
+	if err != nil {
+		return err
+	}
+	if views[0].Database == nil {
+		return domain.NotFound("database")
+	}
+	view := databaseDetail{databaseView: *views[0].Database}
 	if db.Status != domain.DatabasePendingPayment {
 		password, err := a.Deployments.DatabasePassword(db.ClientDatabase)
 		if err != nil {

@@ -87,7 +87,7 @@ func status(inv domain.Invoice, now time.Time) (string, color) {
 		return "DIBATALKAN", neutral
 	}
 	// Unpaid invoices stay "unpaid" for a few hours after the due date.
-	if inv.DueAt <= now.UnixMilli() {
+	if inv.DueAt <= now.UnixMilli() && inv.RenewalOf == nil {
 		return "LEWAT BATAS WAKTU", neutral
 	}
 	return "BELUM DIBAYAR", warn
@@ -272,6 +272,10 @@ func (s sheet) items(y float64, d Data) float64 {
 	if site := printable(d.SiteName); site != "" {
 		s.font("", 9, muted)
 		y = s.block(left, y+0.6, nameWidth, 4.6, site)
+	}
+	if inv.PeriodStart != nil && inv.PeriodEnd != nil {
+		s.font("", 9, muted)
+		y = s.block(left, y+0.6, nameWidth, 4.6, format.Date(*inv.PeriodStart)+" sampai "+format.Date(*inv.PeriodEnd))
 	}
 	s.rule(y + 4)
 	return y + 4

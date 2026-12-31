@@ -247,7 +247,7 @@ func (s *Deployments) checkDomain(ctx context.Context, d domain.Deployment) erro
 
 func (s *Deployments) wakeDomain(id int64) {
 	select {
-	case s.jobs <- job{id, actionDomain}:
+	case s.jobs <- job{id: id, action: actionDomain}:
 	default: // SyncDomains finds it
 	}
 }

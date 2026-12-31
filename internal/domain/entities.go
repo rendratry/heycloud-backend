@@ -204,11 +204,13 @@ type Deployment struct {
 	ContainerPort int              `db:"container_port"`
 	EncryptedEnv  *string          `db:"encrypted_env"`
 	Status        DeploymentStatus `db:"status"`
-	SSLStatus     string           `db:"ssl_status"`
-	DeployedAt    *int64           `db:"deployed_at"`
-	ExpiresAt     *int64           `db:"expires_at"`
-	CreatedAt     int64            `db:"created_at"`
-	UpdatedAt     int64            `db:"updated_at"`
+	// SuspendedUnpaid tells a missed renewal from a suspension by an admin.
+	SuspendedUnpaid bool   `db:"suspended_unpaid"`
+	SSLStatus       string `db:"ssl_status"`
+	DeployedAt      *int64 `db:"deployed_at"`
+	ExpiresAt       *int64 `db:"expires_at"`
+	CreatedAt       int64  `db:"created_at"`
+	UpdatedAt       int64  `db:"updated_at"`
 }
 
 // Where the DNS of a custom domain leads. Only a connected one is served.
@@ -275,24 +277,32 @@ const (
 )
 
 type Invoice struct {
-	ID               int64   `db:"id" json:"id"`
-	InvoiceNumber    string  `db:"invoice_number" json:"invoice_number"`
-	UserID           int64   `db:"user_id" json:"user_id"`
-	DeploymentID     int64   `db:"deployment_id" json:"deployment_id"`
-	Description      string  `db:"description" json:"description"`
-	SubtotalIDR      int64   `db:"subtotal_idr" json:"subtotal_idr"`
-	DiscountIDR      int64   `db:"discount_idr" json:"discount_idr"`
-	AmountIDR        int64   `db:"amount_idr" json:"amount_idr"` // to pay, after the discount
-	VoucherID        *int64  `db:"voucher_id" json:"voucher_id"`
-	VoucherCode      *string `db:"voucher_code" json:"voucher_code"`
-	BillingCycle     string  `db:"billing_cycle" json:"billing_cycle"`
+	ID            int64  `db:"id" json:"id"`
+	InvoiceNumber string `db:"invoice_number" json:"invoice_number"`
+	UserID        int64  `db:"user_id" json:"user_id"`
+	DeploymentID  int64  `db:"deployment_id" json:"deployment_id"`
+	// RenewalOf is the order whose services get another term. Nil on orders.
+	RenewalOf    *int64  `db:"renewal_of" json:"renewal_of"`
+	Description  string  `db:"description" json:"description"`
+	SubtotalIDR  int64   `db:"subtotal_idr" json:"subtotal_idr"`
+	DiscountIDR  int64   `db:"discount_idr" json:"discount_idr"`
+	AmountIDR    int64   `db:"amount_idr" json:"amount_idr"` // to pay, after the discount
+	VoucherID    *int64  `db:"voucher_id" json:"voucher_id"`
+	VoucherCode  *string `db:"voucher_code" json:"voucher_code"`
+	BillingCycle string  `db:"billing_cycle" json:"billing_cycle"`
+	// The term this invoice pays for. Nil on orders that are not paid.
+	PeriodStart      *int64  `db:"period_start" json:"period_start"`
+	PeriodEnd        *int64  `db:"period_end" json:"period_end"`
 	Status           string  `db:"status" json:"status"`
 	PaymentProvider  string  `db:"payment_provider" json:"payment_provider"`
 	PaymentReference *string `db:"payment_reference" json:"payment_reference"`
 	PaymentURL       *string `db:"payment_url" json:"payment_url"`
-	PaidAt           *int64  `db:"paid_at" json:"paid_at"`
-	DueAt            int64   `db:"due_at" json:"due_at"`
-	CreatedAt        int64   `db:"created_at" json:"created_at"`
+	// PaymentExpiresAt is when PaymentURL stops working, nil for at DueAt.
+	PaymentExpiresAt *int64        `db:"payment_expires_at" json:"-"`
+	Notice           RenewalNotice `db:"renewal_notice" json:"-"`
+	PaidAt           *int64        `db:"paid_at" json:"paid_at"`
+	DueAt            int64         `db:"due_at" json:"due_at"`
+	CreatedAt        int64         `db:"created_at" json:"created_at"`
 }
 
 const (

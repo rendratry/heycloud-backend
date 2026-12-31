@@ -126,6 +126,8 @@ func (a *API) Routes() (http.Handler, error) {
 			r.Method(http.MethodPut, "/deployments/{id}/app", endpoint(a.updateApp))
 			post(r, "/deployments/{id}/redeploy", a.redeploy)
 			get(r, "/deployments/{id}/database", a.getDatabase)
+			post(r, "/deployments/{id}/renewal", a.renew(a.ownDeployment, false))
+			post(r, "/deployments/{id}/database/renewal", a.renew(a.ownDeployment, true))
 			r.Group(func(r chi.Router) {
 				// These cause DNS lookups.
 				r.Use(limit(30, time.Minute))
@@ -197,6 +199,8 @@ func (a *API) Routes() (http.Handler, error) {
 				get(deployments, "/deployments/{id}/logs", a.adminDeploymentLogs)
 				deployments.Method(http.MethodPut, "/deployments/{id}/node", endpoint(a.adminAssignNode))
 				post(deployments, "/deployments/{id}/provision", a.adminProvision)
+				post(deployments, "/deployments/{id}/renewal", a.renew(a.anyDeployment, false))
+				post(deployments, "/deployments/{id}/database/renewal", a.renew(a.anyDeployment, true))
 				for _, action := range []string{domain.ActionRestart, domain.ActionSuspend, domain.ActionUnsuspend} {
 					post(deployments, "/deployments/{id}/"+action, a.adminAction(action))
 				}
