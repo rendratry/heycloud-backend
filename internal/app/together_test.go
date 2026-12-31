@@ -180,3 +180,24 @@ func TestStandaloneDatabaseGrows(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// TestAccountChangesWithTheSecondStep keeps a client signed in who changes the
+// account, and asks for a code besides the password.
+func TestAccountChangesWithTheSecondStep(t *testing.T) {
+	e := newEnv(t)
+	client := e.client("budi@example.com")
+	client.turnOn("budi@example.com", oldPassword)
+	if got := client.want(403, "PUT", "/account/password", object{"current_password": oldPassword, "password": "baru-456789"}); got["code"] != "two_step_code_required" {
+		t.Fatalf("got %v", got)
+	}
+	client.want(204, "PUT", "/account/password", object{"current_password": oldPassword, "password": "baru-456789", "code": e.recoveryCode("budi@example.com")})
+	client.want(200, "GET", "/auth/me", nil)
+	client.want(204, "POST", "/account/sessions/end-others", nil)
+	client.want(200, "GET", "/auth/me", nil)
+	client.want(403, "POST", "/account/delete", object{"password": "baru-456789"})
+	client.want(204, "POST", "/account/delete", object{"password": "baru-456789", "code": e.recoveryCode("budi@example.com")})
+	var left int
+	if e.row(&left, "SELECT COUNT(*) FROM two_step_logins"); left != 0 {
+		t.Fatal("the second step of a deleted account must be gone")
+	}
+}

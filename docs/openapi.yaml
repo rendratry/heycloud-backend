@@ -6747,6 +6747,10 @@ components:
         password:
           type: string
           maxLength: 72
+        code:
+          type: string
+          maxLength: 40
+          description: A code of the second login step, or a recovery code. Only needed when the account uses two-step login.
       required:
       - email
       - password
@@ -6767,6 +6771,10 @@ components:
           type: string
           minLength: 8
           maxLength: 72
+        code:
+          type: string
+          maxLength: 40
+          description: A code of the second login step, or a recovery code. Only needed when the account uses two-step login.
       required:
       - current_password
       - password
@@ -6776,6 +6784,10 @@ components:
         password:
           type: string
           maxLength: 72
+        code:
+          type: string
+          maxLength: 40
+          description: A code of the second login step, or a recovery code. Only needed when the account uses two-step login.
       required:
       - password
     Language:

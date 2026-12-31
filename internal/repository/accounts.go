@@ -129,6 +129,7 @@ func (s *Store) EraseUser(ctx context.Context, u domain.User) error {
 	}
 	for _, query := range []string{
 		`DELETE FROM user_identities WHERE user_id = ?`,
+		`DELETE FROM two_step_logins WHERE user_id = ?`,
 		`DELETE FROM billing_profiles WHERE user_id = ?`,
 		`DELETE m FROM support_messages m JOIN support_tickets t ON t.id = m.ticket_id WHERE t.user_id = ?`,
 		`DELETE FROM support_tickets WHERE user_id = ?`,

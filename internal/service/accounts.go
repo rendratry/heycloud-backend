@@ -28,6 +28,7 @@ const (
 
 // Accounts is what clients change about their own account.
 type Accounts struct {
+	TwoStep     *TwoStep
 	Auth        *Auth
 	Mail        *Mail
 	Deployments *Deployments
@@ -64,6 +65,8 @@ type EmailChoicesInput struct {
 type ChangeEmailInput struct {
 	Email    string `json:"email" validate:"required,email,max=190"`
 	Password string `json:"password" validate:"required,max=72"`
+	// Code is of the second login step. Only accounts that use it need one.
+	Code string `json:"code" validate:"max=40"`
 }
 
 type ConfirmEmailInput struct {
@@ -73,10 +76,14 @@ type ConfirmEmailInput struct {
 type ChangePasswordInput struct {
 	Current  string `json:"current_password" validate:"required,max=72"`
 	Password string `json:"password" validate:"required,min=8,max=72"`
+	// Code is of the second login step. Only accounts that use it need one.
+	Code string `json:"code" validate:"max=40"`
 }
 
 type PasswordInput struct {
 	Password string `json:"password" validate:"required,max=72"`
+	// Code is of the second login step. Only accounts that use it need one.
+	Code string `json:"code" validate:"max=40"`
 }
 
 func (s *Accounts) store() *repository.Store { return s.Auth.Store }
@@ -96,7 +103,15 @@ func (s *Accounts) Get(ctx context.Context, id int64) (a Account, err error) {
 	return a, err
 }
 
-// checkPassword guards changes that could lock the owner out of the account.
+// confirm guards changes that could lock the owner out of the account. It takes
+// the code last, because each one works only once.
+func (s *Accounts) confirm(ctx context.Context, u domain.User, password, code string) error {
+	if err := checkPassword(u, password); err != nil {
+		return err
+	}
+	return s.TwoStep.Confirm(ctx, u, code)
+}
+
 func checkPassword(u domain.User, password string) error {
 	if u.PasswordHash == "" {
 		return domain.E(domain.KindConflict, "no_password", "choose a password first")
@@ -176,7 +191,7 @@ func (s *Accounts) SaveEmailChoices(ctx context.Context, userID int64, in EmailC
 
 // ChangePassword ends every session, so the caller has to open a new one.
 func (s *Accounts) ChangePassword(ctx context.Context, u domain.User, in ChangePasswordInput) error {
-	if err := checkPassword(u, in.Current); err != nil {
+	if err := s.confirm(ctx, u, in.Current, in.Code); err != nil {
 		return err
 	}
 	hash, err := hashPassword(in.Password)
@@ -215,7 +230,7 @@ func (s *Accounts) RequestEmail(ctx context.Context, u domain.User, in ChangeEma
 	if !s.Mail.Enabled() {
 		return domain.E(domain.KindUnavailable, "email_unavailable", "emails are not configured")
 	}
-	if err := checkPassword(u, in.Password); err != nil {
+	if err := s.confirm(ctx, u, in.Password, in.Code); err != nil {
 		return err
 	}
 	to := normalizeEmail(in.Email)
@@ -294,7 +309,7 @@ func (s *Accounts) ConfirmEmail(ctx context.Context, in ConfirmEmailInput) error
 
 // ConnectGoogle links the Google account that the client just proved to own.
 func (s *Accounts) ConnectGoogle(ctx context.Context, u domain.User, p GoogleProfile, in PasswordInput) error {
-	if err := checkPassword(u, in.Password); err != nil {
+	if err := s.confirm(ctx, u, in.Password, in.Code); err != nil {
 		return err
 	}
 	err := s.store().InTx(ctx, func(tx *repository.Store) error { return tx.LinkGoogle(ctx, u.ID, p.Subject) })
@@ -306,7 +321,7 @@ func (s *Accounts) ConnectGoogle(ctx context.Context, u domain.User, p GooglePro
 
 // DisconnectGoogle needs a password, or nothing would be left to sign in with.
 func (s *Accounts) DisconnectGoogle(ctx context.Context, u domain.User, in PasswordInput) error {
-	if err := checkPassword(u, in.Password); err != nil {
+	if err := s.confirm(ctx, u, in.Password, in.Code); err != nil {
 		return err
 	}
 	return s.store().UnlinkGoogle(ctx, u.ID)
@@ -314,7 +329,7 @@ func (s *Accounts) DisconnectGoogle(ctx context.Context, u domain.User, in Passw
 
 // Delete erases a client who has no services and owes nothing.
 func (s *Accounts) Delete(ctx context.Context, u domain.User, in PasswordInput) error {
-	if err := checkPassword(u, in.Password); err != nil {
+	if err := s.confirm(ctx, u, in.Password, in.Code); err != nil {
 		return err
 	}
 	err := s.store().InTx(ctx, func(tx *repository.Store) error {

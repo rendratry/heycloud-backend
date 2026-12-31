@@ -99,7 +99,12 @@ func (a *API) renewSession(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return a.openSession(w, u)
+	token, err := a.Auth.RenewSession(r.Context(), u)
+	if err != nil {
+		return err
+	}
+	a.setSessionCookie(w, token)
+	return nil
 }
 
 func (a *API) changePassword(w http.ResponseWriter, r *http.Request) error {
