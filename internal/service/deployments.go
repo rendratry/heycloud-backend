@@ -36,6 +36,8 @@ type job struct {
 	action string
 	// unpaid suspends for a missed renewal, or resumes after it was paid.
 	unpaid bool
+	// miningCase suspends because of this case, decided by a member of staff.
+	miningCase, decidedBy int64
 }
 
 // Deployments owns the state machine and the worker pool. Queued work lives in
@@ -46,6 +48,7 @@ type Deployments struct {
 	Nodes    *Nodes
 	Executor orchestrator.NodeExecutor
 	Uploads  *Uploads
+	Mail     *Mail
 	// DNS is nil when records are made by hand.
 	DNS *dns.Cloudflare
 	// Resolver is nil when custom domains are simulated: they connect at once.
@@ -543,6 +546,10 @@ func (s *Deployments) act(parent context.Context, j job) {
 		if err != nil || !wanted {
 			return
 		}
+	} else if j.miningCase != 0 {
+		if !runs(d) {
+			return
+		}
 	} else if d.Status != requiredStatus[j.action] {
 		return
 	}
@@ -557,13 +564,18 @@ func (s *Deployments) act(parent context.Context, j job) {
 	}
 }
 
+// runs reports whether the client's containers are up. After a failed
+// deployment the previous version still is.
+func runs(d domain.Deployment) bool {
+	return d.Status == domain.StatusActive || d.Status == domain.StatusFailed && d.DeployedAt != nil
+}
+
 // unpaidActionStands checks again, because the client may have paid while the
 // job waited.
 func (s *Deployments) unpaidActionStands(ctx context.Context, d domain.Deployment, action string) (bool, error) {
 	cutOff, err := s.Store.IsCutOff(ctx, d.ID)
 	if action == domain.ActionSuspend {
-		running := d.Status == domain.StatusActive || d.Status == domain.StatusFailed && d.DeployedAt != nil
-		return cutOff && running, err
+		return cutOff && runs(d), err
 	}
 	return !cutOff && d.Status == domain.StatusSuspended && d.SuspendedUnpaid, err
 }
@@ -594,10 +606,13 @@ func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, j job)
 		if err := s.Executor.Suspend(ctx, target, site, log); err != nil {
 			return err
 		}
-		if err := s.Store.Suspend(ctx, d.ID, d.Status, j.unpaid); err != nil {
+		if err := s.saveSuspension(ctx, d, j); err != nil {
 			return err
 		}
 		message := "Layanan ditangguhkan"
+		if j.miningCase != 0 {
+			message = "Layanan ditangguhkan karena terdeteksi menambang kripto, yang dilarang di Hey Cloud. Hubungi kami lewat tiket bantuan."
+		}
 		if j.unpaid {
 			message = "Layanan ditangguhkan karena perpanjangannya belum dibayar. Data tetap tersimpan."
 		}
@@ -615,6 +630,18 @@ func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, j job)
 		s.addQueuedDatabase(ctx, d.ID)
 	}
 	return nil
+}
+
+func (s *Deployments) saveSuspension(ctx context.Context, d domain.Deployment, j job) error {
+	return s.Store.InTx(ctx, func(tx *repository.Store) error {
+		if err := tx.Suspend(ctx, d.ID, d.Status, j.unpaid, j.miningCase != 0); err != nil || j.miningCase == 0 {
+			return err
+		}
+		if _, err := tx.ResolveMiningCase(ctx, j.miningCase, domain.MiningSuspended, j.decidedBy); err != nil {
+			return err
+		}
+		return s.Mail.suspendedForMining(ctx, tx, d)
+	})
 }
 
 func (s *Deployments) target(ctx context.Context, nodeID int64) (domain.Node, orchestrator.Target, error) {

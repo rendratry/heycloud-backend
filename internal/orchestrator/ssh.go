@@ -366,6 +366,7 @@ var clientErrors = map[int]string{
 	22: "Aplikasi gagal dibangun. Periksa log di atas.",
 	23: "Aplikasi tidak membuka port yang diatur. Periksa port dan log aplikasi di atas.",
 	24: "Image Docker tidak bisa diunduh. Periksa namanya dan pastikan image-nya publik.",
+	25: "Kode ini berisi penambang kripto (mining), yang dilarang di Hey Cloud. Kalau ini keliru, hubungi kami lewat tiket bantuan.",
 }
 
 // explain turns the exit codes of node.sh into advice for clients who bring

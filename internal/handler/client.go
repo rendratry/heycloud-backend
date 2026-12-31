@@ -218,6 +218,8 @@ type deploymentView struct {
 	Database *databaseView `json:"database"`
 	// SuspendedUnpaid means that paying the renewal brings the service back.
 	SuspendedUnpaid bool `json:"suspended_unpaid"`
+	// SuspendedMining means that only staff can bring the service back.
+	SuspendedMining bool `json:"suspended_mining"`
 	// Renewal is nil until the service has been delivered.
 	Renewal    *renewalView `json:"renewal"`
 	DeployedAt *int64       `json:"deployed_at"`
@@ -328,7 +330,8 @@ func (a *API) views(ctx context.Context, rows []repository.DeploymentRow) ([]dep
 func (a *API) view(d repository.DeploymentRow) deploymentView {
 	v := deploymentView{ID: d.ID, PackageID: d.PackageID, PackageName: d.PackageName, SiteName: d.SiteName, Subdomain: d.Subdomain,
 		CustomDomain: d.CustomDomain, TemplateType: d.TemplateType, TemplateID: d.TemplateID, TemplateName: d.TemplateName, RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort,
-		Status: d.Status, SSLStatus: d.SSLStatus, SuspendedUnpaid: d.Status == domain.StatusSuspended && d.SuspendedUnpaid, DNSRecords: []dnsRecord{}, DeployedAt: d.DeployedAt, ExpiresAt: d.ExpiresAt,
+		Status: d.Status, SSLStatus: d.SSLStatus, SuspendedUnpaid: d.Status == domain.StatusSuspended && d.SuspendedUnpaid,
+		SuspendedMining: d.Status == domain.StatusSuspended && d.SuspendedMining, DNSRecords: []dnsRecord{}, DeployedAt: d.DeployedAt, ExpiresAt: d.ExpiresAt,
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 	if hosts := service.Hosts(d.Deployment, a.Config.SitesDomain); len(hosts) > 0 && d.DeployedAt != nil {
 		live := "https://" + hosts[0]
@@ -512,6 +515,9 @@ func (a *API) renew(find func(*http.Request) (repository.DeploymentRow, error), 
 		d, err := find(r)
 		if err != nil {
 			return err
+		}
+		if d.SuspendedMining {
+			return domain.E(domain.KindConflict, "suspended_mining", "a payment would not bring this service back")
 		}
 		order := d.InvoiceID
 		if database {

@@ -321,7 +321,9 @@ func (s *Alerts) notify(ctx context.Context, tx *repository.Store, m mail.Messag
 	if err != nil {
 		return err
 	}
-	m.Button = &mail.Button{Label: "Buka monitoring", URL: s.Mail.Link("/admin/monitoring")}
+	if m.Button == nil {
+		m.Button = &mail.Button{Label: "Buka monitoring", URL: s.Mail.Link("/admin/monitoring")}
+	}
 	for _, address := range to {
 		if err := s.Mail.Queue(ctx, tx, Email{To: address, ValidFor: alertValidity, Message: m}); err != nil {
 			return err

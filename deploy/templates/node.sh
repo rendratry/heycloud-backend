@@ -2,7 +2,7 @@
 # "prepare" turns a fresh server into a node. Everything else needs Docker with
 # the compose plugin, and write access to /opt/heycloud.
 #
-# Exit codes 20 to 24 are problems the client can solve, and 30 to 33 problems
+# Exit codes 20 to 25 are problems the client can solve, and 30 to 33 problems
 # the superadmin can solve. ssh.go and setup.go explain them.
 set -eu
 
@@ -246,6 +246,11 @@ clone() { # <git url> <target folder in $DIR>
   shown docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GIT_TERMINAL_PROMPT=0 -v "$DIR:/out" \
     alpine/git clone --quiet --depth 1 -- "$1" "/out/$2" || exit 21
   rm -rf "$DIR/$2/.git"
+  # The same words that refuse a ZIP. guard.sh finds what this cannot see.
+  if grep -rIlqiE 'stratum\+(tcp|ssl)://|xmrig|coinhive' "$DIR/$2"; then
+    rm -rf "$DIR/$2"
+    exit 25
+  fi
 }
 
 # Builds run the client's code, so every build gets a BuildKit of its own. The
@@ -477,6 +482,26 @@ case $CMD in
       echo "docker=$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
     fi
     if [ "$(docker inspect -f '{{.State.Running}}' "$CADDY" 2>/dev/null)" = true ]; then echo "caddy=1"; fi
+    ;;
+  guard) # looks for miners and blocks mining pools, see guard.sh
+    (
+      PATH=$PATH:/usr/sbin:/sbin
+      SUDO=
+      [ "$(id -u)" = 0 ] || SUDO="sudo -n"
+      cd "$ROOT/guard"
+      exec 9>.lock
+      flock -w 60 9
+      if ! installed nft; then
+        if installed apt-get; then
+          apt="$SUDO env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -q -o DPkg::Lock::Timeout=60"
+          { quiet $apt update && quiet $apt install -y nftables; } || true
+        else
+          quiet $SUDO dnf -y install nftables || true
+        fi
+      fi
+      docker ps --no-trunc --filter name=^hc-site- --format '{{.ID}} {{.Names}}' >containers
+      $SUDO sh ./guard.sh
+    ) </dev/null
     ;;
   unpack) # <id>, reads the project as a .tar.gz from stdin
     rm -rf "$DIR/src"

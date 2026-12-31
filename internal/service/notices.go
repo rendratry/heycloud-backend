@@ -104,6 +104,23 @@ func (m *Mail) renewalDue(ctx context.Context, tx *repository.Store, inv reposit
 	return m.Queue(ctx, tx, Email{To: inv.UserEmail, Key: fmt.Sprintf("renewal:%d:%d", inv.ID, notice), Message: message})
 }
 
+func (m *Mail) suspendedForMining(ctx context.Context, tx *repository.Store, d domain.Deployment) error {
+	if !m.Enabled() {
+		return nil
+	}
+	u, err := tx.UserByID(ctx, d.UserID)
+	if err != nil {
+		return err
+	}
+	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{
+		Subject: "Layanan " + d.SiteName + " ditangguhkan", Greeting: u.Name,
+		Lines: []string{"Kami menangguhkan layanan ini karena terdeteksi menambang kripto (mining). Menambang kripto dilarang di Hey Cloud, karena memperlambat layanan pelanggan lain di server yang sama.",
+			"Data Anda tetap tersimpan. Aplikasi yang diretas juga bisa dipakai menambang tanpa sepengetahuan pemiliknya. Kalau itu yang terjadi, atau menurut Anda ini keliru, balas lewat tiket bantuan supaya kami periksa bersama."},
+		Button: &mail.Button{Label: "Buat tiket bantuan", URL: m.Link("/dashboard/support/new")},
+		Notes:  []string{"Membayar tagihan tidak mengaktifkan layanan ini lagi. Tim kami yang mengaktifkannya setelah masalahnya selesai."},
+	}})
+}
+
 func (m *Mail) ticketAnswered(ctx context.Context, tx *repository.Store, t domain.Ticket, answer domain.TicketMessage) error {
 	if !m.Enabled() {
 		return nil
