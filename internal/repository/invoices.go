@@ -35,9 +35,9 @@ func (s *Store) NextInvoiceNumber(ctx context.Context, year int) (string, error)
 func (s *Store) CreateInvoice(ctx context.Context, i *domain.Invoice) (err error) {
 	i.CreatedAt = Now()
 	i.ID, err = s.insert(ctx, `INSERT INTO invoices
-		(invoice_number, user_id, deployment_id, renewal_of, description, description_en, subtotal_idr, discount_idr, amount_idr, voucher_id, voucher_code,
+		(invoice_number, user_id, deployment_id, renewal_of, upgrade_of, description, description_en, subtotal_idr, discount_idr, amount_idr, voucher_id, voucher_code,
 		 billing_cycle, period_start, period_end, renewal_notice, status, payment_provider, due_at, created_at)
-		VALUES (:invoice_number, :user_id, :deployment_id, :renewal_of, :description, :description_en, :subtotal_idr, :discount_idr, :amount_idr, :voucher_id, :voucher_code,
+		VALUES (:invoice_number, :user_id, :deployment_id, :renewal_of, :upgrade_of, :description, :description_en, :subtotal_idr, :discount_idr, :amount_idr, :voucher_id, :voucher_code,
 		 :billing_cycle, :period_start, :period_end, :renewal_notice, :status, :payment_provider, :due_at, :created_at)`, i)
 	return err
 }
@@ -68,7 +68,7 @@ func (s *Store) InvoiceRows(ctx context.Context, f InvoiceFilter) ([]InvoiceRow,
 	}
 	if f.DeploymentID != 0 {
 		// A bundle's invoices name one deployment but pay for all of them.
-		where += " AND (i.deployment_id = ? OR COALESCE(i.renewal_of, i.id) = (SELECT x.invoice_id FROM deployments x WHERE x.id = ?))"
+		where += " AND (i.deployment_id = ? OR " + orderOf + " = (SELECT x.invoice_id FROM deployments x WHERE x.id = ?))"
 		args = append(args, f.DeploymentID, f.DeploymentID)
 	}
 	if f.VoucherID != 0 {
@@ -118,7 +118,8 @@ func (s *Store) OverdueInvoices(ctx context.Context, ordersBefore, renewalsBefor
 		ORDER BY due_at LIMIT 100`, ordersBefore, renewalsBefore)
 }
 
-// CountUnpaidOrders leaves renewals out: they are not the client's own doing.
+// CountUnpaidOrders leaves out renewals, which are not the client's own doing,
+// and upgrades, of which a service has one at a time.
 func (s *Store) CountUnpaidOrders(ctx context.Context, userID int64) (n int, err error) {
-	return n, s.get(ctx, &n, `SELECT COUNT(*) FROM invoices WHERE user_id = ? AND status = 'unpaid' AND renewal_of IS NULL`, userID)
+	return n, s.get(ctx, &n, `SELECT COUNT(*) FROM invoices WHERE user_id = ? AND status = 'unpaid' AND renewal_of IS NULL AND upgrade_of IS NULL`, userID)
 }

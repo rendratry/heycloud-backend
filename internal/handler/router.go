@@ -151,6 +151,14 @@ func (a *API) Routes() (http.Handler, error) {
 			get(r, "/deployments/{id}/database", a.getDatabase)
 			post(r, "/deployments/{id}/renewal", a.renew(a.ownDeployment, false))
 			post(r, "/deployments/{id}/database/renewal", a.renew(a.ownDeployment, true))
+			get(r, "/deployments/{id}/upgrade", a.upgrades(false))
+			get(r, "/deployments/{id}/database/upgrade", a.upgrades(true))
+			r.Group(func(r chi.Router) {
+				// Each of these can create an invoice and an email.
+				r.Use(limit(20, time.Minute))
+				post(r, "/deployments/{id}/upgrade", a.upgrade(false))
+				post(r, "/deployments/{id}/database/upgrade", a.upgrade(true))
+			})
 			get(r, "/deployments/{id}/backups", a.listBackups)
 			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/deployments/{id}/restore", endpoint(a.restoreDatabase))
 			r.Group(func(r chi.Router) {

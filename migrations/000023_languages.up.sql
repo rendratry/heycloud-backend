@@ -6,3 +6,4 @@ ALTER TABLE packages
     ADD COLUMN name_en VARCHAR(120) NOT NULL DEFAULT '' AFTER name,
     ADD COLUMN description_en VARCHAR(500) NOT NULL DEFAULT '' AFTER description;
 ALTER TABLE invoices ADD COLUMN description_en VARCHAR(255) NOT NULL DEFAULT '' AFTER description;
+ALTER TABLE order_items ADD COLUMN name_en VARCHAR(255) NOT NULL DEFAULT '' AFTER name;

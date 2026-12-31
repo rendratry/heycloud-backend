@@ -192,7 +192,7 @@ func price(pkg domain.Package, cycle string) int64 {
 }
 
 func orderLine(pkg domain.Package, cycle string) domain.OrderLine {
-	return domain.OrderLine{Product: pkg.Product, Name: pkg.Name, NameEN: pkg.NameEN, PriceIDR: price(pkg, cycle)}
+	return domain.OrderLine{PackageID: pkg.ID, Product: pkg.Product, Name: pkg.Name, NameEN: pkg.NameEN, PriceIDR: price(pkg, cycle)}
 }
 
 func (b *Billing) checkOpenOrders(ctx context.Context, userID int64) error {
@@ -265,6 +265,19 @@ func newInvoice(userID int64, cycle string, lines []domain.OrderLine) *domain.In
 	return inv
 }
 
+// saveOrder saves the invoice of a new order and what it contains.
+func (b *Billing) saveOrder(ctx context.Context, tx *repository.Store, inv *domain.Invoice, lines []domain.OrderLine) error {
+	if err := b.saveInvoice(ctx, tx, inv); err != nil {
+		return err
+	}
+	for _, l := range lines {
+		if err := tx.CreateOrderItem(ctx, domain.OrderItem{InvoiceID: inv.ID, Product: l.Product, PackageID: &l.PackageID, Name: l.Name, NameEN: l.NameEN, PriceIDR: l.PriceIDR}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (b *Billing) saveInvoice(ctx context.Context, tx *repository.Store, inv *domain.Invoice) (err error) {
 	inv.PaymentProvider = b.Gateway.Name()
 	if inv.InvoiceNumber, err = tx.NextInvoiceNumber(ctx, time.Now().In(wib).Year()); err != nil {
@@ -312,7 +325,7 @@ func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (
 			placed.DeploymentIDs = append(placed.DeploymentIDs, d.ID)
 		}
 		inv.DeploymentID = placed.DeploymentIDs[0]
-		if err := b.saveInvoice(ctx, tx, inv); err != nil {
+		if err := b.saveOrder(ctx, tx, inv, o.lines); err != nil {
 			return err
 		}
 		for _, id := range placed.DeploymentIDs {
@@ -378,7 +391,7 @@ func (b *Billing) AddDatabase(ctx context.Context, d domain.Deployment, in Datab
 		if err := redeemVoucher(ctx, tx, inv, in.VoucherCode, lines); err != nil {
 			return err
 		}
-		if err := b.saveInvoice(ctx, tx, inv); err != nil {
+		if err := b.saveOrder(ctx, tx, inv, lines); err != nil {
 			return err
 		}
 		db.DeploymentID, db.InvoiceID = d.ID, inv.ID
@@ -504,6 +517,9 @@ func (b *Billing) settleIn(ctx context.Context, tx *repository.Store, inv domain
 	expires := addMonths(now.In(wib), months).UnixMilli()
 	if inv.RenewalOf != nil {
 		return nil, b.settleRenewal(ctx, tx, inv, provider, reference, months)
+	}
+	if inv.UpgradeOf != nil {
+		return b.settleUpgrade(ctx, tx, inv, provider, reference)
 	}
 	var queued []int64
 	first, err := tx.MarkInvoicePaid(ctx, inv.ID, provider, reference, now.UnixMilli())

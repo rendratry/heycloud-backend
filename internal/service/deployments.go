@@ -331,18 +331,27 @@ func (s *Deployments) provision(parent context.Context, j job) {
 		s.settleFailure(parent, j, node, err)
 		return
 	}
-	s.addQueuedDatabase(parent, j.id)
+	s.deployChanges(parent, j.id)
 }
 
-// addQueuedDatabase deploys again when a database was paid for while the
-// backend was busy or suspended.
-func (s *Deployments) addQueuedDatabase(ctx context.Context, id int64) {
-	db, err := s.Store.DatabaseOf(ctx, id)
-	if err == nil && db.Status == domain.DatabaseQueued {
+// deployChanges deploys again when a database or an upgrade was paid for while
+// the service was busy or suspended.
+func (s *Deployments) deployChanges(ctx context.Context, id int64) {
+	d, err := s.Store.DeploymentByID(ctx, id)
+	if err == nil && d.Status != domain.StatusActive {
+		return
+	}
+	due := d.ResizedFrom != nil
+	if err == nil && !due {
+		var db repository.DatabaseRow
+		db, err = s.Store.DatabaseOf(ctx, id)
+		due = db.Status == domain.DatabaseQueued
+	}
+	if err == nil && due {
 		err = s.Provision(ctx, id)
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		slog.Error("cannot add the queued database", "deployment_id", id, "error", err)
+		slog.Error("cannot deploy what was paid for", "deployment_id", id, "error", err)
 	}
 }
 
@@ -363,6 +372,11 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 		})
 		if err != nil {
 			return nil, err
+		}
+	}
+	if d.ResizedFrom != nil {
+		if d, err = s.makeRoom(ctx, d, pkg); err != nil {
+			return d.NodeID, err
 		}
 	}
 	node, target, err := s.target(ctx, *d.NodeID)
@@ -442,6 +456,11 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 	}
 	if err := s.Store.MarkDeployed(ctx, id, ssl); err != nil {
 		return d.NodeID, err
+	}
+	if d.ResizedFrom != nil {
+		if err := s.sizeDeployed(ctx, d, db, log); err != nil {
+			return d.NodeID, err
+		}
 	}
 	if err := s.Store.HostsPublished(ctx, d); err != nil {
 		slog.Error("cannot save the published hostnames", "deployment_id", id, "error", err)
@@ -612,7 +631,7 @@ func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, j job)
 		log(domain.LevelInfo, "Layanan aktif kembali", true)
 		// Its database may have been made read-only before it was suspended.
 		s.recheckDatabases()
-		s.addQueuedDatabase(ctx, d.ID)
+		s.deployChanges(ctx, d.ID)
 	}
 	return nil
 }

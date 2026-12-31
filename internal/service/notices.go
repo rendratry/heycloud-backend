@@ -26,14 +26,20 @@ func (m *Mail) orderPlaced(ctx context.Context, tx *repository.Store, inv domain
 		return err
 	}
 	l := format.Language(u.Language)
+	line, note := l.Pick("Pesanan Anda sudah kami terima. Layanan mulai disiapkan otomatis begitu pembayaran masuk.", "We have received your order. Setup starts automatically as soon as your payment arrives."),
+		l.Pick("Pesanan yang tidak dibayar sampai batas waktu akan dibatalkan otomatis.", "Orders that are not paid in time are cancelled automatically.")
+	if inv.UpgradeOf != nil {
+		line = l.Pick("Tagihan upgrade Anda sudah siap. Paket baru dipasang otomatis begitu pembayaran masuk.", "Your upgrade invoice is ready. The new package is applied automatically as soon as your payment arrives.")
+		note = l.Pick("Kalau tidak dibayar sampai batas waktu, upgrade dibatalkan otomatis dan layanan Anda tetap berjalan dengan paket sekarang.", "If it is not paid in time, the upgrade is cancelled automatically and your service keeps running on its current package.")
+	}
 	return m.Queue(ctx, tx, Email{To: u.Email, Key: fmt.Sprintf("order-placed:%d", inv.ID),
 		ValidFor: time.Until(time.UnixMilli(inv.DueAt)), Message: mail.Message{Language: l,
 			Subject: l.Pick("Tagihan "+inv.InvoiceNumber+" menunggu pembayaran", "Invoice "+inv.InvoiceNumber+" is waiting for payment"), Greeting: u.Name,
-			Lines: []string{l.Pick("Pesanan Anda sudah kami terima. Layanan mulai disiapkan otomatis begitu pembayaran masuk.", "We have received your order. Setup starts automatically as soon as your payment arrives.")},
+			Lines: []string{line},
 			Facts: []mail.Fact{{Label: l.Pick("Nomor tagihan", "Invoice number"), Value: inv.InvoiceNumber}, {Label: l.Pick("Pesanan", "Order"), Value: l.Pick(inv.Description, inv.DescriptionEN)},
 				{Label: "Total", Value: l.Rupiah(inv.AmountIDR)}, {Label: l.Pick("Bayar sebelum", "Pay before"), Value: l.DateTime(inv.DueAt)}},
 			Button: &mail.Button{Label: l.Pick("Lihat dan bayar tagihan", "View and pay invoice"), URL: m.Link(invoicePath(inv))},
-			Notes:  []string{l.Pick("Pesanan yang tidak dibayar sampai batas waktu akan dibatalkan otomatis.", "Orders that are not paid in time are cancelled automatically.")},
+			Notes:  []string{note},
 		}})
 }
 
@@ -59,6 +65,12 @@ func (m *Mail) paymentReceived(ctx context.Context, tx *repository.Store, inv do
 		message.Facts = append(message.Facts, mail.Fact{Label: l.Pick("Masa layanan", "Term"), Value: l.Date(*inv.PeriodStart) + l.Pick(" sampai ", " to ") + l.Date(*inv.PeriodEnd)})
 	}
 	switch {
+	case inv.UpgradeOf != nil && !tooLate:
+		message.Lines = []string{l.Pick("Terima kasih, pembayaran upgrade Anda sudah kami terima. Paket baru sedang dipasang, dan layanan bisa terputus sebentar.", "Thank you, we have received your upgrade payment. The new package is being applied, and the service may be interrupted briefly.")}
+	case inv.UpgradeOf != nil:
+		message.Lines = []string{l.Pick("Pembayaran Anda sudah kami terima, tetapi upgrade ini sudah tidak berlaku karena paket atau masa aktif layanannya berubah. Layanan Anda tetap berjalan dengan paket sekarang.", "We have received your payment, but this upgrade is no longer valid because the package or term of the service changed. Your service keeps running on its current package."),
+			l.Pick("Hubungi kami lewat tiket bantuan, supaya kami bisa mengembalikan dana Anda.", "Please open a support ticket, so that we can refund you.")}
+		message.Button = &mail.Button{Label: l.Pick("Buat tiket bantuan", "Open a support ticket"), URL: m.Link("/dashboard/support/new")}
 	case inv.RenewalOf != nil && !tooLate:
 		message.Lines = []string{l.Pick("Terima kasih, pembayaran perpanjangan Anda sudah kami terima. Kalau layanannya sempat ditangguhkan, layanan aktif lagi otomatis dalam beberapa menit.", "Thank you, we have received your renewal payment. If the service was suspended, it comes back automatically within a few minutes.")}
 	case provider == "voucher":

@@ -42,10 +42,11 @@ type Voucher struct {
 
 // OrderLine is one package on an invoice.
 type OrderLine struct {
-	Product  string
-	Name     string
-	NameEN   string `json:"-"`
-	PriceIDR int64
+	Product   string
+	Name      string
+	NameEN    string `json:"-"`
+	PriceIDR  int64
+	PackageID int64
 }
 
 // Discount returns how much the voucher takes off the lines at time now, or

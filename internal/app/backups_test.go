@@ -171,7 +171,7 @@ func TestRestoreInPlace(t *testing.T) {
 
 	restore := func() {
 		t.Helper()
-		if d := b.client.want(202, "POST", b.path+"/restore", object{"backup_id": monday}); d["status"] != "queued" {
+		if d := b.client.want(202, "POST", b.path+"/restore", object{"backup_id": monday}); d["status"] != "queued" && d["status"] != "provisioning" {
 			t.Fatalf("unexpected deployment %v", d)
 		}
 	}

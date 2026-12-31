@@ -1389,6 +1389,164 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/upgrade:
+    get:
+      tags:
+      - Client
+      summary: List the bigger packages for a service
+      operationId: getApiV1DeploymentsByidUpgrade
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Upgrades'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Get or create the invoice that upgrades a service
+      operationId: postApiV1DeploymentsByidUpgrade
+      description: >-
+        Charges the price difference for the rest of the term. The package changes once the invoice is paid. Asking for
+        another package closes the open invoice. Errors: invalid_state, renewal_first, part_of_bundle,
+        upgrade_unavailable, not_an_upgrade, upgrade_no_room.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                package_id:
+                  type: integer
+                  format: int64
+              required:
+              - package_id
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/database/upgrade:
+    get:
+      tags:
+      - Client
+      summary: List the bigger packages for a database
+      operationId: getApiV1DeploymentsByidDatabaseUpgrade
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Upgrades'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Get or create the invoice that upgrades a database
+      operationId: postApiV1DeploymentsByidDatabaseUpgrade
+      description: >-
+        Charges the price difference for the rest of the term. The package changes once the invoice is paid. Asking for
+        another package closes the open invoice. Errors: invalid_state, renewal_first, part_of_bundle,
+        upgrade_unavailable, not_an_upgrade, upgrade_no_room.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                package_id:
+                  type: integer
+                  format: int64
+              required:
+              - package_id
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/renewal:
     post:
       tags:
@@ -5634,6 +5792,83 @@ components:
       - billing_cycle
       - invoice_id
       - cut_off_at
+    Upgrades:
+      type: object
+      properties:
+        package_name:
+          type: string
+        price_idr:
+          type: integer
+          format: int64
+          description: What the client pays per term for the current package.
+        renewal_idr:
+          type: integer
+          format: int64
+          description: What the whole order costs per term now. An order can hold a backend and its database.
+        billing_cycle:
+          type: string
+          enum:
+          - monthly
+          - yearly
+        expires_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        days_left:
+          type: integer
+        blocked:
+          type: string
+          description: Why nothing can be upgraded now. Empty when it can.
+          enum:
+          - ''
+          - invalid_state
+          - renewal_first
+          - part_of_bundle
+          - upgrade_unavailable
+        options:
+          type: array
+          items:
+            type: object
+            properties:
+              package_id:
+                type: integer
+                format: int64
+              name:
+                type: string
+              price_idr:
+                type: integer
+                format: int64
+                description: What every later term costs.
+              amount_idr:
+                type: integer
+                format: int64
+                description: What the rest of the current term costs, to pay now.
+              has_room:
+                type: boolean
+                description: False when no server can take it at the moment.
+            required:
+            - package_id
+            - name
+            - price_idr
+            - amount_idr
+            - has_room
+        invoice:
+          description: The unpaid upgrade, if there is one.
+          anyOf:
+          - $ref: '#/components/schemas/Invoice'
+          - type: 'null'
+      required:
+      - package_name
+      - price_idr
+      - renewal_idr
+      - billing_cycle
+      - expires_at
+      - days_left
+      - blocked
+      - options
+      - invoice
     Database:
       type: object
       properties:
@@ -6035,6 +6270,12 @@ components:
           - 'null'
           format: int64
           description: The order that this invoice renews. Null on orders. A renewal can still be paid after due_at.
+        upgrade_of:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The order whose services get a bigger package. Null on orders and renewals.
         description:
           type: string
           description: What was bought, such as Backend Kecil + Database Kecil.
@@ -6118,6 +6359,7 @@ components:
       - user_id
       - deployment_id
       - renewal_of
+      - upgrade_of
       - period_start
       - period_end
       - description
