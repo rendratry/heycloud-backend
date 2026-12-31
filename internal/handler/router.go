@@ -28,6 +28,7 @@ type API struct {
 	Templates   *service.Templates
 	Vouchers    *service.Vouchers
 	Monitoring  *service.Monitoring
+	Analytics   *service.Analytics
 	Registrar   registrar.Registrar
 	// Mock is set only while the mock payment gateway is in use.
 	Mock *payment.MockGateway
@@ -119,6 +120,10 @@ func (a *API) Routes() (http.Handler, error) {
 			r.Route("/admin", func(r chi.Router) {
 				r.Use(requireSuperadmin)
 				get(r, "/overview", a.adminOverview)
+				get(r, "/analytics", a.adminAnalytics)
+
+				get(r, "/customers", a.adminListCustomers)
+				get(r, "/customers/{id}", a.adminGetCustomer)
 
 				get(r, "/nodes", a.adminListNodes)
 				post(r, "/nodes", a.adminCreateNode)
