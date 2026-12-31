@@ -460,9 +460,25 @@ Every 5 minutes the API checks each node for services that mine cryptocurrency, 
 - **Before a deployment** known miners are refused by image or repository name, pool addresses in environment variables, and words in the code from Git (ZIP uploads have their own checks).
 - **After a suspension for mining** a payment does not bring the service back. Only staff does. The client gets an email with the reason.
 - **On the node** `deploy/templates/guard.sh` runs as root. Existing nodes need nothing: the first check installs nftables. The console shows nodes where the check fails.
-- **Limits.** A miner that is packed or unknown, reaches an unknown pool over port 443 and stays under 85% of its CPU is not noticed. The rules return at most 5 minutes after a server restarts. The CPU limit of the package is what bounds the damage in every case.
+- **Limits.** A miner that is packed or unknown, reaches an unknown pool over port 443 and stays under 85% of its CPU is not noticed. The rules return before Docker starts when a server restarts, on servers with systemd, and otherwise at most 5 minutes later. The CPU limit of the package is what bounds the damage in every case.
 
 With simulated nodes, a service whose address starts with `miner` or `busy` is reported, to try the console.
+
+## What containers can reach
+
+The rules of `guard.sh` also cover everything else that clients run: applications, builds, and the containers that read their Git repositories.
+
+| From a client container to | |
+| --- | --- |
+| the internet, and websites on the same node | open |
+| private networks and the metadata service of the provider (`169.254.169.254`) | refused, except DNS |
+| the node itself | only the ports that visitors can reach too, never SSH |
+| port 25 | refused, because spam would get the address of the node blocked. Applications send mail over 587 or 465 |
+
+- The first scan loads the rules, at most 5 minutes after a node was added.
+- A Docker image must come from a registry with a public domain name, because Docker itself fetches it, outside these rules.
+- A Git repository may hold 1 GB and take 10 minutes. Its download has 1 GB of memory and one CPU core.
+- `TEST_DOCKER=1 go test ./internal/orchestrator -run TestGuardFirewall` checks the rules with real containers, as root.
 
 ## Automatic DNS
 
@@ -491,7 +507,7 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
 - **Checks.** The API looks the domain up every minute at first, then less often, up to every hour. `POST .../domain/check` does it at once. With the mock orchestrator every domain connects at once.
 - **Only connected domains are served.** Caddy asks for a certificate when it first sees a hostname and waits longer after every failure, so it must not see one before DNS is right.
 - **Bare domains** such as `tokobudi.com` cannot have a CNAME by the DNS standard. Clients can use `www`, a provider that flattens CNAMEs (Cloudflare does), or an A record. An A record does not follow a migration: the domain then stops being served and waits until the client updates it.
-- **Ownership.** A domain can be on one site only. A CNAME to a site's own subdomain proves control and takes the domain over from any other site. An A record proves less, because sites on a node share its address.
+- **Ownership.** A domain can be on one site only. A CNAME to a site's own subdomain proves control and takes the domain over from any other site. An A record proves less, because sites on a node share its address. So a name below a domain that another client has connected always needs the CNAME.
 - **Cloudflare proxy.** Clients who use Cloudflare must set the record to *DNS only*. The subdomain records must stay *DNS only* too, because Cloudflare refuses a proxied target that belongs to another account.
 
 `www.tokobudi.com` and `tokobudi.com` are two names. To have both, the client forwards one to the other at their domain provider.
@@ -499,7 +515,7 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
 ## Going to production
 
 1. Have a MySQL 8 database and an empty server for the API. Do not run client sites on the same server: their Caddy needs ports 80 and 443.
-2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `DB_DSN`, the two secrets, the first superadmin, the iPaymu credentials, the mail service, the backup storage, `UPLOAD_DIR=/data/uploads` and `CLAMAV_ADDR=clamav:3310`. `deploy/docker-compose.yml` is for local use.
+2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `CORS_ALLOWED_ORIGINS=https://heycloud.id,https://www.heycloud.id`, `DB_DSN`, the two secrets, the first superadmin, `IPAYMU_ENV=production` with the iPaymu credentials, the mail service, the backup storage, `UPLOAD_DIR=/data/uploads` and `CLAMAV_ADDR=clamav:3310`. `deploy/docker-compose.yml` is for local use.
 3. Build and start the API. It migrates and seeds the database by itself:
 
    ```sh
@@ -522,7 +538,7 @@ To update, back up the database and the uploads volume, build again and replace 
 
 Keep in mind:
 
-- Use `APP_ENV=production`. It refuses mock payments and the mock orchestrator, and marks the session cookie `Secure`.
+- Use `APP_ENV=production`. It refuses mock payments, the iPaymu sandbox and the mock orchestrator, and marks the session cookie `Secure`. Try the sandbox with `APP_ENV=staging`.
 - Set `TRUST_PROXY_HEADERS=true` behind your own reverse proxy, otherwise rate limits treat all visitors as one.
 - Back up `ENCRYPTION_MASTER_KEY` away from this server. Without it every node credential must be entered again, and no backup can be opened.
 - Run one API process per database. Startup recovery assumes no other process is deploying.
@@ -536,7 +552,9 @@ Keep in mind:
 - **New tickets do not notify staff.** Clients get answers by email, staff sees new messages in the console only. Messages are text without attachments.
 - **A database can pass its limit** between two checks. The files of backends cannot.
 - **Builds run on the node that serves clients**, with at most half of its CPU and memory each.
-- **The disk space of a container outside its kept folders is not limited.**
+- **The disk space of a container outside its kept folders is not limited**, and neither is the size of an image.
+- **Client sites share our domain.** A phishing page on `*.heycloud.id` can get the whole domain on a blocklist. A separate domain for `SITES_DOMAIN`, listed in the Public Suffix List, avoids that.
+- **Signing out only removes the cookie.** *Sign out other devices* ends sessions on the server.
 - **Git and Docker sources must be public.** Private code can be uploaded as a ZIP.
 - **Packages can only get bigger**, and keep their billing cycle.
 - **Database passwords cannot be changed** by clients, and databases are not reachable over IPv6.

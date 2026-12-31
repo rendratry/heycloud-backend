@@ -30,6 +30,7 @@ type Auth struct {
 	TTL    time.Duration
 	// dummyHash keeps login timing the same for unknown emails.
 	dummyHash []byte
+	guesses   guesses
 }
 
 func NewAuth(store *repository.Store, secret []byte, ttl time.Duration) (*Auth, error) {
@@ -92,11 +93,17 @@ func (a *Auth) Register(ctx context.Context, in RegisterInput) (domain.User, err
 	return u, err
 }
 
-func (a *Auth) Login(ctx context.Context, in LoginInput) (domain.User, error) {
-	u, err := a.Store.UserByEmail(ctx, normalizeEmail(in.Email))
+// Login checks a password. address is where the request comes from.
+func (a *Auth) Login(ctx context.Context, in LoginInput, address string) (domain.User, error) {
+	email := normalizeEmail(in.Email)
+	u, err := a.Store.UserByEmail(ctx, email)
 	unknown := errors.Is(err, sql.ErrNoRows)
 	if err != nil && !unknown {
 		return u, err
+	}
+	attempt := guessKeys(email, u.PasswordHash, address)
+	if !a.guesses.begin(attempt) {
+		return domain.User{}, errLoginPaused
 	}
 	hash := []byte(u.PasswordHash)
 	if unknown {
@@ -105,6 +112,7 @@ func (a *Auth) Login(ctx context.Context, in LoginInput) (domain.User, error) {
 	if bcrypt.CompareHashAndPassword(hash, []byte(in.Password)) != nil || unknown {
 		return domain.User{}, domain.E(domain.KindUnauthorized, "invalid_credentials", "email or password is incorrect")
 	}
+	a.guesses.correct(attempt)
 	if !u.IsActive {
 		return domain.User{}, domain.E(domain.KindForbidden, "account_disabled", "this account is deactivated")
 	}

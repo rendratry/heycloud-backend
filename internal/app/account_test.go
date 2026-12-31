@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"database/sql"
+	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/service"
 )
 
 const oldPassword = "rahasia-123"
@@ -332,4 +334,45 @@ func (e *env) raw(query string, args ...any) (sql.Result, error) {
 	}
 	defer db.Close()
 	return db.Exec(query, args...)
+}
+
+func TestWrongPasswordsPauseTheLogin(t *testing.T) {
+	e := newEnv(t)
+	e.client("budi@example.com")
+	auth, err := service.NewAuth(e.store, bytes.Repeat([]byte("k"), 32), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := func(password, address string) string {
+		_, err := auth.Login(t.Context(), service.LoginInput{Email: "budi@example.com", Password: password}, address)
+		var known *domain.Error
+		if errors.As(err, &known) {
+			return known.Code
+		}
+		return "ok"
+	}
+	for range 10 {
+		if got := login("wrong-password", "198.51.100.1:1"); got != "invalid_credentials" {
+			t.Fatalf("got %s", got)
+		}
+	}
+	if got := login(oldPassword, "198.51.100.1:1"); got != "login_paused" {
+		t.Errorf("got %s after ten wrong passwords", got)
+	}
+	if got := login(oldPassword, "198.51.100.2:1"); got != "ok" {
+		t.Errorf("the owner must get in from elsewhere, got %s", got)
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	e := newEnv(t)
+	res, err := http.Get(e.url + "/api/v1/packages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if h := res.Header; h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Security-Policy") != "default-src 'none'; frame-ancestors 'none'" ||
+		h.Get("Strict-Transport-Security") != "" { // development has no https
+		t.Errorf("got %v", h)
+	}
 }

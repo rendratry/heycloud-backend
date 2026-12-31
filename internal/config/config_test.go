@@ -26,6 +26,36 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestLoadProduction(t *testing.T) {
+	setValid(t)
+	for k, v := range map[string]string{"APP_ENV": "production", "ORCHESTRATOR_MODE": "live", "WEB_URL": "https://heycloud.id", "IPAYMU_ENV": "production",
+		"IPAYMU_VA": "1", "IPAYMU_API_KEY": "key", "IPAYMU_CALLBACK_URL": "https://api.heycloud.id/api/v1/webhooks/ipaymu", "CORS_ALLOWED_ORIGINS": ""} {
+		t.Setenv(k, v)
+	}
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, origin := range c.AllowedOrigins {
+		if !strings.HasPrefix(origin, "https://") {
+			t.Errorf("%s must not be trusted in production", origin)
+		}
+	}
+	for _, bad := range []struct{ key, value, problem string }{
+		{"IPAYMU_ENV", "sandbox", "IPAYMU_ENV must be production"},
+		{"CORS_ALLOWED_ORIGINS", "http://localhost:3000", "must start with https://"},
+		{"WEB_URL", "http://heycloud.id", "WEB_URL must start"},
+		{"APP_ENV", "", "APP_ENV must be staging or production"},
+	} {
+		t.Run(bad.key, func(t *testing.T) {
+			t.Setenv(bad.key, bad.value)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), bad.problem) {
+				t.Errorf("got %v", err)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsWeakSecrets(t *testing.T) {
 	setValid(t)
 	t.Setenv("JWT_SECRET", "short")

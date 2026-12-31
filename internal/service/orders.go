@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/publicsuffix"
+
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/format"
 	"github.com/rendratry/heycloud-backend/internal/payment"
@@ -90,8 +92,51 @@ var (
 	// Names that would impersonate Hey Cloud or collide with its own hosts.
 	reservedSubdomains = []string{"www", "api", "admin", "app", "dashboard", "mail", "smtp", "imap", "ftp", "ns1", "ns2", "cdn",
 		"static", "status", "blog", "docs", "help", "support", "bantuan", "billing", "pay", "payment", "bayar", "login", "masuk",
-		"auth", "account", "akun", "secure", "heycloud", "hey-cloud", "staging", "dev", "test"}
+		"auth", "account", "akun", "secure", "staging", "dev", "test", "root", "console", "panel", "sso", "oauth",
+		"signin", "sign-in", "register", "daftar", "verify", "verifikasi", "password", "security", "keamanan", "invoice", "tagihan", "pembayaran",
+		"checkout", "ipaymu", "webmail", "email", "pop3", "autodiscover", "autoconfig", "mta-sts", "postmaster", "webmaster",
+		"hostmaster", "abuse", "cpanel", "whm", "vpn", "ssh", "git", "ns3", "ns4", "dns", "node"}
 )
+
+// reservedName also refuses our own name inside another one, as in
+// "heycloud-login": such an address asks for passwords in our name.
+func reservedName(name string) bool {
+	return slices.Contains(reservedSubdomains, name) || strings.Contains(strings.ReplaceAll(name, "-", ""), "heycloud")
+}
+
+// publicHost tells whether a name can only belong to a server on the internet:
+// not localhost, an IP address or a name such as metadata.google.internal.
+func publicHost(host string) bool {
+	if !domainPattern.MatchString(host) {
+		return false
+	}
+	suffix, managed := publicsuffix.PublicSuffix(host)
+	return managed || strings.Contains(suffix, ".")
+}
+
+// validImage accepts the name of a Docker image. The server itself fetches it,
+// outside the firewall for containers, so its registry must be a public one.
+func validImage(image string) bool {
+	if !imagePattern.MatchString(image) {
+		return false
+	}
+	// Docker's own rule for whether the first part is a registry.
+	registry, _, more := strings.Cut(image, "/")
+	if !more || !strings.ContainsAny(registry, ".:") && registry != "localhost" {
+		return true
+	}
+	host, _, _ := strings.Cut(registry, ":")
+	return publicHost(host)
+}
+
+// validRepository accepts the address of a public Git repository.
+func validRepository(address string) bool {
+	if !repoPattern.MatchString(address) {
+		return false
+	}
+	host, _, _ := strings.Cut(strings.TrimPrefix(address, "https://"), "/")
+	return publicHost(host)
+}
 
 // CheckSubdomain returns the normalized name, or why it cannot be used.
 func (b *Billing) CheckSubdomain(ctx context.Context, name string) (string, error) {
@@ -99,7 +144,7 @@ func (b *Billing) CheckSubdomain(ctx context.Context, name string) (string, erro
 	if !subdomainPattern.MatchString(name) || strings.HasPrefix(name, "xn--") {
 		return name, domain.E(domain.KindInvalid, "invalid_subdomain", "subdomain must be 3 to 63 characters of a-z, 0-9 and hyphens")
 	}
-	if slices.Contains(reservedSubdomains, name) || b.Deployments.UsedElsewhere(name) {
+	if reservedName(name) || b.Deployments.UsedElsewhere(name) {
 		return name, domain.E(domain.KindConflict, "subdomain_taken", "this subdomain is not available")
 	}
 	taken, err := b.Store.SubdomainTaken(ctx, name)
