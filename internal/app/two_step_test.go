@@ -80,8 +80,11 @@ func (s *session) refused(status int, code, method, path string, body any) {
 
 const rootEmail = "admin@heycloud.id"
 
+// setupNotice is the email that the first login of staff sends.
+const setupNotice = "Login dua langkah akun Anda sudah aktif"
+
 func TestStaffNeedsTheSecondStep(t *testing.T) {
-	e := newEnv(t)
+	e, box := newMailEnv(t)
 	s := e.anonymous()
 	if stage := s.password(rootEmail, "admin-password"); stage != "setup" {
 		t.Fatalf("got stage %q", stage)
@@ -104,6 +107,9 @@ func TestStaffNeedsTheSecondStep(t *testing.T) {
 	}
 	s.refused(422, "two_step_code_invalid", "POST", "/auth/two-step/enable", object{"code": "12345"})
 	s.enable(rootEmail, secret)
+	if m := e.one(box, setupNotice); m.to != rootEmail {
+		t.Fatalf("notice sent to %s", m.to)
+	}
 	s.want(200, "GET", "/admin/nodes", nil)
 	if len(e.codes[rootEmail]) != 10 {
 		t.Fatalf("got codes %v", e.codes)

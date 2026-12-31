@@ -74,7 +74,7 @@ func (o *outageEnv) check(rounds int) []string {
 	}
 	subjects, n := []string{}, 0
 	for _, m := range o.mails(o.box, "") {
-		if m.to != "admin@heycloud.id" {
+		if m.to != "admin@heycloud.id" || m.Subject == setupNotice {
 			continue // clients get emails about their orders
 		}
 		if n++; n > o.seen {
