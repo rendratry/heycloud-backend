@@ -1836,7 +1836,7 @@ paths:
       summary: Backups of a backend's database and files, newest first
       operationId: getApiV1DeploymentsByidBackups
       description: >-
-        Only backups that can be restored. 404 while there is neither a database nor kept files.
+        Only backups that can be restored. Those of the database need the backup add-on, see database_days. 404 while there is neither a database nor kept files.
       parameters:
       - name: id
         in: path
@@ -1860,6 +1860,169 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/backups/{backup}/download:
+    get:
+      tags:
+      - Client
+      summary: Download a backup of the database
+      operationId: getApiV1DeploymentsByidBackupsBybackupDownload
+      description: >-
+        A gzipped SQL dump, or an RDB file for Valkey. Needs the backup add-on. The answer has no length and breaks off when the stored file is damaged. Errors: backup_addon_required, backups_disabled.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: backup
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/backups/addon:
+    get:
+      tags:
+      - Client
+      summary: The backup add-on of a database, and the days on sale
+      operationId: getApiV1DeploymentsByidBackupsAddon
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/BackupPlan'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Buy the backup add-on, or more days
+      operationId: postApiV1DeploymentsByidBackupsAddon
+      description: >-
+        Returns the invoice to pay, or the open one for the same add-on. The days are active once it is paid. Errors: addon_unavailable, and the values of blocked in BackupPlan.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                addon_id:
+                  type: integer
+              required:
+              - addon_id
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/backups/addon/renewal:
+    put:
+      tags:
+      - Client
+      summary: Keep the backup add-on after this term, or stop it then
+      operationId: putApiV1DeploymentsByidBackupsAddonRenewal
+      description: >-
+        An open renewal is replaced by one with the right amount. Errors: no_backup_addon.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                renew:
+                  type: boolean
+              required:
+              - renew
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/BackupPlan'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/restore:
     post:
       tags:
@@ -1867,7 +2030,7 @@ paths:
       summary: Replace the database or the files with a backup
       operationId: postApiV1DeploymentsByidRestore
       description: >-
-        Replaces what the backup holds, see its content. Runs in the background; the deployment is queued and provisioning meanwhile. The current data is saved first as a backup of kind before_restore. If that fails, nothing changes. The backend must be active or failed. Errors: backups_disabled, invalid_state.
+        Replaces what the backup holds, see its content. Runs in the background; the deployment is queued and provisioning meanwhile. The current data is saved first as a backup of kind before_restore. If that fails, nothing changes. The backend must be active or failed. Errors: backups_disabled, invalid_state, backup_addon_required.
       parameters:
       - name: id
         in: path
@@ -5323,7 +5486,7 @@ components:
           description: False while no storage is configured.
           type: boolean
         retention_days:
-          description: Of databases.
+          description: Of databases without the backup add-on. Only staff can use those.
           type: integer
         files_retention_days:
           type: integer
@@ -5376,12 +5539,109 @@ components:
       - $ref: '#/components/schemas/BackupPolicy'
       - type: object
         properties:
+          database_days:
+            description: How long the backup add-on keeps backups of the database. 0 without it, null without a database.
+            type:
+            - integer
+            - 'null'
           backups:
             type: array
             items:
               $ref: '#/components/schemas/ClientBackup'
         required:
+        - database_days
         - backups
+    BackupPlan:
+      type: object
+      properties:
+        days:
+          type: integer
+          description: 0 without the add-on.
+        price_idr:
+          type: integer
+          format: int64
+          description: What the add-on costs per term.
+        ends:
+          type: boolean
+          description: The client stops it at the end of the term.
+        ends_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When an add-on stops that was not renewed. Unix epoch milliseconds (UTC)
+        renewal_idr:
+          type: integer
+          format: int64
+          description: What the whole order costs per term from the next one on.
+        billing_cycle:
+          type: string
+          enum:
+          - monthly
+          - yearly
+        expires_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        days_left:
+          type: integer
+        blocked:
+          type: string
+          description: Why nothing can be bought now. Empty when it can.
+          enum:
+          - ''
+          - invalid_state
+          - renewal_first
+          - backups_ending
+          - backups_disabled
+        options:
+          type: array
+          description: Only those with more days than now.
+          items:
+            type: object
+            properties:
+              addon_id:
+                type: integer
+                format: int64
+              days:
+                type: integer
+              price_idr:
+                type: integer
+                format: int64
+                description: What every later term costs.
+              amount_idr:
+                type: integer
+                format: int64
+                description: To pay now, for the rest of the term.
+              credit_idr:
+                type: integer
+                format: int64
+                description: The part of amount_idr above the price, because of the least amount that can be paid. The next renewal is that much cheaper.
+            required:
+            - addon_id
+            - days
+            - price_idr
+            - amount_idr
+            - credit_idr
+        invoice:
+          description: The unpaid purchase, if there is one.
+          anyOf:
+          - $ref: '#/components/schemas/Invoice'
+          - type: 'null'
+      required:
+      - days
+      - price_idr
+      - ends
+      - ends_at
+      - renewal_idr
+      - billing_cycle
+      - expires_at
+      - days_left
+      - blocked
+      - options
+      - invoice
     ClientRestoreInput:
       type: object
       properties:
@@ -5493,6 +5753,9 @@ components:
           format: int64
         node_name:
           type: string
+        backup_days:
+          description: Of the client's backup add-on. 0 without it, and for files.
+          type: integer
         last_backup_at:
           type:
           - integer
@@ -5521,6 +5784,7 @@ components:
       - user_email
       - vps_node_id
       - node_name
+      - backup_days
       - last_backup_at
       - last_size_bytes
       - last_error
@@ -6876,6 +7140,10 @@ components:
           allOf:
           - $ref: '#/components/schemas/DatabaseEngine'
           description: For the database of a backend or a bundle. MySQL when left out.
+        backup_addon_id:
+          type: integer
+          format: int64
+          description: Adds the backup add-on to the database.
         voucher_code:
           type: string
           description: Any letter case.
@@ -6922,6 +7190,10 @@ components:
           enum:
           - monthly
           - yearly
+        backup_addon_id:
+          type: integer
+          format: int64
+          description: Adds the backup add-on.
         voucher_code:
           type: string
           description: Any letter case.
@@ -7544,6 +7816,10 @@ components:
           type: integer
           format: int64
           description: What the client pays, subtotal_idr minus discount_idr.
+        credit_idr:
+          type: integer
+          format: int64
+          description: What was paid above the price and comes off the next renewal, where it is the discount_idr.
         voucher_id:
           type:
           - integer

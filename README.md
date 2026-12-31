@@ -323,7 +323,7 @@ Every field may be empty, so wrap optional parts in `{{if .address}}...{{end}}`.
 
 ## Backups
 
-Every night from 02:00 WIB each running client database is dumped and the files of each backend are packed, encrypted and stored outside the nodes. Applications keep running meanwhile. Clients restore one on their service page, staff at `/admin/backups`.
+Every night from 02:00 WIB each running client database is dumped and the files of each backend are packed, encrypted and stored outside the nodes. Applications keep running meanwhile. Staff restores them at `/admin/backups`. Clients restore files on their service page, and need the **backup add-on** to see, download and restore the backups of a database.
 
 Set it up once:
 
@@ -335,11 +335,13 @@ Set it up once:
 How it works:
 
 - **Keys stay on the API server.** Dumps stream from the node through the API to the storage, encrypted with a key made from `ENCRYPTION_MASTER_KEY`. Nodes never see storage credentials, and the provider cannot read the data.
-- **Retention.** Database backups are deleted after `BACKUP_RETENTION_DAYS` (14), those of files after `BACKUP_FILES_RETENTION_DAYS` (7). The newest regular one of each always stays. A suspended database is stopped, so it keeps its last backup and gets no new ones.
+- **Retention.** Backups of a database are deleted after the days of its add-on. Without the add-on that is `BACKUP_RETENTION_DAYS` (1), and only staff can use them, to bring back a lost server. Those of files are deleted after `BACKUP_FILES_RETENTION_DAYS` (7). The newest regular one of each always stays. A suspended database is stopped, so it keeps its last backup and gets no new ones.
 - **Files that did not change** are not stored again. The last backup of them is marked as still current instead, and stays.
 - **Failures** are repeated every half hour, up to six attempts a night. `/admin/backups` lists databases and files without a backup from the last 26 hours first.
 - **A restore** first reads the whole backup to check it, then saves the current data as a backup of its own, and only then replaces it. If one of the first two steps fails, nothing changes. An interrupted import is repeated.
 - **A lost server.** Restore onto another node at `/admin/backups` and tick the option that skips saving the current data. The backend is installed there with the data of the backup, and its other data (files or database) from the latest backup of that.
+
+**The add-on.** The superadmin sets days and prices as add-ons of the kind `database_backup`; it starts with 7 days for Rp5,000 a month. Clients add it to an order, or later on the service page, where it runs with the term of the database and is part of its renewal. iPaymu takes no payment under Rp10,000, so a client can pay more than the rest of the term costs. That part is kept in `invoices.credit_idr` of the order and comes off the next renewal. A client who stops the add-on has it until the end of the paid term.
 
 A database file that an app writes itself, such as SQLite, is copied while it is in use, so its backup can be damaged. Offer the database add-on for data that matters.
 
