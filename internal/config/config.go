@@ -41,7 +41,9 @@ type Config struct {
 
 	OrchestratorMode string
 	DeployWorkers    int
-	ACMEEmail        string
+	// AlertEmails receive outages. Empty means every superadmin.
+	AlertEmails []string
+	ACMEEmail   string
 
 	// Both are empty when DNS records are made by hand.
 	CloudflareAPIToken string
@@ -163,6 +165,16 @@ func Load() (*Config, error) {
 	}
 	if c.DeployWorkers, err = strconv.Atoi(get("DEPLOY_WORKERS", "3")); err != nil || c.DeployWorkers < 1 {
 		fail("DEPLOY_WORKERS must be a positive integer")
+	}
+	for _, address := range strings.Split(get("ALERT_EMAILS", ""), ",") {
+		if address = strings.TrimSpace(address); address == "" {
+			continue
+		}
+		if parsed, err := mail.ParseAddress(address); err != nil || parsed.Address != address {
+			fail("ALERT_EMAILS: %q is not an email address", address)
+			continue
+		}
+		c.AlertEmails = append(c.AlertEmails, address)
 	}
 	if (c.CloudflareAPIToken == "") != (c.CloudflareZoneID == "") {
 		fail("CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID must be set together")
