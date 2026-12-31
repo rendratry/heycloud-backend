@@ -23,8 +23,8 @@ type fileNode struct {
 func (n fileNode) run(stdin []byte, args ...string) (string, error) {
 	body, _ := templates.FS.ReadFile("node.sh")
 	script := strings.Replace(string(body), "ROOT=/opt/heycloud", "ROOT="+n.root, 1)
-	// The test has no Caddy to configure.
-	script = strings.NewReplacer("CADDY=heycloud-caddy\n", "CADDY=heycloud-caddy-test\n", "    activate_config\n", "", "    ensure_caddy\n", "").Replace(script)
+	// The test has no Caddy to configure, and must not change this machine.
+	script = strings.NewReplacer("CADDY=heycloud-caddy\n", "CADDY=heycloud-caddy-test\n", "    activate_config\n", "", "    ensure_caddy\n", "", "    install_mount_unit\n", "").Replace(script)
 	cmd := exec.Command("sh", append([]string{"-c", script, "node.sh"}, args...)...)
 	var out, stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(stdin), &out, &stderr

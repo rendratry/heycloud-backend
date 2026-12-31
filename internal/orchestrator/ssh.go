@@ -393,8 +393,8 @@ var clientErrors = map[int]string{
 	21: "Repositori Git tidak bisa diunduh. Periksa alamatnya dan pastikan repositorinya publik.",
 	22: "Aplikasi gagal dibangun. Periksa log di atas.",
 	23: "Aplikasi tidak membuka port yang diatur. Periksa port dan log aplikasi di atas.",
-	25: "Folder yang disimpan tidak bisa dipakai. Periksa daftar folder di pengaturan aplikasi.",
 	26: "Penyimpanan berkas penuh. Hapus berkas lewat aplikasi Anda, lalu deploy ulang.",
+	28: "Folder yang disimpan tidak bisa dipakai. Periksa daftar folder di pengaturan aplikasi.",
 	24: "Image Docker tidak bisa diunduh. Periksa namanya dan pastikan image-nya publik.",
 }
 

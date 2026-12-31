@@ -2,7 +2,7 @@
 # "prepare" turns a fresh server into a node. Everything else needs Docker with
 # the compose plugin, and write access to /opt/heycloud.
 #
-# Exit codes 20 to 26 are problems the client can solve, and 30 to 34 problems
+# Exit codes 20 to 28 are problems the client can solve, and 30 to 34 problems
 # the superadmin can solve. ssh.go and setup.go explain them.
 set -eu
 
@@ -362,7 +362,7 @@ keep_folder() { # <+|?|!> <folder>
   if [ "$1" = + ]; then
     case $workdir/ in "$path"/*)
       echo "@client Folder $path berisi kode aplikasi, jadi tidak bisa disimpan. Pilih folder di dalamnya."
-      return 25 ;;
+      return 28 ;;
     esac
   fi
   if grep -qxF "        target: \"$path\"" "$DIR/files.new"; then return 0; fi
@@ -400,7 +400,7 @@ keep_folder() { # <+|?|!> <folder>
     case $1$s in
       +27)
         echo "@client $path adalah berkas, bukan folder. Tulis folder tempat berkas itu berada."
-        s=25 ;;
+        s=28 ;;
       ?27) s=0 ;;
       *) cat "$DIR/keep.log" ;;
     esac
