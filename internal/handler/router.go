@@ -19,9 +19,11 @@ import (
 const webhookPath = "/api/v1/webhooks/ipaymu"
 
 type API struct {
-	Config      *config.Config
-	Store       *repository.Store
-	Auth        *service.Auth
+	Config *config.Config
+	Store  *repository.Store
+	Auth   *service.Auth
+	// Google is nil when Google sign-in is not configured.
+	Google      *service.Google
 	Nodes       *service.Nodes
 	Deployments *service.Deployments
 	Billing     *service.Billing
@@ -88,6 +90,15 @@ func (a *API) Routes() (http.Handler, error) {
 			post(r, "/auth/login", a.login)
 		})
 		post(r, "/auth/logout", a.logout)
+		get(r, "/auth/providers", a.authProviders)
+		r.Group(func(r chi.Router) {
+			// One sign-in takes up to four of these.
+			r.Use(limit(60, time.Minute))
+			get(r, "/auth/google/start", a.googleStart)
+			get(r, "/auth/google/callback", a.googleCallback)
+			get(r, "/auth/google/pending", a.googlePending)
+			post(r, "/auth/google/register", a.googleRegister)
+		})
 
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireUser)

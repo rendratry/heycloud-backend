@@ -64,6 +64,22 @@ In development with empty iPaymu credentials, `POST /api/v1/dev/invoices/{id}/si
 
 **Unpaid orders** are closed 6 hours after the due date, which frees the hostname.
 
+## Google sign-in
+
+Clients can use "Lanjutkan dengan Google" next to email and password. The button appears once the credentials below are set.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), configure the consent screen (audience: External) and create an OAuth client of type **Web application**.
+2. Add the authorized redirect URIs `https://api.heycloud.id/api/v1/auth/google/callback` and, for local work, `http://localhost:8080/api/v1/auth/google/callback`. No JavaScript origins are needed.
+3. Put the values in the API's environment as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and set `GOOGLE_REDIRECT_URL` to the URI of that environment. Restart the API.
+4. Set the app's publishing status to **In production**. While it is in testing, only the test users you list can sign in.
+
+How accounts are matched:
+
+- An account is tied to the permanent Google ID, not to the email address.
+- A new email creates a client without a password, after asking for the WhatsApp number that sites and payments need.
+- An email that already has an account needs that account's password once. Registration does not verify emails, so linking without it would let someone who registered another person's address keep access.
+- Superadmins and admins are always refused and use their password.
+
 ## Admins
 
 The superadmin creates admins at `/admin/admins` and picks the console features each one may use. An admin has full use of an assigned feature and no access to the others, in the console and in the API. Only superadmins manage admins.

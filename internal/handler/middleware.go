@@ -57,11 +57,7 @@ func limit(requests int, window time.Duration) func(http.Handler) http.Handler {
 
 func (a *API) requireUser(next http.Handler) http.Handler {
 	return endpoint(func(w http.ResponseWriter, r *http.Request) error {
-		cookie, err := r.Cookie(a.cookieName())
-		if err != nil {
-			return domain.E(domain.KindUnauthorized, "unauthenticated", "sign in to continue")
-		}
-		u, err := a.Auth.Authenticate(r.Context(), cookie.Value)
+		u, err := a.Auth.Authenticate(r.Context(), a.cookieValue(r, sessionCookie))
 		if err != nil {
 			return err
 		}

@@ -129,7 +129,8 @@ func newEnv(t *testing.T) *env {
 	dsn.DBName = name
 	cfg := &config.Config{Env: "development", WebURL: "http://localhost:3000", SitesDomain: "heycloud.id", AllowedOrigins: []string{"http://localhost:3000"},
 		DBDSN: dsn.FormatDSN(), JWTSecret: bytes.Repeat([]byte("k"), 32), JWTTTL: time.Hour, EncryptionKey: bytes.Repeat([]byte{1}, 32),
-		SuperadminName: "Admin", SuperadminEmail: "admin@heycloud.id", SuperadminPassword: "admin-password", OrchestratorMode: "mock", DeployWorkers: 3}
+		SuperadminName: "Admin", SuperadminEmail: "admin@heycloud.id", SuperadminPassword: "admin-password", OrchestratorMode: "mock", DeployWorkers: 3,
+		GoogleClientID: "test-client", GoogleClientSecret: "test-secret", GoogleRedirectURL: "http://localhost:8080" + config.GoogleCallbackPath}
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := repository.Migrate(cfg.DBDSN, migrations.FS); err != nil {
 		t.Fatal(err)

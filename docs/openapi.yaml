@@ -135,6 +135,149 @@ paths:
         '204':
           description: OK
       security: []
+  /api/v1/auth/providers:
+    get:
+      tags:
+      - Auth
+      summary: Which other sign-in methods are configured
+      operationId: getApiV1AuthProviders
+      description: 'Hide the Google button while google is false.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      google:
+                        type: boolean
+                    required:
+                    - google
+                required:
+                - data
+      security: []
+  /api/v1/auth/google/start:
+    get:
+      tags:
+      - Auth
+      summary: Send the browser to Google
+      operationId: getApiV1AuthGoogleStart
+      description: 'Open as a page, not with fetch. next is handed back to the website at the end. 404 when Google sign-in is not configured.'
+      parameters:
+      - name: next
+        in: query
+        schema:
+          type: string
+      responses:
+        '303':
+          description: Redirect
+        '404':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/google/callback:
+    get:
+      tags:
+      - Auth
+      summary: Return address for Google
+      operationId: getApiV1AuthGoogleCallback
+      description: 'Called by the browser on the way back from Google. Redirects to the website with next and an outcome in google. /login without google: signed in. /register?google=new: ask for name and phone, then POST /auth/google/register. /login?google=link: the email has an account, and signing in with its password in the next 10 minutes links the two. /login?google=staff, disabled, cancelled or failed: not signed in.'
+      parameters:
+      - name: code
+        in: query
+        schema:
+          type: string
+      - name: state
+        in: query
+        schema:
+          type: string
+      - name: error
+        in: query
+        schema:
+          type: string
+      responses:
+        '303':
+          description: Redirect
+        '404':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/google/pending:
+    get:
+      tags:
+      - Auth
+      summary: The Google account waiting to be registered or linked
+      operationId: getApiV1AuthGooglePending
+      description: 'Errors: google_expired (401).'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      email:
+                        type: string
+                    required:
+                    - name
+                    - email
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/google/register:
+    post:
+      tags:
+      - Auth
+      summary: Create a client account for the pending Google account and sign in
+      operationId: postApiV1AuthGoogleRegister
+      description: 'Sets the session cookie. The email comes from Google. Errors: google_expired (401), email_taken, invalid_phone.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoogleRegisterInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
   /api/v1/auth/me:
     get:
       tags:
@@ -2892,6 +3035,19 @@ components:
       - email
       - phone
       - password
+    GoogleRegisterInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        phone:
+          type: string
+          description: 'Indonesian mobile number: 08…, 628… or +628…'
+      required:
+      - name
+      - phone
     LoginInput:
       type: object
       properties:

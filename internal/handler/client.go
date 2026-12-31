@@ -21,29 +21,47 @@ import (
 
 // --- Session ---------------------------------------------------------------
 
+const sessionCookie = "hc_session"
+
 // The __Host- prefix stops client sites on *.heycloud.id from planting a
-// session cookie. The cookie must also never get a Domain attribute, because
+// cookie. Cookies must also never get a Domain attribute, because
 // that would send the session to every one of those sites.
-func (a *API) cookieName() string {
+func (a *API) cookieName(name string) string {
 	if a.secureCookies() {
-		return "__Host-hc_session"
+		return "__Host-" + name
 	}
-	return "hc_session"
+	return name
 }
 
 func (a *API) secureCookies() bool { return a.Config.Env != "development" }
 
-func (a *API) setSession(w http.ResponseWriter, token string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{Name: a.cookieName(), Value: token, Path: "/", MaxAge: maxAge,
+func (a *API) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: a.cookieName(name), Value: value, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, Secure: a.secureCookies(), SameSite: http.SameSiteLaxMode})
 }
 
-func (a *API) startSession(w http.ResponseWriter, status int, u domain.User) error {
+// cookieValue is empty when the cookie is missing.
+func (a *API) cookieValue(r *http.Request, name string) string {
+	cookie, err := r.Cookie(a.cookieName(name))
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
+}
+
+func (a *API) openSession(w http.ResponseWriter, u domain.User) error {
 	token, err := a.Auth.IssueToken(u)
 	if err != nil {
 		return err
 	}
-	a.setSession(w, token, int(a.Config.JWTTTL/time.Second))
+	a.setCookie(w, sessionCookie, token, int(a.Config.JWTTTL/time.Second))
+	return nil
+}
+
+func (a *API) startSession(w http.ResponseWriter, status int, u domain.User) error {
+	if err := a.openSession(w, u); err != nil {
+		return err
+	}
 	return ok(w, status, u)
 }
 
@@ -68,11 +86,14 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := a.linkGoogle(w, r, u); err != nil {
+		return err
+	}
 	return a.startSession(w, http.StatusOK, u)
 }
 
 func (a *API) logout(w http.ResponseWriter, _ *http.Request) error {
-	a.setSession(w, "", -1)
+	a.setCookie(w, sessionCookie, "", -1)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

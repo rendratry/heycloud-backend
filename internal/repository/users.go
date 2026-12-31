@@ -25,3 +25,18 @@ func (s *Store) UserByEmail(ctx context.Context, email string) (u domain.User, e
 func (s *Store) HasSuperadmin(ctx context.Context) (ok bool, err error) {
 	return ok, s.get(ctx, &ok, `SELECT EXISTS (SELECT 1 FROM users WHERE role = 'superadmin')`)
 }
+
+func (s *Store) UserByGoogle(ctx context.Context, subject string) (u domain.User, err error) {
+	return u, s.get(ctx, &u, `SELECT u.* FROM users u JOIN user_identities i ON i.user_id = u.id
+		WHERE i.provider = 'google' AND i.subject = ?`, subject)
+}
+
+// LinkGoogle replaces the Google account of a user. Run it in a transaction.
+func (s *Store) LinkGoogle(ctx context.Context, userID int64, subject string) error {
+	if _, err := s.exec(ctx, `DELETE FROM user_identities WHERE provider = 'google' AND user_id = ?`, userID); err != nil {
+		return err
+	}
+	_, err := s.exec(ctx, `INSERT INTO user_identities (provider, subject, user_id, created_at) VALUES ('google', ?, ?, ?)`,
+		subject, userID, Now())
+	return err
+}

@@ -43,7 +43,14 @@ type Config struct {
 	IPaymuVA          string
 	IPaymuAPIKey      string
 	IPaymuCallbackURL string
+
+	GoogleClientID     string
+	GoogleClientSecret string
+	GoogleRedirectURL  string
 }
+
+// GoogleCallbackPath is where the API receives clients back from Google.
+const GoogleCallbackPath = "/api/v1/auth/google/callback"
 
 func (c *Config) IsProduction() bool { return c.Env == "production" }
 
@@ -72,6 +79,9 @@ func Load() (*Config, error) {
 		IPaymuVA:           get("IPAYMU_VA", ""),
 		IPaymuAPIKey:       get("IPAYMU_API_KEY", ""),
 		IPaymuCallbackURL:  get("IPAYMU_CALLBACK_URL", ""),
+		GoogleClientID:     get("GOOGLE_CLIENT_ID", ""),
+		GoogleClientSecret: get("GOOGLE_CLIENT_SECRET", ""),
+		GoogleRedirectURL:  get("GOOGLE_REDIRECT_URL", "http://localhost:8080"+GoogleCallbackPath),
 	}
 
 	switch c.Env {
@@ -125,6 +135,17 @@ func Load() (*Config, error) {
 	}
 	if !c.UseMockPayments() && c.IPaymuCallbackURL == "" {
 		fail("IPAYMU_CALLBACK_URL is required with iPaymu credentials")
+	}
+	if (c.GoogleClientID == "") != (c.GoogleClientSecret == "") {
+		fail("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be set together")
+	}
+	if c.GoogleClientID != "" {
+		u, err := url.Parse(c.GoogleRedirectURL)
+		if err != nil || u.Host == "" || u.Path != GoogleCallbackPath {
+			fail("GOOGLE_REDIRECT_URL must be the API origin followed by %s", GoogleCallbackPath)
+		} else if c.Env != "development" && u.Scheme != "https" {
+			fail("GOOGLE_REDIRECT_URL must start with https:// outside development")
+		}
 	}
 	// Mock payments let any client confirm their own invoice.
 	if c.Env != "development" && c.UseMockPayments() {
