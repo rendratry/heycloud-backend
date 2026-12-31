@@ -1,4 +1,8 @@
 name: hc-site-{{.ID}}
+{{- with .Database}}
+# node.sh reads this.
+x-database: {{.Engine}}
+{{- end}}
 
 services:
   web:
@@ -35,12 +39,40 @@ services:
 
   # No published port: only this site's network can reach it.
   db:
-    image: mysql:8.4
+    image: {{.Image}}
     container_name: hc-db-{{$.ID}}
     restart: unless-stopped
+{{- if eq .Engine "postgresql"}}
+    command:
+      - postgres
+      - -cshared_buffers={{.BufferMB}}MB
+      - -cmax_connections=60
+      - -cmax_wal_size=256MB
+    # Parallel queries need more than Docker's 64 MB.
+    shm_size: 128m
+    environment:
+      POSTGRES_PASSWORD: {{quote .RootPassword}}
+      APP_PASSWORD: {{quote .Password}}
+{{- else if eq .Engine "valkey"}}
+    # Passwords go in a file, because arguments show up in process lists.
+    command:
+      - sh
+      - -c
+      - |
+        printf 'user root on >%s ~* &* +@all\nuser default on >%s ~* &* +@all -@admin\n' "$$ROOT_PASSWORD" "$$APP_PASSWORD" >/tmp/valkey.conf
+        chown valkey /tmp/valkey.conf && chmod 600 /tmp/valkey.conf
+        exec docker-entrypoint.sh valkey-server /tmp/valkey.conf --appendonly yes --save "" --maxmemory {{.MaxMemoryMB}}mb --maxmemory-policy noeviction
+    environment:
+      ROOT_PASSWORD: {{quote .RootPassword}}
+      APP_PASSWORD: {{quote .Password}}
+{{- else}}
     command:
       - --innodb-buffer-pool-size={{.BufferMB}}M
+{{- if eq .Engine "mariadb"}}
+      - --innodb-log-file-size=64M
+{{- else}}
       - --innodb-redo-log-capacity=64M
+{{- end}}
       - --performance-schema=OFF
       - --max-connections=60
       - --skip-log-bin
@@ -50,6 +82,7 @@ services:
       MYSQL_PASSWORD: {{quote .Password}}
       MYSQL_ROOT_PASSWORD: {{quote .RootPassword}}
       MYSQL_ROOT_HOST: localhost
+{{- end}}
     mem_limit: {{.RAMMB}}m
     cpus: "{{.CPU}}"
     pids_limit: 512
@@ -57,7 +90,7 @@ services:
       - no-new-privileges:true
     logging: *logging
     volumes:
-      - data:/var/lib/mysql
+      - data:{{.DataDir}}
     networks:
       site:
         aliases:

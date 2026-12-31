@@ -227,6 +227,7 @@ type deploymentView struct {
 }
 
 type databaseView struct {
+	Engine      string `json:"engine"`
 	PackageName string `json:"package_name"`
 	Status      string `json:"status"`
 	LimitMB     int    `json:"limit_mb"`
@@ -239,7 +240,7 @@ type databaseView struct {
 }
 
 func viewDatabase(d repository.DatabaseRow) databaseView {
-	return databaseView{PackageName: d.PackageName, Status: d.Status, LimitMB: d.LimitMB(), UsedMB: d.UsedMB, IsOverLimit: d.IsOverLimit,
+	return databaseView{Engine: d.Engine, PackageName: d.PackageName, Status: d.Status, LimitMB: d.LimitMB(), UsedMB: d.UsedMB, IsOverLimit: d.IsOverLimit,
 		CheckedAt: d.CheckedAt, ExpiresAt: d.ExpiresAt}
 }
 

@@ -60,10 +60,13 @@ type OrderInput struct {
 	PackageID    int64  `json:"package_id" validate:"required"`
 	BillingCycle string `json:"billing_cycle" validate:"required,oneof=monthly yearly"`
 	// DatabasePackageID adds a database to a backend.
-	DatabasePackageID int64      `json:"database_package_id"`
-	VoucherCode       string     `json:"voucher_code" validate:"max=40"`
-	Site              *SiteInput `json:"site"`
-	App               *AppOrder  `json:"app"`
+	DatabasePackageID int64 `json:"database_package_id"`
+	// DatabaseEngine applies to a backend's database and to the one in a
+	// bundle. Empty means MySQL.
+	DatabaseEngine string     `json:"database_engine" validate:"omitempty,oneof=mysql mariadb postgresql valkey"`
+	VoucherCode    string     `json:"voucher_code" validate:"max=40"`
+	Site           *SiteInput `json:"site"`
+	App            *AppOrder  `json:"app"`
 }
 
 // Placed is a new order. The database, if any, belongs to a backend.
@@ -245,7 +248,7 @@ func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (
 		}
 		o.lines = append(o.lines, orderLine(add, in.BillingCycle))
 	}
-	o.database, err = b.Deployments.newDatabase(databasePackage)
+	o.database, err = b.Deployments.newDatabase(databasePackage, in.DatabaseEngine)
 	return o, err
 }
 
@@ -339,7 +342,9 @@ func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (
 }
 
 type DatabaseOrder struct {
-	PackageID    int64  `json:"package_id" validate:"required"`
+	PackageID int64 `json:"package_id" validate:"required"`
+	// Engine is MySQL when empty.
+	Engine       string `json:"engine" validate:"omitempty,oneof=mysql mariadb postgresql valkey"`
 	BillingCycle string `json:"billing_cycle" validate:"required,oneof=monthly yearly"`
 	VoucherCode  string `json:"voucher_code" validate:"max=40"`
 }
@@ -359,7 +364,7 @@ func (b *Billing) AddDatabase(ctx context.Context, d domain.Deployment, in Datab
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	db, err := b.Deployments.newDatabase(pkg.ID)
+	db, err := b.Deployments.newDatabase(pkg.ID, in.Engine)
 	if err != nil {
 		return domain.Invoice{}, err
 	}

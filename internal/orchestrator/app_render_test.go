@@ -7,7 +7,7 @@ import (
 
 func TestAppWithDatabase(t *testing.T) {
 	s := Site{DeploymentID: 7, Template: "git_app", Port: 3000, RAMMB: 512, CPU: 0.5,
-		Database: &Database{Password: "PW", RootPassword: "ROOT", RAMMB: 1024, CPU: 1},
+		Database: &Database{Engine: "mysql", Password: "PW", RootPassword: "ROOT", RAMMB: 1024, CPU: 1},
 		Env:      []EnvVar{{"DB_HOST", "elsewhere"}, {"EVIL", "\"\n    privileged: true\n${HOME}"}}}
 	compose, err := renderCompose(s)
 	if err != nil {
@@ -57,5 +57,31 @@ func TestClientOutputIsMarked(t *testing.T) {
 	log("@client ")
 	if strings.Join(got, "|") != "info Container started|output! build failed" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+func TestEveryEngineRenders(t *testing.T) {
+	for engine, want := range map[string]string{
+		"mysql":      `"DATABASE_URL": "mysql://app:PW@db:3306/app"`,
+		"mariadb":    `"DATABASE_URL": "mysql://app:PW@db:3306/app"`,
+		"postgresql": `"DATABASE_URL": "postgresql://app:PW@db:5432/app"`,
+		"valkey":     `"REDIS_URL": "redis://default:PW@db:6379/0"`,
+	} {
+		s := Site{DeploymentID: 7, Template: "git_app", Port: 3000, RAMMB: 512, CPU: 0.5,
+			Database: &Database{Engine: engine, Password: "PW", RootPassword: "ROOT", RAMMB: 512, CPU: 1, LimitMB: 256}}
+		compose, err := renderCompose(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// node.sh reads the marker with sed, so it must be a line of its own.
+		if !strings.Contains(compose, want) || !strings.Contains(compose, "\nx-database: "+engine+"\n") {
+			t.Errorf("%s: missing %s in\n%s", engine, want, compose)
+		}
+		if engine == "valkey" && strings.Contains(compose, "DATABASE_URL") {
+			t.Error("Valkey must not pose as the SQL database of a framework")
+		}
+	}
+	if _, err := renderCompose(Site{Database: &Database{Engine: "oracle"}}); err == nil {
+		t.Error("an unknown engine must fail")
 	}
 }

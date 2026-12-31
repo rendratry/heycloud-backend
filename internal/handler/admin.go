@@ -322,7 +322,7 @@ func (a *API) checkProduct(ctx context.Context, id int64, in packageInput) error
 		f := in.Features
 		minRAM := 64
 		if in.Product == domain.ProductDatabase {
-			// MySQL 8.4 does not start reliably with less.
+			// Every size offers every engine, and MySQL 8.4 does not start reliably with less.
 			minRAM = 512
 			if f.StorageGB < 1 {
 				return domain.E(domain.KindInvalid, "storage_required", "a database needs at least 1 GB of storage")
