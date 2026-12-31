@@ -132,7 +132,7 @@ Clients buy more for a landing page or a backend without a bigger package (`GET`
 - **Price.** Like an upgrade: the price for the days that are left, at least Rp10,000, on an invoice with `upgrade_of`. After that it is part of every renewal of the order. Vouchers do not apply. Later price changes do not touch what was sold.
 - **Adding up.** A client can buy as often as they like. `order_items` holds the total as one row of the order (`landing_page_storage` or `backend_storage`), and `deployments.extra_storage_gb` the size.
 - **No deployment.** The limit changes on the node while the service runs.
-- **Stopping.** `PUT .../storage/renewal` with `renew: false` marks the item with `ends`. It is left out of the next renewal, and a renewal invoice that is already open is replaced by a cheaper one. The storage goes when that renewal is paid. Files above the limit are never deleted, but the app cannot write until there is room.
+- **Stopping.** `PUT .../storage/renewal` with `renew: false` marks the item with `ends`. It is left out of the next renewal, and a renewal invoice that is already open is replaced by a cheaper one. The storage goes when the term that was paid with it is over (`deployments.extra_storage_ends_at`), also when the renewal is paid earlier. Files above the limit are never deleted, but the app cannot write until there is room.
 - **Databases** have no add-on. They get more storage with a bigger package.
 
 A new kind of add-on needs a value in `addons.kind`, a product in `order_items`, `OrderItem.IsAddon`, and its effect in `settleUpgrade` and `endAddons`.

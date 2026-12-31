@@ -31,6 +31,9 @@ type StoragePlan struct {
 	ExtraIDR   int64 `json:"extra_price_idr"` // per term
 	// ExtraEnds means that the extra storage stops at the end of the term.
 	ExtraEnds bool `json:"extra_ends"`
+	// ExtraEndsAt is set once the next term was paid without the extra storage.
+	// It can no longer be kept then.
+	ExtraEndsAt *int64 `json:"extra_ends_at"`
 	// RenewalIDR is what the whole order costs per term from the next one on.
 	RenewalIDR   int64  `json:"renewal_idr"`
 	BillingCycle string `json:"billing_cycle"`
@@ -81,6 +84,9 @@ func (b *Billing) storagePlan(ctx context.Context, store *repository.Store, d do
 	}
 	_, _, p.RenewalIDR = Recurring(renewed[p.order.ID])
 	p.BillingCycle, p.ExpiresAt = p.order.BillingCycle, d.ExpiresAt
+	if d.ExtraStorageEndsAt != nil {
+		p.ExtraEnds, p.ExtraEndsAt = true, d.ExtraStorageEndsAt
+	}
 	usable := d.Status == domain.StatusActive || d.Status == domain.StatusFailed
 	switch {
 	case d.IsApp() && d.DeployedAt != nil && d.FilesNodeID == nil || !d.IsApp() && d.TemplateType != domain.TemplatePage:
@@ -254,7 +260,10 @@ func (b *Billing) KeepStorage(ctx context.Context, d domain.Deployment, keep boo
 			return err
 		}
 		i := slices.IndexFunc(items[*d.InvoiceID], func(i domain.OrderItem) bool { return i.Product == d.StorageItem() })
-		if i < 0 || items[*d.InvoiceID][i].Ends == !keep {
+		if i < 0 {
+			return domain.E(domain.KindConflict, "no_extra_storage", "the extra storage already left the order")
+		}
+		if items[*d.InvoiceID][i].Ends == !keep {
 			return nil
 		}
 		if err := tx.EndAddon(ctx, *d.InvoiceID, d.StorageItem(), !keep); err != nil {
@@ -280,9 +289,10 @@ func (b *Billing) KeepStorage(ctx context.Context, d domain.Deployment, keep boo
 	})
 }
 
-// endAddons takes the add-ons back that a paid renewal left out. When the client
-// gave one up only after paying for it, it stays for one more term.
-func endAddons(ctx context.Context, tx *repository.Store, orderID int64, paid domain.Invoice) error {
+// endAddons drops the add-ons that a paid renewal left out. They last until the
+// end of the term that was paid with them, at. When the client gave one up only
+// after paying for it, it stays for one more term.
+func endAddons(ctx context.Context, tx *repository.Store, orderID int64, paid domain.Invoice, at int64) error {
 	all, err := tx.OrderItems(ctx, orderID)
 	if err != nil {
 		return err
@@ -296,13 +306,35 @@ func endAddons(ctx context.Context, tx *repository.Store, orderID int64, paid do
 		return err
 	}
 	for _, i := range ended {
-		if err := tx.SetExtraStorage(ctx, orderID, i.Product, 0); err != nil {
+		if err := tx.EndExtraStorage(ctx, orderID, i.Product, at); err != nil {
 			return err
 		}
-		if err := tx.AddLog(ctx, &domain.DeploymentLog{DeploymentID: paid.DeploymentID, Action: domain.ActionHealthCheck, Level: domain.LevelInfo,
-			Message: "Penyimpanan tambahan berakhir sesuai permintaan Anda", IsClientVisible: true}); err != nil {
+	}
+	return nil
+}
+
+// EndStorage takes extra storage back whose last term is over.
+func (b *Billing) EndStorage(ctx context.Context) error {
+	now := repository.Now()
+	ids, err := b.Store.EndedStorage(ctx, now)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		err := b.Store.InTx(ctx, func(tx *repository.Store) error {
+			first, err := tx.DropExtraStorage(ctx, id, now)
+			if err != nil || !first {
+				return err
+			}
+			return tx.AddLog(ctx, &domain.DeploymentLog{DeploymentID: id, Action: domain.ActionHealthCheck, Level: domain.LevelInfo,
+				Message: "Penyimpanan tambahan berakhir sesuai permintaan Anda", IsClientVisible: true})
+		})
+		if err != nil {
 			return err
 		}
+	}
+	if len(ids) > 0 {
+		b.Deployments.RecheckFiles()
 	}
 	return nil
 }

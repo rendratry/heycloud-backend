@@ -7469,6 +7469,12 @@ components:
         extra_ends:
           type: boolean
           description: The extra storage stops at the end of the term.
+        extra_ends_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Set once the next term was paid without the extra storage, which can no longer be kept then. Unix epoch milliseconds (UTC)
         renewal_idr:
           type: integer
           format: int64
@@ -7530,6 +7536,7 @@ components:
       - extra_gb
       - extra_price_idr
       - extra_ends
+      - extra_ends_at
       - renewal_idr
       - billing_cycle
       - expires_at
