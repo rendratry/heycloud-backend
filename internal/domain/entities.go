@@ -376,6 +376,9 @@ type ClientDatabase struct {
 	LiveDeploymentID      *int64 `db:"live_deployment_id"`
 	// Restore is set from the request until the backup is in the database.
 	Restore *Restore `db:"restore_request"`
+	// BackupDays is how long the client paid to keep daily backups. 0 without
+	// the add-on.
+	BackupDays int `db:"backup_days"`
 }
 
 const (

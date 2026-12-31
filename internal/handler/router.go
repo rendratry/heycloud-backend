@@ -199,6 +199,7 @@ func (a *API) Routes() (http.Handler, error) {
 			})
 			get(r, "/deployments/{id}/backups", a.listBackups)
 			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/deployments/{id}/restore", endpoint(a.restoreBackup))
+			r.With(limit(10, time.Minute)).Method(http.MethodGet, "/deployments/{id}/backups/{backup}/download", endpoint(a.downloadBackup))
 			r.Group(func(r chi.Router) {
 				// These cause DNS lookups.
 				r.Use(limit(30, time.Minute))

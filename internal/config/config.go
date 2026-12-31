@@ -58,7 +58,8 @@ type Config struct {
 	CloudflareZoneID   string
 
 	// Backup is empty when no storage for database backups is set.
-	Backup              backup.S3Config
+	Backup backup.S3Config
+	// BackupRetentionDays applies to databases without the backup add-on.
 	BackupRetentionDays int
 	// BackupFilesRetentionDays applies to the files of backends.
 	BackupFilesRetentionDays int
@@ -213,7 +214,7 @@ func Load() (*Config, error) {
 	if c.CloudflareAPIToken != "" && c.OrchestratorMode != ModeLive {
 		fail("CLOUDFLARE_API_TOKEN needs ORCHESTRATOR_MODE=live")
 	}
-	if c.BackupRetentionDays, err = strconv.Atoi(get("BACKUP_RETENTION_DAYS", "14")); err != nil || c.BackupRetentionDays < 1 {
+	if c.BackupRetentionDays, err = strconv.Atoi(get("BACKUP_RETENTION_DAYS", "1")); err != nil || c.BackupRetentionDays < 1 {
 		fail("BACKUP_RETENTION_DAYS must be a positive integer")
 	}
 	if c.BackupFilesRetentionDays, err = strconv.Atoi(get("BACKUP_FILES_RETENTION_DAYS", "7")); err != nil || c.BackupFilesRetentionDays < 1 {

@@ -281,7 +281,9 @@ type env struct {
 	exec  *fakeExecutor
 	app   *App
 	dsn   string
-	codes map[string][]string // recovery codes of staff by email
+	// backups is the folder of the stored backups.
+	backups string
+	codes   map[string][]string // recovery codes of staff by email
 }
 
 // newEnv runs the whole API on a throwaway database. TEST_DB_DSN needs the
@@ -311,7 +313,7 @@ func newEnvWith(t *testing.T, configure func(*App)) *env {
 	cfg := &config.Config{Env: "development", WebURL: "http://localhost:3000", SitesDomain: "heycloud.id", AllowedOrigins: []string{"http://localhost:3000"},
 		DBDSN: dsn.FormatDSN(), JWTSecret: bytes.Repeat([]byte("k"), 32), JWTTTL: time.Hour, EncryptionKey: bytes.Repeat([]byte{1}, 32),
 		SuperadminName: "Admin", SuperadminEmail: "admin@heycloud.id", SuperadminPassword: "admin-password", OrchestratorMode: "mock", DeployWorkers: 3, UploadDir: t.TempDir(),
-		BackupRetentionDays: 14, BackupFilesRetentionDays: 7, GoogleClientID: "test-client", GoogleClientSecret: "test-secret", GoogleRedirectURL: "http://localhost:8080" + config.GoogleCallbackPath}
+		BackupRetentionDays: 1, BackupFilesRetentionDays: 7, GoogleClientID: "test-client", GoogleClientSecret: "test-secret", GoogleRedirectURL: "http://localhost:8080" + config.GoogleCallbackPath}
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := repository.Migrate(cfg.DBDSN, migrations.FS); err != nil {
 		t.Fatal(err)
@@ -328,7 +330,8 @@ func newEnvWith(t *testing.T, configure func(*App)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Deployments.Backups, _ = backup.NewVault(backup.Dir(t.TempDir()), cfg.EncryptionKey, "test")
+	backups := t.TempDir()
+	a.Deployments.Backups, _ = backup.NewVault(backup.Dir(backups), cfg.EncryptionKey, "test")
 	exec := &fakeExecutor{}
 	a.Deployments.Executor, a.Nodes.Executor, a.Nodes.Monitor, a.Monitoring.Monitor = exec, exec, exec, exec
 	configure(a)
@@ -344,7 +347,7 @@ func newEnvWith(t *testing.T, configure func(*App)) *env {
 		admin.Exec("DROP DATABASE " + name) //nolint:errcheck
 		admin.Close()
 	})
-	return &env{t: t, url: srv.URL, store: store, exec: exec, app: a, dsn: cfg.DBDSN, codes: map[string][]string{}}
+	return &env{t: t, url: srv.URL, store: store, exec: exec, app: a, dsn: cfg.DBDSN, backups: backups, codes: map[string][]string{}}
 }
 
 type session struct {

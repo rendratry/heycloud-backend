@@ -74,9 +74,8 @@ func (s *Deployments) startBackups(ctx context.Context) error {
 
 // PlanBackups queues the daily backups and deletes the old ones.
 func (s *Deployments) PlanBackups(ctx context.Context) error {
-	now := time.Now()
-	err := s.Store.QueueDueBackups(ctx, lastBackupTime(now).UnixMilli())
-	old, listErr := s.Store.OldBackups(ctx, now.AddDate(0, 0, -s.RetentionDays).UnixMilli(), now.AddDate(0, 0, -s.FilesRetentionDays).UnixMilli())
+	err := s.Store.QueueDueBackups(ctx, lastBackupTime(time.Now()).UnixMilli())
+	old, listErr := s.Store.OldBackups(ctx, s.RetentionDays, s.FilesRetentionDays)
 	for _, b := range old {
 		if b.StorageKey != "" {
 			if err := s.Backups.Delete(ctx, b.StorageKey); err != nil {
@@ -223,7 +222,7 @@ func protectedData(ctx context.Context, store *repository.Store, d domain.Deploy
 }
 
 // ListBackups returns the backups of a deployment's database and files.
-func (s *Deployments) ListBackups(ctx context.Context, deploymentID int64, readyOnly bool) ([]domain.Backup, error) {
+func (s *Deployments) ListBackups(ctx context.Context, deploymentID int64) ([]domain.Backup, error) {
 	d, err := s.Store.DeploymentByID(ctx, deploymentID)
 	if err != nil {
 		return nil, orNotFound(err, "deployment")
@@ -235,7 +234,88 @@ func (s *Deployments) ListBackups(ctx context.Context, deploymentID int64, ready
 	if len(data) == 0 {
 		return nil, domain.NotFound("database or files")
 	}
-	return s.Store.Backups(ctx, deploymentID, readyOnly)
+	return s.Store.Backups(ctx, deploymentID)
+}
+
+// ClientBackups is what a client sees of their backups.
+type ClientBackups struct {
+	// DatabaseDays is how long the add-on keeps the backups of the database. 0
+	// means that the client did not buy it, and null that there is no database.
+	DatabaseDays *int
+	Backups      []domain.Backup
+}
+
+func (s *Deployments) ClientBackups(ctx context.Context, d domain.Deployment) (out ClientBackups, err error) {
+	db, err := s.Store.DatabaseOf(ctx, d.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return out, err
+	}
+	if err == nil && db.Status == domain.DatabaseActive {
+		out.DatabaseDays = &db.BackupDays
+	} else if d.FilesNodeID == nil {
+		return out, domain.NotFound("database or files")
+	}
+	out.Backups, err = s.Store.ClientBackups(ctx, d.ID, out.DatabaseDays != nil && *out.DatabaseDays > 0)
+	return out, err
+}
+
+var errNoBackupAddOn = domain.E(domain.KindForbidden, "backup_addon_required", "backups of the database need the backup add-on")
+
+// clientBackup returns one of ClientBackups.
+func (s *Deployments) clientBackup(ctx context.Context, d domain.Deployment, id int64) (domain.Backup, repository.DatabaseRow, error) {
+	var db repository.DatabaseRow
+	b, err := s.Store.BackupByID(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (b.DeploymentID != d.ID || b.Status != domain.BackupReady) {
+		err = domain.NotFound("backup")
+	}
+	if err != nil || b.Content != domain.ContentDatabase {
+		return b, db, err
+	}
+	if db, err = s.Store.DatabaseOf(ctx, d.ID); err != nil {
+		return b, db, orNotFound(err, "database")
+	}
+	if db.BackupDays == 0 {
+		err = errNoBackupAddOn
+	}
+	return b, db, err
+}
+
+// RestoreForClient always keeps a copy of the current data. Only staff can skip
+// that, or choose the node.
+func (s *Deployments) RestoreForClient(ctx context.Context, d domain.Deployment, backupID int64) error {
+	if s.Backups == nil {
+		return errBackupsOff
+	}
+	if _, _, err := s.clientBackup(ctx, d, backupID); err != nil {
+		return err
+	}
+	return s.Restore(ctx, d.ID, RestoreInput{BackupID: backupID})
+}
+
+// OpenBackup returns a dump of the database as a gzipped file, and a name for it.
+// Reading fails at the point of the damage when the stored file is not complete.
+func (s *Deployments) OpenBackup(ctx context.Context, d domain.Deployment, backupID int64) (name string, content io.ReadCloser, err error) {
+	if s.Backups == nil {
+		return "", nil, errBackupsOff
+	}
+	b, db, err := s.clientBackup(ctx, d, backupID)
+	if err != nil {
+		return "", nil, err
+	}
+	if b.Content != domain.ContentDatabase {
+		return "", nil, domain.NotFound("backup")
+	}
+	extension := ".sql.gz"
+	if db.Engine == domain.EngineValkey {
+		extension = ".rdb.gz"
+	}
+	name = "database"
+	if d.Subdomain != nil {
+		name = *d.Subdomain
+	}
+	name += time.UnixMilli(*b.StartedAt).In(wib).Format("-2006-01-02-1504") + extension
+	content, err = s.Backups.Open(ctx, b.StorageKey)
+	return name, content, err
 }
 
 // RequestBackup queues backups of everything a deployment has, next to the
@@ -244,7 +324,7 @@ func (s *Deployments) RequestBackup(ctx context.Context, deploymentID int64) err
 	if s.Backups == nil {
 		return errBackupsOff
 	}
-	if _, err := s.ListBackups(ctx, deploymentID, true); err != nil {
+	if _, err := s.ListBackups(ctx, deploymentID); err != nil {
 		return err
 	}
 	if ok, err := s.Store.CanBackUp(ctx, deploymentID, ""); err != nil {
