@@ -2,6 +2,8 @@ package orchestrator
 
 import (
 	"bufio"
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -209,16 +211,17 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// copyDatabase streams a dump from one node to the other through this process.
-func copyDatabase(ctx context.Context, from, to *connection, deployment string) error {
+// copyData streams the output of a node.sh command on one node into another
+// command on the other node, through this process.
+func copyData(ctx context.Context, from *connection, export []string, to *connection, load []string) error {
 	reader, writer := io.Pipe()
 	exported := make(chan error, 1)
 	go func() {
-		err := from.pipe(ctx, nil, writer, "db-export", deployment)
+		err := from.pipe(ctx, nil, writer, export...)
 		writer.CloseWithError(err)
 		exported <- err
 	}()
-	importErr := to.pipe(ctx, reader, io.Discard, "db-import", deployment)
+	importErr := to.pipe(ctx, reader, io.Discard, load...)
 	reader.CloseWithError(errors.New("the import stopped"))
 	exportErr := <-exported
 	return errors.Join(importErr, exportErr)
@@ -297,24 +300,34 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 	if err := c.uploadCaddy(ctx, s, false); err != nil {
 		return err
 	}
-	if s.MoveDatabaseFrom != nil {
-		log("info", "Memindahkan database", true)
-		old, dialErr := dial(ctx, *s.MoveDatabaseFrom)
+	if from := cmp.Or(s.MoveDatabaseFrom, s.MoveFilesFrom); from != nil {
+		old, dialErr := dial(ctx, *from)
 		if dialErr != nil {
-			return fmt.Errorf("reach the node that holds the database: %w", dialErr)
+			return fmt.Errorf("reach the node that holds the data: %w", dialErr)
 		}
 		defer old.Close()
-		if err := c.script(ctx, output(log), "db-start", id(s), s.subnet()); err != nil {
-			return err
+		if s.MoveDatabaseFrom != nil {
+			log("info", "Memindahkan database", true)
+			if err := c.script(ctx, output(log), "db-start", id(s), s.subnet()); err != nil {
+				return err
+			}
 		}
 		// The export stops the application, so bring it back if anything fails.
 		defer func() {
 			if err != nil {
-				resumeOld(ctx, *s.MoveDatabaseFrom, s, log)
+				resumeOld(ctx, *from, s, log)
 			}
 		}()
-		if err := copyDatabase(ctx, old, c, id(s)); err != nil {
-			return fmt.Errorf("move the database: %w", err)
+		if s.MoveDatabaseFrom != nil {
+			if err := copyData(ctx, old, []string{"db-export", id(s)}, c, []string{"db-import", id(s)}); err != nil {
+				return fmt.Errorf("move the database: %w", err)
+			}
+		}
+		if s.MoveFilesFrom != nil {
+			log("info", "Memindahkan berkas aplikasi", true)
+			if err := copyData(ctx, old, []string{"files-export", id(s)}, c, []string{"files-import", id(s), strconv.Itoa(s.Files.LimitMB)}); err != nil {
+				return fmt.Errorf("move the files: %w", err)
+			}
 		}
 	}
 	if s.RestoreDatabase != nil {
@@ -328,6 +341,17 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 		}
 		defer dump.Close()
 		if err := c.pipe(ctx, dump, io.Discard, "db-restore", id(s)); err != nil {
+			return err
+		}
+	}
+	if s.RestoreFiles != nil {
+		log("info", "Memulihkan berkas dari cadangan", true)
+		files, err := s.RestoreFiles(ctx)
+		if err != nil {
+			return err
+		}
+		defer files.Close()
+		if err := c.pipe(ctx, files, io.Discard, "files-import", id(s), strconv.Itoa(s.Files.LimitMB)); err != nil {
 			return err
 		}
 	}
@@ -348,7 +372,11 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 	default:
 		log("info", "Menjalankan website", true)
 	}
-	return s.explain(c.script(ctx, output(log), "provision", id(s), s.subnet(), strconv.Itoa(s.port()), source, repo))
+	args := []string{"provision", id(s), s.subnet(), strconv.Itoa(s.port()), source, repo}
+	if s.Files != nil {
+		args = append(append(args, strconv.Itoa(s.Files.LimitMB)), s.Files.Folders...)
+	}
+	return s.explain(c.script(ctx, output(log), args...))
 }
 
 func resumeOld(ctx context.Context, t Target, s Site, log LogFunc) {
@@ -365,6 +393,8 @@ var clientErrors = map[int]string{
 	21: "Repositori Git tidak bisa diunduh. Periksa alamatnya dan pastikan repositorinya publik.",
 	22: "Aplikasi gagal dibangun. Periksa log di atas.",
 	23: "Aplikasi tidak membuka port yang diatur. Periksa port dan log aplikasi di atas.",
+	25: "Folder yang disimpan tidak bisa dipakai. Periksa daftar folder di pengaturan aplikasi.",
+	26: "Penyimpanan berkas penuh. Hapus berkas lewat aplikasi Anda, lalu deploy ulang.",
 	24: "Image Docker tidak bisa diunduh. Periksa namanya dan pastikan image-nya publik.",
 }
 
@@ -447,6 +477,45 @@ func (SSHExecutor) ExportDatabase(ctx context.Context, t Target, deploymentID in
 func (SSHExecutor) ImportDatabase(ctx context.Context, t Target, deploymentID int64, r io.Reader) error {
 	return withNode(ctx, t, func(c *connection) error {
 		return c.pipe(ctx, r, io.Discard, "db-restore", strconv.FormatInt(deploymentID, 10))
+	})
+}
+
+func (SSHExecutor) CheckFiles(ctx context.Context, t Target, deploymentIDs []int64) ([]FilesUsage, error) {
+	args := []string{"files-check"}
+	for _, n := range deploymentIDs {
+		args = append(args, strconv.FormatInt(n, 10))
+	}
+	out := []FilesUsage{}
+	err := withNode(ctx, t, func(c *connection) error {
+		return c.script(ctx, func(line string) {
+			var u FilesUsage
+			if n, _ := fmt.Sscanf(line, "files %d %d", &u.DeploymentID, &u.UsedMB); n == 2 {
+				u.Folders = strings.Fields(line)[3:]
+				out = append(out, u)
+			}
+		}, args...)
+	})
+	return out, err
+}
+
+func (SSHExecutor) FilesState(ctx context.Context, t Target, deploymentID int64) (string, error) {
+	var out bytes.Buffer
+	err := withNode(ctx, t, func(c *connection) error {
+		return c.pipe(ctx, nil, &out, "files-state", strconv.FormatInt(deploymentID, 10))
+	})
+	state, _, _ := strings.Cut(out.String(), " ")
+	return state, err
+}
+
+func (SSHExecutor) ExportFiles(ctx context.Context, t Target, deploymentID int64, w io.Writer) error {
+	return withNode(ctx, t, func(c *connection) error {
+		return c.pipe(ctx, nil, w, "files-backup", strconv.FormatInt(deploymentID, 10))
+	})
+}
+
+func (SSHExecutor) ImportFiles(ctx context.Context, t Target, deploymentID int64, limitMB int, r io.Reader) error {
+	return withNode(ctx, t, func(c *connection) error {
+		return c.pipe(ctx, r, io.Discard, "files-import", strconv.FormatInt(deploymentID, 10), strconv.Itoa(limitMB))
 	})
 }
 

@@ -60,7 +60,24 @@ Passwords and environment variables are encrypted at rest and never returned to 
 
 To add an engine, extend the `engine` column, `engines` in `render.go`, `NewDatabaseLogin`, `site-compose.yml.tmpl` and the `case` blocks in `node.sh`. MongoDB is left out on purpose: its licence (SSPL) makes a company that sells it as a service publish the source of its whole platform.
 
-**Backends keep no files.** Every deployment starts a fresh container, so data belongs in the database.
+### Files of backends
+
+Every deployment starts a fresh container, but the files that an app saves stay. They have a hard limit, the `storage_gb` of the package (1, 5 and 20 GB by default). When it is reached the app cannot write more, but can still delete.
+
+**What is kept**
+
+- `/data`, whose path is also in the variable `STORAGE_DIR`, for every app.
+- The usual upload folders: `storage/app` in Laravel, `uploads` in PHP and Node.js, `media` in Django and so on. The lists are in `internal/service/files.go`; add a folder there when a tech stack needs one. Other folders of this kind are kept when the image has them.
+- Every `VOLUME` of the image.
+- Up to 10 folders that the client adds in the app settings. Files, folders with code and system folders are refused.
+
+Files that a new version ships in a kept folder are added, but a file that is already there always wins. Removing a folder from the list hides its files and does not delete them. Frontends that only nginx serves keep nothing.
+
+A new Laravel project without a database add-on uses SQLite, and its database is kept in `/data`, like the key it generates when `APP_KEY` is not set. The same goes for `db.sqlite3` of Django.
+
+**How it works.** Each backend has a file system of its own in a sparse file, `/opt/heycloud/files/<id>.img`, mounted next to it. It grows at the next deployment after an upgrade and never shrinks. `heycloud-files.service` mounts all of them before Docker starts. Moving a backend to another node stops it, copies its files and database, and only then removes the old one. Use is measured with every deployment and each 5 minutes.
+
+Sparse files only take the space that is used, so the packages on a node can add up to more than its disk. Watch the disk at `/admin/monitoring`.
 
 ## How an order goes live
 
@@ -139,7 +156,7 @@ A client sends a project as a ZIP to `POST /api/v1/uploads`, gets the list of pr
 
 The approved files are repacked, and only that copy is deployed. Its SHA-256 is compared before every deployment. `node_modules`, `vendor` (next to a `composer.json`), `.git`, build caches and system files are left out, because the build creates what it needs.
 
-**What it cannot do.** No check can prove that a program is harmless. The rest depends on isolation: every build, from Git too, runs in a BuildKit of its own with memory, CPU, process and time limits, and every site has its own container and network, few Linux capabilities, and memory, CPU and process limits. Containers still share the kernel of the node, so keep nodes updated and put nothing else on them. Disk use and outgoing traffic of a container are not limited, and cloud metadata addresses are not blocked, so do not put secrets in a server's user data.
+**What it cannot do.** No check can prove that a program is harmless. The rest depends on isolation: every build, from Git too, runs in a BuildKit of its own with memory, CPU, process and time limits, and every site has its own container and network, few Linux capabilities, and memory, CPU and process limits. Containers still share the kernel of the node, so keep nodes updated and put nothing else on them. Disk use outside the kept folders and outgoing traffic of a container are not limited, and cloud metadata addresses are not blocked, so do not put secrets in a server's user data.
 
 **Tech stacks.** A `Dockerfile` in the main folder is used as it is. Without one, `detect.go` recognizes the project and `recipes.go` writes the Dockerfile:
 
@@ -226,9 +243,9 @@ A template is one HTML page in Go [`html/template`](https://pkg.go.dev/html/temp
 
 Every field may be empty, so wrap optional parts in `{{if .address}}...{{end}}`. Client values are escaped. The template's own HTML and scripts are not, so only add HTML you trust. Edits reach existing sites the next time each one is deployed.
 
-## Database backups
+## Backups
 
-Every night from 02:00 WIB each running client database is dumped, encrypted and stored outside the nodes. Applications keep running meanwhile. Clients restore one on their service page, staff at `/admin/backups`.
+Every night from 02:00 WIB each running client database is dumped and the files of each backend are packed, encrypted and stored outside the nodes. Applications keep running meanwhile. Clients restore one on their service page, staff at `/admin/backups`.
 
 Set it up once:
 
@@ -240,12 +257,15 @@ Set it up once:
 How it works:
 
 - **Keys stay on the API server.** Dumps stream from the node through the API to the storage, encrypted with a key made from `ENCRYPTION_MASTER_KEY`. Nodes never see storage credentials, and the provider cannot read the data.
-- **Retention.** Backups are deleted after `BACKUP_RETENTION_DAYS` (14). The newest regular one of every database always stays. A suspended database is stopped, so it keeps its last backup and gets no new ones.
-- **Failures** are repeated every half hour, up to six attempts a night. `/admin/backups` lists databases without a backup from the last 26 hours first.
+- **Retention.** Database backups are deleted after `BACKUP_RETENTION_DAYS` (14), those of files after `BACKUP_FILES_RETENTION_DAYS` (7). The newest regular one of each always stays. A suspended database is stopped, so it keeps its last backup and gets no new ones.
+- **Files that did not change** are not stored again. The last backup of them is marked as still current instead, and stays.
+- **Failures** are repeated every half hour, up to six attempts a night. `/admin/backups` lists databases and files without a backup from the last 26 hours first.
 - **A restore** first reads the whole backup to check it, then saves the current data as a backup of its own, and only then replaces it. If one of the first two steps fails, nothing changes. An interrupted import is repeated.
-- **A lost server.** Restore onto another node at `/admin/backups` and tick the option that skips saving the current data. The backend is installed there with the data of the backup.
+- **A lost server.** Restore onto another node at `/admin/backups` and tick the option that skips saving the current data. The backend is installed there with the data of the backup, and its other data (files or database) from the latest backup of that.
 
-Only client databases are covered. Page content and accounts live in the API's own MySQL, which you must back up yourself, together with `ENCRYPTION_MASTER_KEY`, for example with a nightly cron job that copies to the same storage:
+A database file that an app writes itself, such as SQLite, is copied while it is in use, so its backup can be damaged. Offer the database add-on for data that matters.
+
+Only the databases and kept files of clients are covered. Page content and accounts live in the API's own MySQL, which you must back up yourself, together with `ENCRYPTION_MASTER_KEY`, for example with a nightly cron job that copies to the same storage:
 
 ```sh
 mysqldump --single-transaction --routines --triggers heycloud | gzip > heycloud-$(date +%F).sql.gz
@@ -261,6 +281,7 @@ Set `ORCHESTRATOR_MODE=live`. A server needs:
 
 - Ubuntu, Debian, Fedora, AlmaLinux or Rocky Linux, freshly installed is best
 - ports 80 and 443 free and reachable
+- real virtualization (KVM, VMware or a physical server), because the files of backends need loop devices. Most OpenVZ and LXC servers do not have them and are refused
 - SSH as `root`, or as a user with passwordless `sudo`, with TCP forwarding allowed (the default)
 
 Add the node through `POST /api/v1/admin/nodes`. The API then sets it up over SSH in the background: Docker, Caddy (which obtains HTTPS certificates by itself), node-exporter, cAdvisor and Prometheus. `GET /nodes/{id}/logs` shows the progress. A node receives sites once `is_prepared` is true. `POST /nodes/{id}/setup` repeats the setup, which repairs a node or updates it to the versions in `deploy/templates`; running sites keep working. Every site gets its own container, network, and memory and CPU limits.
@@ -359,7 +380,7 @@ Keep in mind:
 
 - Use `APP_ENV=production`. It refuses mock payments and the mock orchestrator, and marks the session cookie `Secure`.
 - Set `TRUST_PROXY_HEADERS=true` behind your own reverse proxy, otherwise rate limits treat all visitors as one.
-- Back up `ENCRYPTION_MASTER_KEY` away from this server. Without it every node credential must be entered again, and no database backup can be opened.
+- Back up `ENCRYPTION_MASTER_KEY` away from this server. Without it every node credential must be entered again, and no backup can be opened.
 - Run one API process per database. Startup recovery assumes no other process is deploying.
 - Never give the session cookie a `Domain`. Client sites live on `*.heycloud.id` and would receive it.
 
@@ -369,17 +390,17 @@ Keep in mind:
 - **Renewals have no recurring charge.** iPaymu payments are one-off, so clients pay each renewal by hand.
 - **Suspended services are never deleted.** They keep their data and their place on the node until someone removes them.
 - **New tickets do not notify staff.** Clients get answers by email, staff sees new messages in the console only. Messages are text without attachments.
-- **Storage is only enforced for databases.** Between two checks a database can pass its limit.
+- **A database can pass its limit** between two checks. The files of backends cannot.
 - **Builds run on the node that serves clients**, with at most half of its CPU and memory each.
-- **The disk space of a container is not limited.**
+- **The disk space of a container outside its kept folders is not limited.**
 - **Git and Docker sources must be public.** Private code can be uploaded as a ZIP.
 - **Sizes cannot be changed** after ordering, and databases are not sold without a backend.
 - **No image uploads.** Photos in page templates are links to images hosted elsewhere.
-- **Backups cover client databases only**, not the API's own MySQL (see *Database backups*).
+- **Backups cover the databases and files of clients only**, not the API's own MySQL (see *Backups*).
 - **No activity log** of what each admin changed.
 - **No alerts about load.** A full disk or busy server is shown in the console, but only outages send emails.
 - **Outage checks skip DNS.** They ask the node directly, so a wrong DNS record goes unnoticed.
-- **Disk use per site is not measured**, only per server.
+- **Disk use per site** is only measured for databases and kept files.
 
 ## Tests
 
@@ -398,7 +419,7 @@ docker run -d --name hc-test-clamav -p 127.0.0.1:3310:3310 clamav/clamav:stable
 TEST_CLAMAV_ADDR=127.0.0.1:3310 go test ./internal/projectzip
 ```
 
-With Docker, `TEST_DOCKER=1 go test ./internal/orchestrator` also runs every database engine for real: login, dump and restore, storage limit and restart.
+With Docker, `TEST_DOCKER=1 go test ./internal/orchestrator` also runs every database engine for real: login, dump and restore, storage limit and restart. As root it also tests the kept files: new versions, limits, moves and backups.
 
 ## Layout
 
@@ -413,7 +434,7 @@ internal/handler        HTTP handlers and middleware
 internal/sitepage       page templates: checks, rendering, built-ins
 internal/projectzip     checks of uploaded ZIPs, tech stack detection, Dockerfiles
 internal/orchestrator   SSHExecutor, MockExecutor
-internal/backup         encrypted database backups, S3 storage
+internal/backup         encrypted backups, S3 storage
 internal/invoicepdf     PDF invoices
 internal/mail           email layout, SMTP
 internal/format         amounts and dates in Indonesian

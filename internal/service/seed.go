@@ -107,17 +107,17 @@ var defaultPackages = []domain.Package{
 	{
 		Product: domain.ProductBackend, Slug: "backend-kecil", Name: "Backend Kecil", PriceMonthlyIDR: 79_000, TargetNodeTag: "high-cpu",
 		Description: "Untuk API sederhana, bot, atau aplikasi internal.",
-		Features:    domain.PackageFeatures{RAMMB: 512, CPU: 0.5, Items: []string{"RAM 512 MB dan 0,5 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp"}},
+		Features:    domain.PackageFeatures{StorageGB: 1, RAMMB: 512, CPU: 0.5, Items: []string{"RAM 512 MB dan 0,5 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp", "Penyimpanan berkas 1 GB"}},
 	},
 	{
 		Product: domain.ProductBackend, Slug: "backend-sedang", Name: "Backend Sedang", PriceMonthlyIDR: 149_000, TargetNodeTag: "high-cpu",
 		Description: "Untuk aplikasi yang dipakai pelanggan setiap hari.",
-		Features:    domain.PackageFeatures{RAMMB: 1024, CPU: 1, Items: []string{"RAM 1 GB dan 1 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp"}},
+		Features:    domain.PackageFeatures{StorageGB: 5, RAMMB: 1024, CPU: 1, Items: []string{"RAM 1 GB dan 1 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp", "Penyimpanan berkas 5 GB"}},
 	},
 	{
 		Product: domain.ProductBackend, Slug: "backend-besar", Name: "Backend Besar", PriceMonthlyIDR: 299_000, TargetNodeTag: "high-cpu",
 		Description: "Untuk aplikasi dengan banyak pengguna atau proses berat.",
-		Features:    domain.PackageFeatures{RAMMB: 2048, CPU: 2, Items: []string{"RAM 2 GB dan 2 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp"}},
+		Features:    domain.PackageFeatures{StorageGB: 20, RAMMB: 2048, CPU: 2, Items: []string{"RAM 2 GB dan 2 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp", "Penyimpanan berkas 20 GB"}},
 	},
 	{
 		Product: domain.ProductDatabase, Slug: "database-kecil", Name: "Database Kecil", PriceMonthlyIDR: 49_000,

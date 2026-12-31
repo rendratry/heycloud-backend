@@ -82,8 +82,8 @@ type Node struct {
 // marketing lines shown on the pricing page. Bundles only have lines: their
 // limits come from the packages they contain.
 type PackageFeatures struct {
-	// StorageGB is a hard limit for databases and only informative otherwise.
-	// 0 means nothing is promised.
+	// StorageGB is a hard limit for the data of databases and for the files that
+	// backends keep. With 0 a backend keeps none. Landing pages do not use it.
 	StorageGB int      `json:"storage_gb" validate:"gte=0,lte=10000"`
 	RAMMB     int      `json:"ram_mb" validate:"gte=0,lte=1048576"`
 	CPU       float64  `json:"cpu" validate:"gte=0,lte=256"`
@@ -199,15 +199,26 @@ type Deployment struct {
 	DomainState    string  `db:"domain_state"`
 	DomainCheckAt  *int64  `db:"domain_checked_at"`
 	// HostsStale means the node still serves the previous hostnames.
-	HostsStale    bool             `db:"hosts_stale"`
-	TemplateType  string           `db:"template_type"`
-	TemplateID    *int64           `db:"template_id"` // set for TemplatePage
-	Content       Content          `db:"content"`
-	RepoOrImage   string           `db:"repo_or_image"`
-	UploadID      *int64           `db:"upload_id"` // set for TemplateZipApp
-	ContainerPort int              `db:"container_port"`
-	EncryptedEnv  *string          `db:"encrypted_env"`
-	Status        DeploymentStatus `db:"status"`
+	HostsStale    bool    `db:"hosts_stale"`
+	TemplateType  string  `db:"template_type"`
+	TemplateID    *int64  `db:"template_id"` // set for TemplatePage
+	Content       Content `db:"content"`
+	RepoOrImage   string  `db:"repo_or_image"`
+	UploadID      *int64  `db:"upload_id"` // set for TemplateZipApp
+	ContainerPort int     `db:"container_port"`
+	EncryptedEnv  *string `db:"encrypted_env"`
+	// StorageFolders are kept next to the automatic ones.
+	StorageFolders StringList `db:"storage_folders"`
+	// FilesNodeID is where the kept files live, nil while there are none. It
+	// differs from NodeID while a migration is unfinished.
+	FilesNodeID    *int64     `db:"files_node_id"`
+	FilesUsedMB    int        `db:"files_used_mb"`
+	FilesFolders   StringList `db:"files_folders"`
+	FilesCheckedAt *int64     `db:"files_checked_at"`
+	FilesCreatedAt *int64     `db:"files_created_at"`
+	// FilesRestore is set from the request until the backup is in place.
+	FilesRestore *Restore         `db:"files_restore"`
+	Status       DeploymentStatus `db:"status"`
 	// SuspendedUnpaid tells a missed renewal from a suspension by an admin.
 	SuspendedUnpaid bool   `db:"suspended_unpaid"`
 	SSLStatus       string `db:"ssl_status"`
@@ -224,6 +235,10 @@ const (
 	DomainElsewhere = "elsewhere"
 	DomainConnected = "connected"
 )
+
+// StorageDir is a kept folder that every application gets. Its path is also in
+// the variable STORAGE_DIR.
+const StorageDir = "/data"
 
 // IsApp tells a client's own application from a website.
 func (d Deployment) IsApp() bool { return IsAppType(d.TemplateType) }
@@ -416,7 +431,13 @@ func (l StringList) Value() (driver.Value, error) {
 	return string(b), err
 }
 
-func (l *StringList) Scan(src any) error { return scanJSON(src, l) }
+func (l *StringList) Scan(src any) error {
+	if src == nil {
+		*l = nil
+		return nil
+	}
+	return scanJSON(src, l)
+}
 
 func (f PackageFeatures) Value() (driver.Value, error) {
 	if f.Items == nil {

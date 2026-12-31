@@ -36,7 +36,7 @@ func (a *API) getApp(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	view := appView{AppInput: service.AppInput{Env: env,
+	view := appView{AppInput: service.AppInput{Env: env, StorageFolders: append([]string{}, d.StorageFolders...),
 		AppSource: service.AppSource{SourceType: d.TemplateType, RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort}}}
 	if d.UploadID != nil {
 		upload, err := a.Store.UploadByID(r.Context(), *d.UploadID)

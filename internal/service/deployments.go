@@ -20,7 +20,7 @@ import (
 
 const (
 	provisionTimeout = 15 * time.Minute
-	// moveTimeout applies when a database is copied to another node first.
+	// moveTimeout applies when data is copied to another node first.
 	moveTimeout     = 90 * time.Minute
 	actionTimeout   = 3 * time.Minute
 	pickupInterval  = 15 * time.Second
@@ -53,8 +53,10 @@ type Deployments struct {
 	// Backups is nil while no storage for them is set.
 	Backups       *backup.Vault
 	RetentionDays int
-	SitesDomain   string
-	Workers       int
+	// FilesRetentionDays is shorter, because files take more space.
+	FilesRetentionDays int
+	SitesDomain        string
+	Workers            int
 	// SSLAttempts and SSLWait bound the certificate check after provisioning.
 	SSLAttempts int
 	SSLWait     time.Duration
@@ -99,6 +101,7 @@ func (s *Deployments) Start(ctx context.Context) error {
 	s.wg.Go(func() { every(ctx, pickupInterval, s.pickUpQueued) })
 	s.wg.Go(func() { every(ctx, sslRecheck, s.recheckSSL) })
 	s.wg.Go(func() { everyOr(ctx, databaseRecheck, s.databasesDue, s.CheckDatabases) })
+	s.wg.Go(func() { every(ctx, databaseRecheck, s.CheckFiles) })
 	s.wg.Go(func() { every(ctx, domainRecheck, s.SyncDomains) })
 	if s.DNS != nil {
 		s.wg.Go(func() { every(ctx, dnsRecheck, s.SyncDNS) })
@@ -395,17 +398,20 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 	if err != nil {
 		return d.NodeID, err
 	}
-	if db != nil && db.Restore != nil {
+	if err := s.attachFiles(ctx, d, pkg, &site); err != nil {
+		return d.NodeID, err
+	}
+	if db != nil && db.Restore != nil || d.FilesRestore != nil {
 		defer lock(&s.dataLocks, id)()
-		done, err := s.restore(ctx, d, db, &site)
+		done, err := s.restoreAll(ctx, d, db, &site)
 		if err != nil || done {
 			return d.NodeID, err
 		}
 	}
 	switch {
-	case site.RestoreDatabase != nil:
+	case site.RestoreDatabase != nil || site.RestoreFiles != nil:
 		timeout = restoreTimeout
-	case site.MoveDatabaseFrom != nil:
+	case site.MoveDatabaseFrom != nil || site.MoveFilesFrom != nil:
 		timeout = moveTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -428,6 +434,12 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 		if db.Status == domain.DatabaseQueued {
 			log(domain.LevelInfo, "Database siap dan terhubung ke aplikasi", true)
 		}
+	}
+	if site.Files != nil {
+		if err := s.Store.PlaceFiles(ctx, id, node.ID); err != nil {
+			return d.NodeID, err
+		}
+		s.measureFiles(ctx, d, pkg)
 	}
 	if !pointed {
 		s.pointSubdomain(ctx, d, node, log)

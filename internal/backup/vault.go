@@ -1,4 +1,4 @@
-// Package backup keeps encrypted copies of client databases away from the
+// Package backup keeps encrypted copies of client data away from the
 // servers they came from.
 package backup
 
@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"filippo.io/age"
+
+	"github.com/rendratry/heycloud-backend/internal/domain"
 )
 
 // Storage holds files by key. Put must not leave a partial file under the key
@@ -49,8 +51,12 @@ func Passphrase(masterKey []byte) (string, error) {
 
 // Key returns a new storage key. The name of the folder helps people who only
 // have the storage to find a client's files.
-func (v *Vault) Key(folder string, at time.Time) string {
-	return path.Join(v.prefix, "databases", folder, at.UTC().Format("20060102T150405Z")+"-"+rand.Text()[:8]+".gz.age")
+func (v *Vault) Key(content, folder string, at time.Time) string {
+	kind, extension := "databases", ".gz.age"
+	if content == domain.ContentFiles {
+		kind, extension = "files", ".tar.gz.age"
+	}
+	return path.Join(v.prefix, kind, folder, at.UTC().Format("20060102T150405Z")+"-"+rand.Text()[:8]+extension)
 }
 
 // Save encrypts and stores what write produces, and returns the stored size.

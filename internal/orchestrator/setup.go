@@ -24,6 +24,7 @@ var setupErrors = map[int]string{
 	30: "User SSH bukan root dan tidak bisa memakai sudo tanpa password. Pakai root, atau aktifkan sudo tanpa password untuk user ini.",
 	31: "Sistem operasi server tidak didukung untuk pemasangan otomatis. Pakai Ubuntu, Debian, Fedora, AlmaLinux, atau Rocky Linux.",
 	32: "Port 80 atau 443 sudah dipakai program lain di server. Hentikan program di log ini, lalu siapkan ulang.",
+	34: "Server tidak mendukung loop device atau ext4, yang dipakai untuk berkas aplikasi pelanggan. Pakai VPS dengan virtualisasi penuh (KVM), bukan OpenVZ atau LXC.",
 	33: "Prometheus tidak berhasil dijalankan. Periksa log ini.",
 }
 
