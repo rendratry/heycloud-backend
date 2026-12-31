@@ -34,9 +34,11 @@ type Site struct {
 	Port         int
 	WhatsApp     string
 	// Page is the rendered index.html, empty when content comes from elsewhere.
-	Page  string
-	RAMMB int
-	CPU   float64
+	Page string
+	// Photos are shown on Page, at /photos/<name>.
+	Photos []Photo
+	RAMMB  int
+	CPU    float64
 	// Env is set in the container next to PORT and the database login.
 	Env      []EnvVar
 	Database *Database
@@ -52,6 +54,12 @@ type Site struct {
 	RestoreFiles func(ctx context.Context) (io.ReadCloser, error)
 	// Project is the checked .tar.gz of a TemplateZipApp, only for Provision.
 	Project io.Reader
+}
+
+type Photo struct {
+	Name string
+	Size int64
+	Open func() (io.ReadCloser, error)
 }
 
 type EnvVar struct{ Key, Value string }
@@ -148,6 +156,9 @@ type NodeExecutor interface {
 	// CheckFiles measures the files of applications on one node. Those that
 	// cannot be measured are left out.
 	CheckFiles(ctx context.Context, t Target, deploymentIDs []int64) ([]FilesUsage, error)
+	// LimitFiles changes how much an application may store while it runs. Files
+	// above a lower limit stay.
+	LimitFiles(ctx context.Context, t Target, deploymentID int64, limitMB int) error
 	// FilesState returns a value that changes whenever the files do.
 	FilesState(ctx context.Context, t Target, deploymentID int64) (string, error)
 	// ExportFiles writes a .tar.gz while the application keeps running.

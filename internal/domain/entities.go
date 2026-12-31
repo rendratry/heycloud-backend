@@ -92,8 +92,9 @@ type Node struct {
 // marketing lines shown on the pricing page. Bundles only have lines: their
 // limits come from the packages they contain.
 type PackageFeatures struct {
-	// StorageGB is a hard limit for the data of databases and for the files that
-	// backends keep. With 0 a backend keeps none. Landing pages do not use it.
+	// StorageGB is a hard limit for the data of databases, the files that
+	// backends keep and the photos on landing pages. With 0 there is no room for
+	// any. See Deployment.StorageMB for the limit of one service.
 	StorageGB int      `json:"storage_gb" validate:"gte=0,lte=10000"`
 	RAMMB     int      `json:"ram_mb" validate:"gte=0,lte=1048576"`
 	CPU       float64  `json:"cpu" validate:"gte=0,lte=256"`
@@ -142,6 +143,8 @@ const (
 	FieldTextarea = "textarea"
 	FieldURL      = "url"
 	FieldList     = "list"
+	// FieldImage holds an uploaded photo as "/photos/<name>", or an https link.
+	FieldImage = "image"
 )
 
 // TemplateField is one value that clients fill in. HTML reads it by its key.
@@ -149,7 +152,7 @@ type TemplateField struct {
 	Key   string `json:"key" validate:"required,max=40"`
 	Label string `json:"label" validate:"required,max=120"`
 	Hint  string `json:"hint" validate:"max=200"`
-	Type  string `json:"type" validate:"required,oneof=text textarea url list"`
+	Type  string `json:"type" validate:"required,oneof=text textarea url list image"`
 	// Columns describes one row of a list, and is empty for other types.
 	Columns []TemplateField `json:"columns,omitempty" validate:"max=10,dive"`
 }
@@ -205,7 +208,11 @@ type Deployment struct {
 	UserID    int64 `db:"user_id"`
 	PackageID int64 `db:"package_id"`
 	// ResizedFrom is the package that still runs while an upgrade is not deployed.
-	ResizedFrom    *int64  `db:"resized_from"`
+	ResizedFrom *int64 `db:"resized_from"`
+	// StorageGB is what the package offered before it was lowered, ExtraStorageGB
+	// what the client bought on top. Read both through StorageMB.
+	StorageGB      int     `db:"storage_gb"`
+	ExtraStorageGB int     `db:"extra_storage_gb"`
 	InvoiceID      *int64  `db:"invoice_id"` // the order that pays for it
 	NodeID         *int64  `db:"vps_node_id"`
 	PreviousNodeID *int64  `db:"previous_node_id"`
@@ -227,7 +234,9 @@ type Deployment struct {
 	StorageFolders StringList `db:"storage_folders"`
 	// FilesNodeID is where the kept files live, nil while there are none. It
 	// differs from NodeID while a migration is unfinished.
-	FilesNodeID    *int64     `db:"files_node_id"`
+	FilesNodeID *int64 `db:"files_node_id"`
+	// FilesLimitMB is the limit that the node enforces now.
+	FilesLimitMB   int        `db:"files_limit_mb"`
 	FilesUsedMB    int        `db:"files_used_mb"`
 	FilesFolders   StringList `db:"files_folders"`
 	FilesCheckedAt *int64     `db:"files_checked_at"`
@@ -280,6 +289,19 @@ func (d Deployment) IsApp() bool { return IsAppType(d.TemplateType) }
 
 func IsAppType(templateType string) bool {
 	return templateType == TemplateDockerApp || templateType == TemplateGitApp || templateType == TemplateZipApp
+}
+
+// IncludedStorageGB is the storage that comes with the package. A client keeps
+// what was sold when the superadmin lowers a package, and gets more at once when
+// it is raised.
+func (d Deployment) IncludedStorageGB(pkg PackageFeatures) int {
+	return max(pkg.StorageGB, d.StorageGB)
+}
+
+// StorageMB is the limit for the files of an application, or for the photos on
+// a landing page.
+func (d Deployment) StorageMB(pkg PackageFeatures) int {
+	return (d.IncludedStorageGB(pkg) + d.ExtraStorageGB) * 1024
 }
 
 // AppUpload is a project that a client sent as a ZIP and that passed the checks.

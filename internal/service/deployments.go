@@ -48,6 +48,7 @@ type Deployments struct {
 	Nodes    *Nodes
 	Executor orchestrator.NodeExecutor
 	Uploads  *Uploads
+	Photos   *Photos
 	Mail     *Mail
 	// DNS is nil when records are made by hand.
 	DNS *dns.Cloudflare
@@ -69,8 +70,9 @@ type Deployments struct {
 	jobs chan job
 	// databasesDue asks for a check now, instead of at the next interval.
 	databasesDue chan struct{}
-	updating     sync.Map // ids of the deployments with a running update
-	locks        sync.Map // deployment id -> *sync.Mutex
+	filesDue     chan struct{} // the same for files
+	updating     sync.Map      // ids of the deployments with a running update
+	locks        sync.Map      // deployment id -> *sync.Mutex
 	// dataLocks keep a backup from reading a database during a restore.
 	dataLocks   sync.Map // deployment id -> *sync.Mutex
 	backupMu    sync.Mutex
@@ -85,6 +87,7 @@ type Deployments struct {
 func (s *Deployments) Start(ctx context.Context) error {
 	s.jobs = make(chan job, 256)
 	s.databasesDue = make(chan struct{}, 1)
+	s.filesDue = make(chan struct{}, 1)
 	n, err := s.Store.RequeueInterrupted(ctx)
 	if err != nil {
 		return err
@@ -107,7 +110,7 @@ func (s *Deployments) Start(ctx context.Context) error {
 	s.wg.Go(func() { every(ctx, pickupInterval, s.pickUpQueued) })
 	s.wg.Go(func() { every(ctx, sslRecheck, s.recheckSSL) })
 	s.wg.Go(func() { everyOr(ctx, databaseRecheck, s.databasesDue, s.CheckDatabases) })
-	s.wg.Go(func() { every(ctx, databaseRecheck, s.CheckFiles) })
+	s.wg.Go(func() { everyOr(ctx, databaseRecheck, s.filesDue, s.CheckFiles) })
 	s.wg.Go(func() { every(ctx, domainRecheck, s.SyncDomains) })
 	if s.DNS != nil {
 		s.wg.Go(func() { every(ctx, dnsRecheck, s.SyncDNS) })
@@ -259,7 +262,7 @@ func (s *Deployments) SaveContent(ctx context.Context, d domain.Deployment, in d
 	if err != nil {
 		return err
 	}
-	if err := s.Store.SaveContent(ctx, d.ID, content); err != nil {
+	if err := s.Photos.SaveContent(ctx, d.ID, t.Fields, content); err != nil {
 		return err
 	}
 	if d.Status == domain.StatusActive {
@@ -431,6 +434,7 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 		if site.Page, err = sitepage.Render(t, d.SiteName, site.WhatsApp, d.Content); err != nil {
 			return d.NodeID, err
 		}
+		site.Photos = s.Photos.ofSite(t, d)
 	}
 	if d.UploadID != nil {
 		project, err := s.Uploads.Open(ctx, *d.UploadID)
@@ -483,7 +487,7 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 		}
 	}
 	if site.Files != nil {
-		if err := s.Store.PlaceFiles(ctx, id, node.ID); err != nil {
+		if err := s.Store.PlaceFiles(ctx, id, node.ID, site.Files.LimitMB); err != nil {
 			return d.NodeID, err
 		}
 		s.measureFiles(ctx, d, pkg)

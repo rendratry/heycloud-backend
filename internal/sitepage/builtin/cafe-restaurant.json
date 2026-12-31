@@ -3,7 +3,7 @@
   "description": "Daftar menu makanan dan minuman, jam buka, lokasi, dan tombol reservasi lewat WhatsApp.",
   "fields": [
     { "key": "tagline", "label": "Kalimat pembuka", "hint": "Menu andalan atau suasana tempat Anda.", "type": "text" },
-    { "key": "photo_url", "label": "Tautan foto utama", "hint": "Alamat gambar yang diawali https://. Boleh dikosongkan.", "type": "url" },
+    { "key": "photo_url", "label": "Foto utama", "hint": "Boleh dikosongkan.", "type": "image" },
     { "key": "hours", "label": "Jam buka", "hint": "Satu baris untuk satu jadwal.", "type": "textarea" },
     {
       "key": "food", "label": "Menu makanan", "hint": "", "type": "list",

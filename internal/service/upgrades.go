@@ -94,7 +94,9 @@ func (b *Billing) upgradeOptions(ctx context.Context, store *repository.Store, d
 	if err != nil {
 		return u, err
 	}
-	i := slices.IndexFunc(items[*orderID], func(i domain.OrderItem) bool { return (i.Product == domain.ProductDatabase) == database })
+	i := slices.IndexFunc(items[*orderID], func(i domain.OrderItem) bool {
+		return !i.IsAddon() && (i.Product == domain.ProductDatabase) == database
+	})
 	if i < 0 {
 		u.Blocked = domain.UpgradeUnavailable
 		if database {
@@ -104,7 +106,11 @@ func (b *Billing) upgradeOptions(ctx context.Context, store *repository.Store, d
 	}
 	u.item, u.BillingCycle = items[*orderID][i], u.order.BillingCycle
 	u.PackageName, u.PackageNameEN, u.PriceIDR = u.item.Name, u.item.NameEN, u.item.PriceIDR
-	_, _, u.RenewalIDR = Recurring(items[*orderID])
+	renewed, err := store.RenewalItems(ctx, *orderID)
+	if err != nil {
+		return u, err
+	}
+	_, _, u.RenewalIDR = Recurring(renewed[*orderID])
 	if u.ExpiresAt, err = store.ItemTerm(ctx, *orderID, u.item.Product); err != nil {
 		return u, err
 	}
@@ -116,35 +122,17 @@ func (b *Billing) upgradeOptions(ctx context.Context, store *repository.Store, d
 		u.Blocked = domain.UpgradeUnavailable
 		return u, nil
 	}
-	now, end := time.Now(), time.UnixMilli(*u.ExpiresAt).In(wib)
-	start := addMonths(end, -termMonths(u.BillingCycle))
-	_, u.DaysLeft = domain.UpgradeCost(0, start, end, now)
-	unpaid, err := store.UnpaidRenewals(ctx, []int64{*orderID})
+	term, err := currentTerm(ctx, store, u.order, *u.ExpiresAt)
 	if err != nil {
 		return u, err
 	}
-	renewing := slices.ContainsFunc(unpaid, func(r domain.Invoice) bool { return r.Status == domain.InvoiceUnpaid })
-	if renewing || end.Add(-domain.RenewalLead(u.BillingCycle)).Sub(now) < minUpgradeWindow {
+	_, u.DaysLeft = term.cost(0)
+	if term.renewalFirst {
 		u.Blocked = domain.UpgradeRenewalFirst
 		return u, nil
 	}
-
-	open, err := store.OpenUpgrades(ctx, *orderID)
-	if err != nil {
+	if u.Invoice, err = openUpgrade(ctx, store, *orderID, u.item.Product); err != nil {
 		return u, err
-	}
-	for _, o := range open {
-		if o.Product != u.item.Product {
-			continue
-		}
-		inv, err := store.InvoiceByID(ctx, o.InvoiceID)
-		if err != nil {
-			return u, err
-		}
-		if inv.DueAt > now.UnixMilli() {
-			u.Invoice = &inv
-			break
-		}
 	}
 
 	catalogue, err := packagesByID(ctx, store)
@@ -175,7 +163,7 @@ func (b *Billing) upgradeOptions(ctx context.Context, store *repository.Store, d
 			continue
 		}
 		o := UpgradeOption{PackageID: pkg.ID, Name: pkg.Name, NameEN: pkg.NameEN, PriceIDR: price(pkg, u.BillingCycle), HasRoom: true}
-		o.AmountIDR, _ = domain.UpgradeCost(o.PriceIDR-u.PriceIDR, start, end, now)
+		o.AmountIDR, _ = term.cost(o.PriceIDR - u.PriceIDR)
 		for _, s := range services {
 			to := catalogue[resized(pkg, s)]
 			var data *domain.PackageFeatures
@@ -198,6 +186,59 @@ func (b *Billing) upgradeOptions(ctx context.Context, store *repository.Store, d
 		return cmp.Or(cmp.Compare(a.PriceIDR, b.PriceIDR), cmp.Compare(a.PackageID, b.PackageID))
 	})
 	return u, nil
+}
+
+// paidTerm is the running term of an order, which upgrades and extra storage
+// are priced for.
+type paidTerm struct {
+	start, end, now time.Time
+	// renewalFirst means that the next term has to be paid first.
+	renewalFirst bool
+}
+
+// cost returns what the rest of the term costs, and how many days that is.
+func (t paidTerm) cost(difference int64) (int64, int) {
+	return domain.UpgradeCost(difference, t.start, t.end, t.now)
+}
+
+func currentTerm(ctx context.Context, store *repository.Store, order domain.Invoice, expiresAt int64) (paidTerm, error) {
+	t := paidTerm{end: time.UnixMilli(expiresAt).In(wib), now: time.Now()}
+	t.start = addMonths(t.end, -termMonths(order.BillingCycle))
+	renewing, err := hasOpenRenewal(ctx, store, order.ID)
+	t.renewalFirst = renewing || t.end.Add(-domain.RenewalLead(order.BillingCycle)).Sub(t.now) < minUpgradeWindow
+	return t, err
+}
+
+func hasOpenRenewal(ctx context.Context, store *repository.Store, orderID int64) (bool, error) {
+	unpaid, err := store.UnpaidRenewals(ctx, []int64{orderID})
+	return slices.ContainsFunc(unpaid, func(r domain.Invoice) bool { return r.Status == domain.InvoiceUnpaid }), err
+}
+
+// upgradeDue is when an upgrade invoice has to be paid: within a day, and
+// before the renewal is invoiced.
+func upgradeDue(now time.Time, expiresAt int64, cycle string) int64 {
+	return min(now.Add(paymentWindow).UnixMilli(), expiresAt-domain.RenewalLead(cycle).Milliseconds())
+}
+
+// openUpgrade returns the unpaid upgrade of one product of an order, or nil.
+func openUpgrade(ctx context.Context, store *repository.Store, orderID int64, product string) (*domain.Invoice, error) {
+	open, err := store.OpenUpgrades(ctx, orderID)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range open {
+		if o.Product != product {
+			continue
+		}
+		inv, err := store.InvoiceByID(ctx, o.InvoiceID)
+		if err != nil {
+			return nil, err
+		}
+		if inv.DueAt > repository.Now() {
+			return &inv, nil
+		}
+	}
+	return nil, nil
 }
 
 func packagesByID(ctx context.Context, store *repository.Store) (map[int64]domain.Package, error) {
@@ -251,9 +292,9 @@ func resized(pkg domain.Package, d domain.Deployment) int64 {
 // and a service must fit in its memory and disk. A tag only matters when it
 // changes, because an admin may have chosen another node on purpose.
 func placement(nodes []domain.Node, d domain.Deployment, from, to domain.Package, database *domain.PackageFeatures) (stays bool, moves []int64) {
-	ram, cpu, disk := to.Features.RAMMB, to.Features.CPU, 0
+	ram, cpu, disk := to.Features.RAMMB, to.Features.CPU, d.StorageMB(to.Features)/1024
 	if database != nil {
-		ram, cpu, disk = ram+database.RAMMB, max(cpu, database.CPU), database.StorageGB
+		ram, cpu, disk = ram+database.RAMMB, max(cpu, database.CPU), disk+database.StorageGB
 	}
 	load := map[int64]float64{}
 	for _, n := range nodes {
@@ -325,11 +366,10 @@ func (b *Billing) Upgrade(ctx context.Context, d domain.Deployment, database boo
 			return err
 		}
 		now := time.Now()
-		due := min(now.Add(paymentWindow).UnixMilli(), *u.ExpiresAt-domain.RenewalLead(u.BillingCycle).Milliseconds())
 		inv = domain.Invoice{UserID: u.order.UserID, DeploymentID: d.ID, UpgradeOf: &u.order.ID, BillingCycle: u.BillingCycle,
 			Description:   shorten("Upgrade "+u.item.Name+" ke "+to.Name, 255),
 			DescriptionEN: shorten("Upgrade "+format.English.Pick(u.item.Name, u.item.NameEN)+" to "+format.English.Pick(to.Name, to.NameEN), 255), SubtotalIDR: to.AmountIDR, AmountIDR: to.AmountIDR,
-			PeriodStart: new(now.UnixMilli()), PeriodEnd: u.ExpiresAt, Status: domain.InvoiceUnpaid, DueAt: due}
+			PeriodStart: new(now.UnixMilli()), PeriodEnd: u.ExpiresAt, Status: domain.InvoiceUnpaid, DueAt: upgradeDue(now, *u.ExpiresAt, u.BillingCycle)}
 		if err := b.saveInvoice(ctx, tx, &inv); err != nil {
 			return err
 		}
@@ -388,10 +428,17 @@ func (b *Billing) settleUpgrade(ctx context.Context, tx *repository.Store, inv d
 	if err := tx.SetPeriod(ctx, inv.ID, *inv.PeriodStart, *inv.PeriodEnd); err != nil {
 		return nil, err
 	}
-	if err := tx.ReplaceOrderItem(ctx, order.ID, target); err != nil {
+	if _, err := tx.CancelUpgrades(ctx, order.ID, target.Product); err != nil {
 		return nil, err
 	}
-	if _, err := tx.CancelUpgrades(ctx, order.ID, target.Product); err != nil {
+	if target.IsAddon() {
+		// The node gets the new limit without a deployment, see CheckFiles.
+		if err := growStorage(ctx, tx, inv, target, items[order.ID]); err != nil {
+			return nil, err
+		}
+		return nil, b.Mail.paymentReceived(ctx, tx, inv, provider, now, false)
+	}
+	if err := tx.ReplaceOrderItem(ctx, order.ID, target); err != nil {
 		return nil, err
 	}
 	pkg, err := tx.PackageByID(ctx, *target.PackageID)
@@ -408,17 +455,19 @@ func (b *Billing) settleUpgrade(ctx context.Context, tx *repository.Store, inv d
 // upgradeStands reports whether the order is still as it was when the upgrade
 // was priced.
 func upgradeStands(ctx context.Context, tx *repository.Store, inv domain.Invoice, target domain.OrderItem, items []domain.OrderItem) (bool, error) {
-	i := slices.IndexFunc(items, func(i domain.OrderItem) bool { return i.Product == target.Product })
-	if i < 0 || items[i].PackageID == nil || target.ReplacesID == nil || *items[i].PackageID != *target.ReplacesID {
-		return false, nil
+	if !target.IsAddon() {
+		i := slices.IndexFunc(items, func(i domain.OrderItem) bool { return i.Product == target.Product })
+		if i < 0 || items[i].PackageID == nil || target.ReplacesID == nil || *items[i].PackageID != *target.ReplacesID {
+			return false, nil
+		}
 	}
 	term, err := tx.ItemTerm(ctx, *inv.UpgradeOf, target.Product)
 	if err != nil || term == nil || *term != *inv.PeriodEnd {
 		return false, err
 	}
 	// An open renewal still has the old price.
-	unpaid, err := tx.UnpaidRenewals(ctx, []int64{*inv.UpgradeOf})
-	return !slices.ContainsFunc(unpaid, func(r domain.Invoice) bool { return r.Status == domain.InvoiceUnpaid }), err
+	renewing, err := hasOpenRenewal(ctx, tx, *inv.UpgradeOf)
+	return !renewing, err
 }
 
 func resizeServices(ctx context.Context, tx *repository.Store, orderID, deploymentID int64, pkg domain.Package) (queued []int64, err error) {

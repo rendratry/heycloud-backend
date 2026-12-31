@@ -10,7 +10,7 @@
         { "key": "name", "label": "Nama produk", "hint": "", "type": "text" },
         { "key": "price", "label": "Harga", "hint": "Misalnya Rp 85.000.", "type": "text" },
         { "key": "description", "label": "Keterangan", "hint": "Ukuran, bahan, atau pilihan warna.", "type": "textarea" },
-        { "key": "photo_url", "label": "Tautan foto", "hint": "Alamat gambar yang diawali https://. Boleh dikosongkan.", "type": "url" }
+        { "key": "photo_url", "label": "Foto", "hint": "Boleh dikosongkan.", "type": "image" }
       ]
     },
     { "key": "how_to_order", "label": "Cara pesan dan pengiriman", "hint": "", "type": "textarea" },

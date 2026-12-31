@@ -500,6 +500,9 @@ func (b *Billing) settle(ctx context.Context, inv domain.Invoice, provider, refe
 		if inv.RenewalOf != nil {
 			b.resumeRenewed(ctx)
 		}
+		if inv.RenewalOf != nil || inv.UpgradeOf != nil {
+			b.Deployments.RecheckFiles()
+		}
 	}
 	return err
 }
