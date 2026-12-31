@@ -18,7 +18,7 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/repository"
 )
 
-// AppSource says where a client's own application comes from.
+// AppSource says where a client's own application or landing page comes from.
 type AppSource struct {
 	SourceType string `json:"source_type" validate:"required,oneof=docker_app git_app zip_app"`
 	// RepoOrImage is the name of the ZIP for zip_app, and ignored as input.
@@ -27,12 +27,22 @@ type AppSource struct {
 	ContainerPort int    `json:"container_port" validate:"required,gte=1,lte=65535"`
 }
 
-// setSource checks the source and puts it on the client's deployment.
-func (s *Deployments) setSource(ctx context.Context, d *domain.Deployment, in AppSource) error {
+// ownUpload returns the client's upload, if the service can run it.
+func (s *Deployments) ownUpload(ctx context.Context, d domain.Deployment, site bool, id int64) (domain.AppUpload, error) {
+	upload, err := s.Uploads.Own(ctx, d.UserID, id)
+	if err == nil && site && upload.NeedsServer {
+		err = domain.E(domain.KindInvalid, "needs_server", "this project runs a server; order a backend, or export it as static files")
+	}
+	return upload, err
+}
+
+// setSource checks the source and puts it on the client's deployment, which is
+// a landing page when site is true.
+func (s *Deployments) setSource(ctx context.Context, d *domain.Deployment, site bool, in AppSource) error {
 	source := strings.TrimSpace(in.RepoOrImage)
 	d.UploadID = nil
 	if in.SourceType == domain.TemplateZipApp {
-		upload, err := s.Uploads.Own(ctx, d.UserID, in.UploadID)
+		upload, err := s.ownUpload(ctx, *d, site, in.UploadID)
 		if err != nil {
 			return err
 		}
@@ -48,6 +58,9 @@ func (s *Deployments) setSource(ctx context.Context, d *domain.Deployment, in Ap
 		return errMining
 	}
 	d.TemplateType, d.RepoOrImage, d.ContainerPort = in.SourceType, source, in.ContainerPort
+	if site {
+		d.TemplateType = domain.SiteType(in.SourceType)
+	}
 	return nil
 }
 
@@ -57,6 +70,8 @@ type AppInput struct {
 	// StorageFolders are kept between deployments, next to the automatic ones.
 	StorageFolders []string `json:"storage_folders" validate:"max=20"`
 }
+
+var errNoSource = domain.E(domain.KindConflict, "not_an_app", "this service does not run code of its own")
 
 var errMining = domain.E(domain.KindInvalid, "mining_not_allowed", "mining cryptocurrency is not allowed")
 
@@ -95,8 +110,8 @@ func (s *Deployments) Env(d domain.Deployment) ([]domain.EnvVar, error) {
 // SaveApp stores the application's settings and deploys them, unless the
 // order is still unpaid.
 func (s *Deployments) SaveApp(ctx context.Context, d domain.Deployment, in AppInput) error {
-	if !d.IsApp() {
-		return domain.E(domain.KindConflict, "not_an_app", "this service is not a backend")
+	if d.Source() == "" {
+		return errNoSource
 	}
 	if d.Status != domain.StatusPendingPayment && d.Status != domain.StatusActive && d.Status != domain.StatusFailed {
 		return domain.E(domain.KindConflict, "invalid_state", "the settings of a %s deployment cannot be changed", d.Status)
@@ -104,7 +119,7 @@ func (s *Deployments) SaveApp(ctx context.Context, d domain.Deployment, in AppIn
 	if d.IsUpdating() {
 		return errUpdating
 	}
-	if err := s.setSource(ctx, &d, in.AppSource); err != nil {
+	if err := s.setSource(ctx, &d, d.OwnSite(), in.AppSource); err != nil {
 		return err
 	}
 	if err := checkEnv(in.Env); err != nil {
@@ -113,6 +128,9 @@ func (s *Deployments) SaveApp(ctx context.Context, d domain.Deployment, in AppIn
 	folders, err := cleanFolders(in.StorageFolders)
 	if err != nil {
 		return err
+	}
+	if d.OwnSite() && len(folders) > 0 {
+		return domain.E(domain.KindInvalid, "invalid_folder", "a landing page keeps no files between deployments")
 	}
 	d.StorageFolders = folders
 	d.EncryptedEnv = nil
@@ -142,8 +160,8 @@ func (s *Deployments) SaveApp(ctx context.Context, d domain.Deployment, in AppIn
 // Redeploy installs the application again from scratch, with a short
 // interruption. See Update for the way without one.
 func (s *Deployments) Redeploy(ctx context.Context, d domain.Deployment) error {
-	if !d.IsApp() {
-		return domain.E(domain.KindConflict, "not_an_app", "this service is not a backend")
+	if d.Source() == "" {
+		return errNoSource
 	}
 	return s.Provision(ctx, d.ID)
 }

@@ -30,16 +30,22 @@ const (
 	staticPort  = 80
 )
 
-// isApp tells a client's own application from a website served by nginx.
-func (s Site) isApp() bool {
-	return domain.IsAppType(s.Template)
+// ownCode tells the client's own code from a page that we serve with nginx.
+func (s Site) ownCode() bool { return domain.SourceOf(s.Template) != "" }
+
+// isApp tells a backend from a website.
+func (s Site) isApp() bool { return domain.IsAppType(s.Template) }
+
+func (s Site) built() bool {
+	source := domain.SourceOf(s.Template)
+	return source == domain.TemplateGitApp || source == domain.TemplateZipApp
 }
 
 // isDatabase tells a database without a backend from everything with a website.
 func (s Site) isDatabase() bool { return s.Template == domain.TemplateDatabase }
 
 func (s Site) image() string {
-	switch s.Template {
+	switch domain.SourceOf(s.Template) {
 	case domain.TemplateDockerApp:
 		return s.RepoOrImage
 	case domain.TemplateGitApp, domain.TemplateZipApp:
@@ -50,7 +56,7 @@ func (s Site) image() string {
 }
 
 func (s Site) port() int {
-	if s.isApp() {
+	if s.ownCode() {
 		return s.Port
 	}
 	return staticPort
@@ -63,30 +69,37 @@ func (s Site) preparing() string {
 	if s.isApp() {
 		return "Menyiapkan aplikasi"
 	}
+	if s.ownCode() {
+		return "Menyiapkan website"
+	}
 	return "Menyiapkan berkas website"
 }
 
 func (s Site) building() string {
-	if s.Template == domain.TemplateZipApp {
-		return "Membangun aplikasi dari berkas ZIP"
+	what, from := "website", "repositori Git"
+	if s.isApp() {
+		what = "aplikasi"
 	}
-	return "Membangun aplikasi dari repositori Git"
+	if domain.SourceOf(s.Template) == domain.TemplateZipApp {
+		from = "berkas ZIP"
+	}
+	return "Membangun " + what + " dari " + from
 }
 
 // source tells node.sh how to prepare the site, and which repository to clone.
 func (s Site) source() (kind, repo string) {
-	switch s.Template {
+	switch domain.SourceOf(s.Template) {
 	case domain.TemplateDockerApp:
 		return "image", ""
 	case domain.TemplateGitApp:
 		return "build", s.RepoOrImage
 	case domain.TemplateZipApp:
 		return "build", "" // already unpacked
-	case domain.TemplateStaticSite:
-		return "files", s.RepoOrImage
-	default:
-		return "files", ""
 	}
+	if s.Template == domain.TemplateStaticSite {
+		return "files", s.RepoOrImage
+	}
+	return "files", ""
 }
 
 // environment lets the client's own variables replace the database ones, for
@@ -149,7 +162,7 @@ func renderCompose(s Site) (string, error) {
 	cpu := func(n float64) string { return fmt.Sprintf("%.2f", n) }
 	data := map[string]any{
 		"ID": s.DeploymentID, "Image": s.image(), "RAMMB": s.RAMMB, "CPU": cpu(s.CPU), "Env": s.environment(),
-		"Standalone": s.isDatabase(), "Static": !s.isApp(), "Built": s.Template == domain.TemplateGitApp || s.Template == domain.TemplateZipApp,
+		"Standalone": s.isDatabase(), "Static": !s.ownCode(), "Built": s.built(),
 	}
 	if d := s.Database; d != nil {
 		engine, known := engines[d.Engine]

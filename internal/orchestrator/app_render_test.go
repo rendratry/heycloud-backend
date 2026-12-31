@@ -85,3 +85,24 @@ func TestEveryEngineRenders(t *testing.T) {
 		t.Error("an unknown engine must fail")
 	}
 }
+
+func TestLandingPageFromOwnCode(t *testing.T) {
+	for template, want := range map[string]struct{ image, source, repo string }{
+		"docker_site": {"acme/web:1", "image", ""},
+		"git_site":    {"hc-app-9", "build", "acme/web:1"},
+		"zip_site":    {"hc-app-9", "build", ""},
+	} {
+		s := Site{DeploymentID: 9, Template: template, RepoOrImage: "acme/web:1", Port: 8080}
+		compose, err := renderCompose(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(compose, `image: "`+want.image+`"`) || !strings.Contains(compose, `"PORT": "8080"`) || strings.Contains(compose, "public:/usr") ||
+			strings.Contains(compose, "pull_policy: never") != (want.source == "build") {
+			t.Errorf("%s: unexpected\n%s", template, compose)
+		}
+		if source, repo := s.source(); source != want.source || repo != want.repo {
+			t.Errorf("%s: got %q %q", template, source, repo)
+		}
+	}
+}

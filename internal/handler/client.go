@@ -245,7 +245,7 @@ type deploymentView struct {
 	DNSRecords []dnsRecord `json:"dns_records"`
 	// Database is the summary; the login has its own endpoint.
 	Database *databaseView `json:"database"`
-	// Update is nil for websites. The application keeps running during one.
+	// Update is nil for services without code of the client. The application keeps running during one.
 	Update *updateView `json:"update"`
 	// Storage is nil when the service keeps no files or photos.
 	Storage *storageView `json:"storage"`
@@ -419,7 +419,7 @@ func (a *API) view(d repository.DeploymentRow) deploymentView {
 		live := "https://" + hosts[0]
 		v.LiveURL = &live
 	}
-	if d.IsApp() {
+	if d.Source() != "" {
 		v.Update = &updateView{d.UpdateState, d.UpdateError}
 	}
 	if d.CustomDomain != nil && d.Subdomain != nil {

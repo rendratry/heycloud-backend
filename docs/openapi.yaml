@@ -1812,10 +1812,10 @@ paths:
     get:
       tags:
       - Client
-      summary: Read a backend's source and environment variables
+      summary: Read the source and environment variables of a backend or landing page
       operationId: getApiV1DeploymentsByidApp
       description: >-
-        404 for websites. Never available to admins.
+        404 for pages from a template and databases. Never available to admins.
       parameters:
       - name: id
         in: path
@@ -2123,7 +2123,7 @@ paths:
       summary: Publish the latest commit or image
       operationId: postApiV1DeploymentsByidRedeploy
       description: >-
-        Backends only, while status is active or failed.
+        Backends, and landing pages from the client's own code, while status is active or failed.
       parameters:
       - name: id
         in: path
@@ -2156,7 +2156,7 @@ paths:
       summary: Look for a newer version of an application
       operationId: getApiV1DeploymentsByidUpdate
       description: >-
-        Backends from a Docker image or Git repository, while status is active. Compares what runs with the image tag in its registry, or
+        Services from a Docker image or Git repository, while status is active. Compares what runs with the image tag in its registry, or
         the default branch of the repository. Takes a few seconds. At most 20 per minute. Errors: invalid_state, update_running,
         no_update_check (a ZIP has nothing to compare with), source_unavailable, and 503 update_check_failed.
       parameters:
@@ -7378,7 +7378,8 @@ components:
           type: string
           maxLength: 300
           description: 'Required except for zip_app. docker_app: public image such as nginx:alpine. git_app: public https
-            Git URL with a Dockerfile at its root. zip_app: ignored, and answered with the name of the ZIP.'
+            Git URL. A backend needs a Dockerfile at its root, a landing page only for more than static files. zip_app:
+            ignored, and answered with the name of the ZIP.'
         upload_id:
           type: integer
           format: int64
@@ -7404,6 +7405,11 @@ components:
           description: >-
             Detected tech stack: dockerfile, static, react, vue, angular, svelte, astro, gatsby, vite, nextjs, nuxt,
             sveltekit, nestjs, node, laravel, symfony, codeigniter, php, django, fastapi, flask, python, go, java or dotnet.
+        needs_server:
+          type: boolean
+          description: >-
+            True when the project does not end up as static files. A landing page then refuses it with the error
+            needs_server. False for a project with its own Dockerfile.
         manages_port:
           type: boolean
           description: False when the project itself has to listen on PORT.
@@ -7425,6 +7431,7 @@ components:
       - id
       - file_name
       - kind
+      - needs_server
       - manages_port
       - file_count
       - unpacked_bytes
@@ -7544,12 +7551,13 @@ components:
           - $ref: '#/components/schemas/Address'
           - type: object
             properties:
+              source:
+                $ref: '#/components/schemas/AppSource'
               template_id:
                 type: integer
                 format: int64
                 description: An id from GET /api/v1/templates.
-            required:
-            - template_id
+          description: A landing page, either from the client's own code (source) or from a template (template_id).
         app:
           allOf:
           - $ref: '#/components/schemas/Address'
@@ -8174,8 +8182,13 @@ components:
           - docker_app
           - git_app
           - zip_app
+          - docker_site
+          - git_site
+          - zip_site
           - database
-          description: database is one without a backend. static_site is no longer sold; existing sites keep it.
+          description: >-
+            The types ending in _app are backends, those ending in _site landing pages from the client's own code.
+            database is one without a backend. static_site is no longer sold; existing sites keep it.
         template_id:
           type:
           - integer

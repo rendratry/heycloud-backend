@@ -9,8 +9,8 @@ import (
 func (s *Store) CreateUpload(ctx context.Context, u *domain.AppUpload) (err error) {
 	u.CreatedAt = Now()
 	u.ID, err = s.insert(ctx, `INSERT INTO app_uploads
-		(user_id, file_name, storage_name, sha256, kind, file_count, unpacked_bytes, skipped, created_at)
-		VALUES (:user_id, :file_name, :storage_name, :sha256, :kind, :file_count, :unpacked_bytes, :skipped, :created_at)`, u)
+		(user_id, file_name, storage_name, sha256, kind, needs_server, file_count, unpacked_bytes, skipped, created_at)
+		VALUES (:user_id, :file_name, :storage_name, :sha256, :kind, :needs_server, :file_count, :unpacked_bytes, :skipped, :created_at)`, u)
 	return err
 }
 

@@ -45,9 +45,11 @@ type Address struct {
 	CustomDomain string `json:"custom_domain" validate:"max=253"`
 }
 
+// SiteInput is a landing page, from the client's own code or from a template.
 type SiteInput struct {
 	Address
-	TemplateID int64 `json:"template_id" validate:"required"`
+	Source     *AppSource `json:"source"`
+	TemplateID int64      `json:"template_id" validate:"required_without=Source,excluded_with=Source"`
 }
 
 type AppOrder struct {
@@ -145,6 +147,9 @@ func (b *Billing) newSite(ctx context.Context, userID, packageID int64, in *Site
 	if err != nil {
 		return nil, err
 	}
+	if in.Source != nil {
+		return d, b.Deployments.setSource(ctx, d, true, *in.Source)
+	}
 	t, err := b.Store.SiteTemplateByID(ctx, in.TemplateID)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !t.IsActive {
 		return nil, domain.E(domain.KindConflict, "template_unavailable", "template_id is not an available template")
@@ -164,7 +169,7 @@ func (b *Billing) newApp(ctx context.Context, userID, packageID int64, in *AppOr
 	if err != nil {
 		return nil, err
 	}
-	return d, b.Deployments.setSource(ctx, d, in.AppSource)
+	return d, b.Deployments.setSource(ctx, d, false, in.AppSource)
 }
 
 // soldPackage returns a package that clients may order now.

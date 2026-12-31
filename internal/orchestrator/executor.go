@@ -52,7 +52,7 @@ type Site struct {
 	MoveFilesFrom *Target
 	// RestoreFiles opens the backup that the application starts with.
 	RestoreFiles func(ctx context.Context) (io.ReadCloser, error)
-	// Project is the checked .tar.gz of a TemplateZipApp, only for Provision.
+	// Project is the checked .tar.gz of a project from a ZIP, only for Provision and Update.
 	Project io.Reader
 }
 

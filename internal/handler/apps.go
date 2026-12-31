@@ -22,6 +22,15 @@ func (a *API) ownApp(r *http.Request) (repository.DeploymentRow, error) {
 	return d, err
 }
 
+// ownCode returns the client's own backend, or landing page from their own code.
+func (a *API) ownCode(r *http.Request) (repository.DeploymentRow, error) {
+	d, err := a.ownDeployment(r)
+	if err == nil && d.Source() == "" {
+		err = domain.NotFound("application")
+	}
+	return d, err
+}
+
 // ownWithDatabase returns the client's own backend, or database without one.
 func (a *API) ownWithDatabase(r *http.Request) (repository.DeploymentRow, error) {
 	d, err := a.ownDeployment(r)
@@ -38,7 +47,7 @@ type appView struct {
 }
 
 func (a *API) getApp(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownCode(r)
 	if err != nil {
 		return err
 	}
@@ -47,7 +56,7 @@ func (a *API) getApp(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	view := appView{AppInput: service.AppInput{Env: env, StorageFolders: append([]string{}, d.StorageFolders...),
-		AppSource: service.AppSource{SourceType: d.TemplateType, RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort}}}
+		AppSource: service.AppSource{SourceType: d.Source(), RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort}}}
 	if d.UploadID != nil {
 		upload, err := a.Store.UploadByID(r.Context(), *d.UploadID)
 		if err != nil {
@@ -59,7 +68,7 @@ func (a *API) getApp(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) updateApp(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownCode(r)
 	if err != nil {
 		return err
 	}
@@ -74,7 +83,7 @@ func (a *API) updateApp(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) redeploy(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownCode(r)
 	if err != nil {
 		return err
 	}
@@ -88,7 +97,7 @@ func (a *API) redeploy(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) checkUpdate(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownCode(r)
 	if err != nil {
 		return err
 	}
@@ -100,7 +109,7 @@ func (a *API) checkUpdate(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) updateToLatest(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownCode(r)
 	if err != nil {
 		return err
 	}

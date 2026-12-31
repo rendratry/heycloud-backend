@@ -25,8 +25,8 @@ var errUpdating = domain.E(domain.KindConflict, "update_running", "wait until th
 
 func updatable(d domain.Deployment) error {
 	switch {
-	case !d.IsApp():
-		return domain.E(domain.KindConflict, "not_an_app", "this service is not a backend")
+	case d.Source() == "":
+		return errNoSource
 	case d.Status != domain.StatusActive:
 		return domain.E(domain.KindConflict, "invalid_state", "a %s deployment cannot be updated", d.Status)
 	case d.IsUpdating():
@@ -48,7 +48,7 @@ func (s *Deployments) CheckUpdate(ctx context.Context, d domain.Deployment) (Upd
 	if err := updatable(d); err != nil {
 		return out, err
 	}
-	if d.TemplateType == domain.TemplateZipApp {
+	if d.Source() == domain.TemplateZipApp {
 		return out, domain.E(domain.KindConflict, "no_update_check", "a ZIP has no newer version to look for, upload a new one")
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkUpdate)
@@ -75,11 +75,11 @@ func (s *Deployments) Update(ctx context.Context, d domain.Deployment, uploadID 
 		return err
 	}
 	var upload *int64
-	if d.TemplateType == domain.TemplateZipApp {
+	if d.Source() == domain.TemplateZipApp {
 		if uploadID == 0 {
 			return domain.E(domain.KindInvalid, "upload_required", "upload_id is required for an application from a ZIP")
 		}
-		u, err := s.Uploads.Own(ctx, d.UserID, uploadID)
+		u, err := s.ownUpload(ctx, d, d.OwnSite(), uploadID)
 		if err != nil {
 			return err
 		}
@@ -197,7 +197,7 @@ func (s *Deployments) runUpdate(ctx context.Context, id int64) (domain.Deploymen
 	if err := s.Store.HostsPublished(ctx, d); err != nil {
 		slog.Error("cannot save the published hostnames", "deployment_id", id, "error", err)
 	}
-	log(domain.LevelInfo, "Aplikasi sudah diperbarui", true)
+	log(domain.LevelInfo, noun(d)+" sudah diperbarui", true)
 	return d, nil
 }
 

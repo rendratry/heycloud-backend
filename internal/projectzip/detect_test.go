@@ -51,7 +51,7 @@ func TestDetect(t *testing.T) {
 		for _, f := range c.files {
 			for _, z := range openZip(t, src) {
 				if z.Name == f.name {
-					entries = append(entries, entry{z, f.name})
+					entries = append(entries, entry{file: z, path: f.name})
 				}
 			}
 		}
@@ -115,5 +115,34 @@ func TestStartScriptsFollowTheDatabaseEngine(t *testing.T) {
 				t.Errorf("the database of the client's computer is still in .env")
 			}
 		}
+	}
+}
+
+func TestDetectFrontend(t *testing.T) {
+	manifest := func(rest string) []byte { return []byte("{" + rest + "}") }
+	react := manifest(`"scripts":{"build":"vite build"},"dependencies":{"react":"19"}`)
+	next := manifest(`"scripts":{"build":"next build","start":"next start"},"dependencies":{"next":"16"}`)
+	for name, c := range map[string]struct {
+		files       map[string][]byte
+		kind        string
+		needsServer bool
+		dockerfile  string
+	}{
+		"static":         {map[string][]byte{"index.html": nil}, KindStatic, false, "FROM nginx"},
+		"pages + tools":  {map[string][]byte{"index.html": nil, "package.json": manifest(`"devDependencies":{"prettier":"3"}`)}, KindStatic, false, "FROM nginx"},
+		"react":          {map[string][]byte{"index.html": nil, "package.json": react, "bun.lock": nil}, KindReact, false, "bun install"},
+		"next":           {map[string][]byte{"package.json": next}, KindNext, true, ""},
+		"next export":    {map[string][]byte{"package.json": next, "next.config.ts": []byte(`output: 'export'`)}, KindNext, false, "find out"},
+		"own dockerfile": {map[string][]byte{"package.json": next, "Dockerfile": nil}, KindDocker, false, ""},
+		"php":            {map[string][]byte{"index.php": nil}, KindPHP, true, ""},
+		"unknown":        {map[string][]byte{"README.md": nil}, "", true, ""},
+	} {
+		got, err := DetectFrontend(c.files)
+		if err != nil || got.Kind != c.kind || got.NeedsServer != c.needsServer || !strings.Contains(got.Dockerfile, c.dockerfile) {
+			t.Errorf("%s: got %+v, %v", name, got, err)
+		}
+	}
+	if _, err := DetectFrontend(map[string][]byte{"package.json": manifest("")}); err == nil {
+		t.Error("a project without any script must be refused")
 	}
 }

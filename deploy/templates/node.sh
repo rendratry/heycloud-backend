@@ -519,15 +519,18 @@ build_image() {
 }
 
 # Gets the image of an application: "image" pulls it, "build" makes it from the
-# repository, or from the project that "unpack" left. Also notes which version
+# repository, or from the project that "unpack" or "fetch" left. Also notes which version
 # this is; "update-check" compares it with the newest one.
 fetch_app() { # <image|build> <git url or empty>
-  rm -f "$DIR/version.new"
   if [ "$1" = build ]; then
-    [ -z "$2" ] || clone "$2" src
+    if [ -n "$2" ]; then
+      rm -f "$DIR/version.new"
+      clone "$2" src
+    fi
     [ -f "$DIR/src/Dockerfile" ] && [ ! -L "$DIR/src/Dockerfile" ] || exit 20
     build_image
   else
+    rm -f "$DIR/version.new"
     shown compose pull --quiet web || exit 24
     image=$(compose config --images web)
     docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | sed -n 's/.*@//p' >"$DIR/version.new"
@@ -793,9 +796,21 @@ case $CMD in
     ) </dev/null
     ;;
   unpack) # <id>, reads the project as a .tar.gz from stdin
-    rm -rf "$DIR/src"
+    rm -rf "$DIR/src" "$DIR/version.new"
     mkdir -p "$DIR/src"
     tar -xzf - -C "$DIR/src" --no-same-owner
+    ;;
+  fetch) clone "$3" src ;; # <id> <git url>, leaves the project like "unpack" does
+  main-files) # <id>, writes a .tar of the main folder of the project to stdout
+    # All names, but only what detect.go reads of a frontend has its content.
+    look=$(mktemp -d)
+    trap 'rm -rf "$look"' EXIT
+    cd "$DIR/src"
+    find . -maxdepth 1 -type f -print0 | head -z -n 5000 | (cd "$look" && xargs -0 -r touch)
+    for name in package.json .nvmrc .node-version Procfile next.config.*; do
+      if [ -f "$name" ] && [ ! -L "$name" ]; then head -c 1048576 "$name" >"$look/$name"; fi
+    done
+    tar -C "$look" -cf - .
     ;;
   photos) # <id>, lists the photos of a page with their sizes
     [ ! -d "$DIR/public/photos" ] || find "$DIR/public/photos" -type f -printf '%f %s\n'

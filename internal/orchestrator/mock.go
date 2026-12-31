@@ -115,7 +115,7 @@ func (m MockExecutor) Update(ctx context.Context, _ Target, s Site, log LogFunc)
 func (m MockExecutor) CheckUpdate(ctx context.Context, _ Target, s Site) (Versions, error) {
 	version := func(n int64) string {
 		sum := sha256.Sum256(fmt.Appendf(nil, "%s %d", s.RepoOrImage, n))
-		if s.Template == domain.TemplateDockerApp {
+		if domain.SourceOf(s.Template) == domain.TemplateDockerApp {
 			return "sha256:" + hex.EncodeToString(sum[:])
 		}
 		return hex.EncodeToString(sum[:20])

@@ -200,6 +200,10 @@ const (
 	// TemplateDatabase is a database without a backend. It has no website, and
 	// its ClientDatabase holds everything about it.
 	TemplateDatabase = "database"
+	// The same three sources for a landing page, see SourceOf.
+	TemplateDockerSite = "docker_site"
+	TemplateGitSite    = "git_site"
+	TemplateZipSite    = "zip_site"
 
 	SSLPending = "pending"
 	SSLActive  = "active"
@@ -232,7 +236,7 @@ type Deployment struct {
 	TemplateID    *int64  `db:"template_id"` // set for TemplatePage
 	Content       Content `db:"content"`
 	RepoOrImage   string  `db:"repo_or_image"`
-	UploadID      *int64  `db:"upload_id"` // set for TemplateZipApp
+	UploadID      *int64  `db:"upload_id"` // set when the source is a ZIP
 	ContainerPort int     `db:"container_port"`
 	EncryptedEnv  *string `db:"encrypted_env"`
 	// StorageFolders are kept next to the automatic ones.
@@ -292,10 +296,38 @@ const StorageDir = "/data"
 // IsApp tells a client's own application from a website.
 func (d Deployment) IsApp() bool { return IsAppType(d.TemplateType) }
 
+// OwnSite is a landing page from the client's own code instead of a template.
+func (d Deployment) OwnSite() bool { return d.Source() != "" && !d.IsApp() }
+
+// Source is SourceOf for this service.
+func (d Deployment) Source() string { return SourceOf(d.TemplateType) }
+
 func (d Deployment) IsDatabase() bool { return d.TemplateType == TemplateDatabase }
 
 func IsAppType(templateType string) bool {
 	return templateType == TemplateDockerApp || templateType == TemplateGitApp || templateType == TemplateZipApp
+}
+
+var siteSources = map[string]string{TemplateDockerSite: TemplateDockerApp, TemplateGitSite: TemplateGitApp, TemplateZipSite: TemplateZipApp}
+
+// SourceOf tells where the client's own code comes from: TemplateDockerApp,
+// TemplateGitApp or TemplateZipApp, for backends and landing pages alike. It is
+// empty for services without code of the client.
+func SourceOf(templateType string) string {
+	if IsAppType(templateType) {
+		return templateType
+	}
+	return siteSources[templateType]
+}
+
+// SiteType is the template type of a landing page with this source.
+func SiteType(source string) string {
+	for site, s := range siteSources {
+		if s == source {
+			return site
+		}
+	}
+	return ""
 }
 
 // IncludedStorageGB is the storage that comes with the package. A client keeps
@@ -313,12 +345,15 @@ func (d Deployment) StorageMB(pkg PackageFeatures) int {
 
 // AppUpload is a project that a client sent as a ZIP and that passed the checks.
 type AppUpload struct {
-	ID            int64      `db:"id" json:"id"`
-	UserID        int64      `db:"user_id" json:"-"`
-	FileName      string     `db:"file_name" json:"file_name"`
-	StorageName   string     `db:"storage_name" json:"-"`
-	SHA256        string     `db:"sha256" json:"-"`
-	Kind          string     `db:"kind" json:"kind"`
+	ID          int64  `db:"id" json:"id"`
+	UserID      int64  `db:"user_id" json:"-"`
+	FileName    string `db:"file_name" json:"file_name"`
+	StorageName string `db:"storage_name" json:"-"`
+	SHA256      string `db:"sha256" json:"-"`
+	Kind        string `db:"kind" json:"kind"`
+	// NeedsServer means that it does not end up as finished files, so it cannot
+	// be a landing page. False for a Dockerfile, because only the client knows.
+	NeedsServer   bool       `db:"needs_server" json:"needs_server"`
 	FileCount     int        `db:"file_count" json:"file_count"`
 	UnpackedBytes int64      `db:"unpacked_bytes" json:"unpacked_bytes"`
 	Skipped       StringList `db:"skipped" json:"skipped"`
