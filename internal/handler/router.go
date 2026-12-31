@@ -175,6 +175,9 @@ func (a *API) Routes() (http.Handler, error) {
 			get(r, "/deployments/{id}", a.getDeployment)
 			r.Method(http.MethodPatch, "/deployments/{id}", endpoint(a.updateDeployment))
 			get(r, "/deployments/{id}/logs", a.deploymentLogs)
+			get(r, "/deployments/{id}/visits", a.deploymentVisits)
+			// These read from the node.
+			r.With(limit(60, time.Minute)).Method(http.MethodGet, "/deployments/{id}/usage", endpoint(a.deploymentUsage))
 			get(r, "/deployments/{id}/content", a.getContent)
 			r.Method(http.MethodPut, "/deployments/{id}/content", endpoint(a.updateContent))
 			get(r, "/deployments/{id}/app", a.getApp)

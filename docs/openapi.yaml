@@ -1586,6 +1586,102 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/visits:
+    get:
+      tags:
+      - Client
+      summary: Visitors and page views per day
+      operationId: getDeploymentVisits
+      description: >-
+        One entry per day in Jakarta, the last one is today. Counts are null for days before the service was installed.
+        A visitor who comes back on another day counts again, so do not add up visitors of several days. Updated about
+        every 2 minutes.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: days
+        in: query
+        schema:
+          type: integer
+          enum:
+          - 7
+          - 30
+          - 90
+          default: 30
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VisitDay'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/usage:
+    get:
+      tags:
+      - Client
+      summary: Load and traffic of one service
+      operationId: getDeploymentUsage
+      description: >-
+        CPU and memory are only given as a share of what the package allows. Readings are up to 30 seconds old.
+        Errors: service_not_installed (409), usage_unavailable (502).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: range
+        in: query
+        schema:
+          type: string
+          enum:
+          - 1h
+          - 6h
+          - 24h
+          - 7d
+          default: 24h
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ClientUsage'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/content:
     get:
       tags:
@@ -5786,6 +5882,69 @@ components:
               $ref: '#/components/schemas/Points'
             requests_per_minute:
               $ref: '#/components/schemas/Points'
+    VisitDay:
+      type: object
+      properties:
+        day:
+          type: integer
+          format: int64
+          description: Midnight in Jakarta, epoch milliseconds.
+        visitors:
+          type:
+          - integer
+          - 'null'
+        page_views:
+          type:
+          - integer
+          - 'null'
+    ClientUsage:
+      type: object
+      description: Values at from, from + step_ms and so on. null means not measured.
+      properties:
+        from:
+          type: integer
+          format: int64
+        step_ms:
+          type: integer
+          format: int64
+        values:
+          type: object
+          description: The database values are missing without a database.
+          properties:
+            cpu_percent:
+              $ref: '#/components/schemas/Points'
+            ram_percent:
+              $ref: '#/components/schemas/Points'
+            database_cpu_percent:
+              $ref: '#/components/schemas/Points'
+            database_ram_percent:
+              $ref: '#/components/schemas/Points'
+            requests_ok:
+              $ref: '#/components/schemas/Points'
+            requests_client_error:
+              $ref: '#/components/schemas/Points'
+            requests_server_error:
+              $ref: '#/components/schemas/Points'
+            bytes_out_per_second:
+              $ref: '#/components/schemas/Points'
+            p95_ms:
+              $ref: '#/components/schemas/Points'
+        totals:
+          type: object
+          description: Over the whole period.
+          properties:
+            requests:
+              type: number
+            errors:
+              type: number
+              description: Responses with a 5xx status.
+            bytes_out:
+              type: number
+            p95_ms:
+              type:
+              - number
+              - 'null'
+              description: 95% of the requests were answered within this time.
     SiteSeries:
       type: object
       description: Values at from, from + step_ms and so on. null means not measured.
