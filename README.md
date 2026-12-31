@@ -64,6 +64,14 @@ In development with empty iPaymu credentials, `POST /api/v1/dev/invoices/{id}/si
 
 **Unpaid orders** are closed 6 hours after the due date, which frees the hostname.
 
+## Invoices and payment history
+
+Clients see their payments, newest first, through `GET /api/v1/invoices?status=paid&sort=paid_at` and download any invoice from `GET /api/v1/invoices/{id}/pdf`. `internal/invoicepdf` draws the PDF on request, so nothing is stored.
+
+Set your business details in `INVOICE_SELLER_NAME`, `_ADDRESS`, `_NPWP`, `_EMAIL` and `_PHONE`. Empty values are left out. They apply to every download, also of older invoices.
+
+The PDF is a commercial invoice, not a tax invoice (*faktur pajak*), and shows no PPN. A payment confirmed by an admin does not show the admin's note.
+
 ## Google sign-in
 
 Clients can use "Lanjutkan dengan Google" next to email and password. The button appears once the credentials below are set.
@@ -197,6 +205,25 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
 
 ## Going to production
 
+1. Have a MySQL 8 database and an empty server for the API. Do not run client sites on the same server: their Caddy needs ports 80 and 443.
+2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `DB_DSN`, the two secrets, the first superadmin and the iPaymu credentials. `deploy/docker-compose.yml` is for local use.
+3. Build and start the API. It migrates and seeds the database by itself:
+
+   ```sh
+   docker build -f deploy/Dockerfile -t heycloud-api .
+   docker run -d --name heycloud-api --restart unless-stopped --env-file .env -p 127.0.0.1:8080:8080 heycloud-api
+   curl http://127.0.0.1:8080/healthz
+   ```
+
+   Docker reads `--env-file` literally, so write values without quotes there, also those with spaces.
+4. Put a reverse proxy with HTTPS in front as `api.heycloud.id`. With Caddy: `api.heycloud.id { reverse_proxy 127.0.0.1:8080 }`.
+5. Deploy the website (see its README) with `NEXT_PUBLIC_API_URL=https://api.heycloud.id`.
+6. Sign in at `/admin`, set the real prices at `/admin/packages`, and add the first nodes with the tags `umkm-shared` and `high-cpu`.
+
+To update, back up the database, build again and replace the container. Deploy the API and the website together. `golang-migrate` skips a migration whose number is lower than one already applied, so a new migration always takes the next free number (000006 is unused on purpose).
+
+Keep in mind:
+
 - Use `APP_ENV=production`. It refuses mock payments and the mock orchestrator, and marks the session cookie `Secure`.
 - Set `TRUST_PROXY_HEADERS=true` behind your own reverse proxy, otherwise rate limits treat all visitors as one.
 - Back up `ENCRYPTION_MASTER_KEY`. Without it every node credential must be entered again.
@@ -243,6 +270,7 @@ internal/service        auth, orders, billing, routing, node setup, monitoring, 
 internal/handler        HTTP handlers and middleware
 internal/sitepage       page templates: checks, rendering, built-ins
 internal/orchestrator   SSHExecutor, MockExecutor
+internal/invoicepdf     PDF invoices
 internal/payment        iPaymu v2, mock gateway
 internal/dns            Cloudflare records of client subdomains
 internal/registrar      registrar interface, mock
