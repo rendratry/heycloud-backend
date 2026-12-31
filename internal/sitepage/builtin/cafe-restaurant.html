@@ -6,74 +6,115 @@
 <title>{{.site_name}}</title>
 <meta name="description" content="{{if .tagline}}{{.tagline}}{{else}}Menu, jam buka, dan lokasi {{.site_name}}{{end}}">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75,800;100,400;100,600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Young+Serif&display=swap">
 <style>
-:root{--ink:#1d1a14;--yellow:#f6c22d;--muted:#5f594c;--line:#cfcabd}
+:root{--ink:#35161b;--muted:#755a5e;--wine:#7a2433;--blush:#f8e9e7;--line:#e6d3d1}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
-body{margin:0;font:400 1.0625rem/1.55 Archivo,system-ui,sans-serif;color:var(--ink);background:#fff}
-h1,h2{font-weight:800;font-stretch:75%;text-transform:uppercase;line-height:.92;margin:0;overflow-wrap:anywhere}
-h3,p{margin:0}
-.wrap{max-width:72rem;margin:0 auto;padding:0 1.5rem}
+body{margin:0;font:400 1.0625rem/1.6 "Instrument Sans",system-ui,sans-serif;color:var(--ink);background:#fff}
+h1,h2,.brand{font-family:"Young Serif",Georgia,serif;font-weight:400;line-height:1.08;margin:0;overflow-wrap:anywhere;text-wrap:balance}
+h3,p,ul{margin:0}
+.wrap{max-width:74rem;margin:0 auto;padding:0 1.5rem}
 .text{white-space:pre-line;overflow-wrap:anywhere}
-.hero{background:var(--yellow)}
-.hero .wrap{padding-top:3.5rem;padding-bottom:3rem}
-.hero h1{font-size:clamp(3.5rem,14vw,10rem);letter-spacing:-.02em}
-.hero .row{display:grid;gap:2rem;margin-top:2.5rem}
-.tagline{font-size:1.4rem;line-height:1.35;max-width:26rem;font-weight:600;overflow-wrap:anywhere}
-.links{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:1.75rem}
-.button{padding:.85rem 1.4rem;background:var(--ink);color:#fff;font-weight:600;text-decoration:none;border:2px solid var(--ink)}
-.button.plain{background:none;color:var(--ink)}
-.button:hover{background:#fff;color:var(--ink)}
-.photo{width:100%;height:min(60vh,34rem);object-fit:cover;display:block}
-.menu{padding-top:4.5rem;padding-bottom:4.5rem;display:grid;gap:3.5rem}
-h2{font-size:clamp(2.5rem,6vw,4rem)}
-ul{list-style:none;margin:1.5rem 0 0;padding:0}
-li{padding:.9rem 0;border-top:1px solid var(--line)}
-.item{display:flex;justify-content:space-between;gap:1.5rem;font-weight:600;font-size:1.15rem}
+.top{display:flex;align-items:center;justify-content:space-between;gap:1.5rem;padding-top:1.25rem;padding-bottom:1.25rem}
+.brand{font-size:1.35rem}
+nav{display:flex;gap:1.75rem;font-weight:500;flex-shrink:0}
+nav a{color:inherit;text-decoration:none;padding:.35rem 0}
+nav a:hover{text-decoration:underline;text-underline-offset:.3em}
+.hero{display:grid;gap:2.5rem;padding-top:1.5rem;padding-bottom:4rem}
+h1{font-size:clamp(2.75rem,7vw,5rem);letter-spacing:-.02em}
+.tagline{margin-top:1.25rem;font-size:1.25rem;line-height:1.5;color:var(--muted);max-width:28rem;overflow-wrap:anywhere}
+.links{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:2rem}
+.button{display:inline-block;padding:.85rem 1.5rem;border:1px solid var(--wine);border-radius:99px;background:var(--wine);color:#fff;font-weight:600;text-decoration:none}
+.button:hover{background:#5f1925}
+.button.plain{background:none;color:var(--wine)}
+.button.plain:hover{background:var(--blush)}
+.picture{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:1.5rem;background:var(--blush)}
+.menu{border-top:1px solid var(--line);padding-top:4rem;padding-bottom:5rem}
+h2{font-size:clamp(2rem,4vw,2.75rem);letter-spacing:-.01em}
+.lists{display:grid;gap:3.5rem}
+.lists ul{list-style:none;padding:0;margin-top:1.75rem}
+.lists li{padding:.7rem 0}
+.item{display:flex;align-items:baseline;gap:.6rem;font-weight:600;font-size:1.125rem}
 .item span{min-width:0;overflow-wrap:anywhere}
-.item span+span{white-space:nowrap;font-variant-numeric:tabular-nums}
-li p,.note{color:var(--muted)}
-.note{grid-column:1/-1}
-footer{background:var(--ink);color:#fff;padding:4.5rem 0}
-footer .info{display:grid;gap:2.5rem;margin-top:2.5rem}
-footer h3{color:var(--yellow);font-size:1rem;font-weight:600;margin-bottom:.25rem}
-footer a{color:#fff;display:inline-block;padding:.2rem 0}
-a:focus-visible{outline:3px solid #1660d8;outline-offset:3px}
-@media(min-width:48rem){
-.hero .row{grid-template-columns:2fr 1fr;align-items:end}
-.menu{grid-template-columns:1fr 1fr;gap:4rem 5rem}
-footer .info{grid-template-columns:repeat(3,1fr)}
+.item i{flex:1 1 1.5rem;min-width:1.5rem;border-bottom:2px dotted #cfb3b1}
+.item .price{flex-shrink:0;font-weight:500;color:var(--wine);font-variant-numeric:tabular-nums}
+.lists li p,.note{color:var(--muted)}
+.lists li p{padding-right:5rem;overflow-wrap:anywhere}
+.note{margin-top:2.5rem}
+footer{background:var(--blush);padding:4rem 0}
+.info{display:grid;gap:2rem;margin-top:2rem}
+footer h3{font-size:1rem;font-weight:600}
+footer .text{color:var(--muted)}
+footer a:not(.button){color:var(--wine);font-weight:600;display:inline-block;padding:.25rem 0;text-underline-offset:.2em}
+a:focus-visible{outline:3px solid #2f6f4f;outline-offset:3px}
+@media(max-width:29.99rem){nav{display:none}}
+@media(min-width:52rem){
+.hero{grid-template-columns:1fr 1fr;gap:4rem;align-items:center;padding-bottom:5rem}
+.lists.two{grid-template-columns:1fr 1fr;gap:5rem}
+.lists:not(.two){max-width:40rem}
+.info{grid-template-columns:repeat(auto-fit,minmax(14rem,1fr))}
 }
 </style>
 </head>
 <body>
-<header class="hero"><div class="wrap">
-<h1>{{.site_name}}</h1>
-<div class="row">
+<header class="wrap top">
+<span class="brand">{{.site_name}}</span>
+<nav aria-label="Utama">
+{{if or .food .drinks}}<a href="#menu">Menu</a>{{end}}
+{{if or .address .hours .instagram_url}}<a href="#lokasi">Lokasi</a>{{end}}
+</nav>
+</header>
+<main>
+<div class="wrap hero">
 <div>
+<h1>{{.site_name}}</h1>
 {{if .tagline}}<p class="tagline">{{.tagline}}</p>{{end}}
 <div class="links">
 {{if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}?text=Halo%20{{.site_name}}%2C%20saya%20mau%20reservasi%20meja.">Reservasi lewat WhatsApp</a>{{end}}
 {{if .delivery_url}}<a class="button plain" href="{{.delivery_url}}" target="_blank" rel="noopener">Pesan antar</a>{{end}}
 </div>
 </div>
-{{if .hours}}<p class="text">{{.hours}}</p>{{end}}
+{{if .photo_url}}<img class="picture" src="{{.photo_url}}" alt="Suasana {{.site_name}}">
+{{else}}<svg class="picture" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs>
+<pattern id="cloth" width="80" height="80" patternUnits="userSpaceOnUse"><path fill="#8d2f3f" d="M0 0h80v80H0z"/><path fill="#fff" fill-opacity=".07" d="M0 0h40v80H0zM0 0h80v40H0z"/></pattern>
+</defs>
+<path fill="url(#cloth)" d="M0 0h640v640H0z"/>
+<g fill="#4a101b" fill-opacity=".28"><circle cx="262" cy="372" r="206"/><circle cx="508" cy="152" r="112"/><circle cx="548" cy="520" r="88"/></g>
+<circle cx="254" cy="360" r="204" fill="#fffaf6"/><circle cx="254" cy="360" r="158" fill="#f3e5dc"/>
+<path fill="#3f7a50" d="M116 300C170 214 300 190 398 262c-6 116-96 220-214 232-52-46-80-118-68-194z"/>
+<path d="M126 306c96 18 186 70 262-38M150 420c60-30 120-60 158-172M186 484c40-50 100-90 190-120" fill="none" stroke="#5c9669" stroke-width="4"/>
+<path fill="#fffdf8" d="M176 330c4-52 60-84 108-68 52 16 72 72 44 114-26 40-86 50-122 24-22-16-32-42-30-70z"/>
+<path d="M214 318l14-8m22 30l16 4m-46 24l12 8m40-74l14 6m10 40l12-8m-52 44l16-2m-52-58l10 10" stroke="#e6d9c8" stroke-width="5" stroke-linecap="round"/>
+<path fill="#fff" d="M268 366c18-28 62-34 86-10 26 24 20 66-8 82-26 16-52 2-74-8-26-12-20-40-4-64z"/><circle cx="314" cy="396" r="25" fill="#f3a72e"/><path d="M301 387c4-7 11-10 18-9" fill="none" stroke="#fbd58b" stroke-width="5" stroke-linecap="round"/>
+<g fill="#d3e6b8" stroke="#5c9a4f" stroke-width="6"><circle cx="168" cy="412" r="25"/><circle cx="200" cy="440" r="25"/><circle cx="238" cy="456" r="25"/></g>
+<path fill="#c43a2b" d="M326 264c22-14 54-2 58 22 4 26-22 44-46 36-26-8-34-42-12-58z"/><path d="M340 284l10 4m12-10l6 8m-22 16l10-2" stroke="#f0a08a" stroke-width="5" stroke-linecap="round"/>
+<circle cx="500" cy="142" r="110" fill="#fffaf6"/><circle cx="500" cy="142" r="84" fill="#f3e5dc"/>
+<path d="M558 188l38 34" stroke="#fff" stroke-width="22" stroke-linecap="round"/>
+<circle cx="500" cy="142" r="70" fill="#fff"/><circle cx="500" cy="142" r="58" fill="#6f4129"/>
+<path fill="#e9c9a2" d="M500 180c-30-18-42-36-34-54 7-15 26-14 34 2 8-16 27-17 34-2 8 18-4 36-34 54z"/>
+<circle cx="542" cy="512" r="86" fill="#2f5f73"/><circle cx="542" cy="512" r="68" fill="#e9b25a"/>
+<g fill="#fff6e2"><rect x="506" y="478" width="34" height="30" rx="7" transform="rotate(-16 523 493)"/><rect x="548" y="514" width="34" height="30" rx="7" transform="rotate(20 565 529)"/><rect x="506" y="530" width="28" height="26" rx="6" transform="rotate(8 520 543)"/></g>
+<path d="M560 474c10 2 18 8 22 16M486 520c2 8 6 14 12 18" stroke="#3f7a50" stroke-width="7" stroke-linecap="round" fill="none"/>
+<path d="M60 90l116 60" stroke="#e4d6cf" stroke-width="10" stroke-linecap="round"/><ellipse cx="44" cy="82" rx="38" ry="24" fill="#efe4de" transform="rotate(27 44 82)"/>
+</svg>{{end}}
 </div>
-</div></header>
-{{if .photo_url}}<img class="photo" src="{{.photo_url}}" alt="Suasana {{.site_name}}">{{end}}
-{{if or .food .drinks}}<main class="wrap menu">
-{{if .food}}<section><h2>Makanan</h2><ul>
-{{range .food}}<li><div class="item"><span>{{.name}}</span><span>{{.price}}</span></div>{{if .description}}<p>{{.description}}</p>{{end}}</li>
-{{end}}</ul></section>{{end}}
-{{if .drinks}}<section><h2>Minuman</h2><ul>
-{{range .drinks}}<li><div class="item"><span>{{.name}}</span><span>{{.price}}</span></div>{{if .description}}<p>{{.description}}</p>{{end}}</li>
-{{end}}</ul></section>{{end}}
+{{if or .food .drinks}}<section id="menu" class="menu"><div class="wrap">
+<div class="lists{{if and .food .drinks}} two{{end}}">
+{{if .food}}<div><h2>Makanan</h2><ul>
+{{range .food}}<li><div class="item"><span>{{.name}}</span>{{if .price}}<i></i><span class="price">{{.price}}</span>{{end}}</div>{{if .description}}<p>{{.description}}</p>{{end}}</li>
+{{end}}</ul></div>{{end}}
+{{if .drinks}}<div><h2>Minuman</h2><ul>
+{{range .drinks}}<li><div class="item"><span>{{.name}}</span>{{if .price}}<i></i><span class="price">{{.price}}</span>{{end}}</div>{{if .description}}<p>{{.description}}</p>{{end}}</li>
+{{end}}</ul></div>{{end}}
+</div>
 {{if .menu_note}}<p class="note">{{.menu_note}}</p>{{end}}
+</div></section>
+{{else}}<section class="menu"><p class="wrap">Daftar menu sedang disiapkan.</p></section>{{end}}
 </main>
-{{else}}<main class="wrap menu"><p class="note">Daftar menu sedang disiapkan.</p></main>{{end}}
-{{if or .address .hours .instagram_url}}<footer><div class="wrap">
-<h2>Mampir</h2>
+{{if or .address .hours .instagram_url}}<footer id="lokasi"><div class="wrap">
+<h2>Kunjungi kami</h2>
 <div class="info">
 {{if .address}}<div><h3>Alamat</h3><p class="text">{{.address}}</p>{{if .maps_url}}<a href="{{.maps_url}}" target="_blank" rel="noopener">Buka di Google Maps</a>{{end}}</div>{{end}}
 {{if .hours}}<div><h3>Jam buka</h3><p class="text">{{.hours}}</p></div>{{end}}

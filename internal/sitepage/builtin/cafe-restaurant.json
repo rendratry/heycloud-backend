@@ -27,9 +27,9 @@
     { "key": "delivery_url", "label": "Tautan pesan antar", "hint": "GoFood, GrabFood, atau ShopeeFood.", "type": "url" },
     { "key": "instagram_url", "label": "Tautan Instagram", "hint": "Misalnya https://instagram.com/namausaha.", "type": "url" }
   ],
-  "sample_name": "Warung Kopi Pojok",
+  "sample_name": "Kedai Sore",
   "sample": {
-    "tagline": "Kopi tubruk, nasi hangat, dan meja yang boleh dipakai lama",
+    "tagline": "Kopi, nasi hangat, dan camilan untuk sore yang santai",
     "hours": "Senin - Jumat, 07.00 - 22.00\nSabtu - Minggu, 08.00 - 23.00",
     "food": [
       { "name": "Nasi ayam sambal matah", "price": "32.000", "description": "Ayam suwir, telur setengah matang" },
