@@ -3,5 +3,5 @@ package templates
 
 import "embed"
 
-//go:embed *.tmpl *.sh *.yml
+//go:embed *.tmpl *.sh *.yml *.py
 var FS embed.FS

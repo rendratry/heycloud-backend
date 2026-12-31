@@ -92,3 +92,29 @@ func (a *API) adminTestAlert(w http.ResponseWriter, r *http.Request) error {
 	}
 	return ok(w, http.StatusAccepted, map[string]any{"recipients": to})
 }
+
+// --- Client ----------------------------------------------------------------
+
+func (a *API) deploymentVisits(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDeployment(r)
+	if err != nil {
+		return err
+	}
+	days, err := a.Monitoring.Visits(r.Context(), d, r.URL.Query().Get("days"))
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, days)
+}
+
+func (a *API) deploymentUsage(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDeployment(r)
+	if err != nil {
+		return err
+	}
+	report, err := a.Monitoring.ClientReport(r.Context(), d, r.URL.Query().Get("range"))
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, report)
+}

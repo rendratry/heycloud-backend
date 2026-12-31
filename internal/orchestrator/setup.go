@@ -54,8 +54,8 @@ func (e SSHExecutor) Setup(ctx context.Context, t Target, log SetupLog) error {
 		if err := c.script(ctx, line, "caddy"); err != nil {
 			return err
 		}
-		log("info", "Memasang Prometheus, node-exporter, dan cAdvisor")
-		for file, source := range map[string]string{"compose.yml": "monitoring-compose.yml", "prometheus.yml": "prometheus.yml"} {
+		log("info", "Memasang Prometheus, node-exporter, cAdvisor, dan penghitung pengunjung")
+		for file, source := range map[string]string{"compose.yml": "monitoring-compose.yml", "prometheus.yml": "prometheus.yml", "visits.py": "visits.py"} {
 			body, err := templates.FS.ReadFile(source)
 			if err != nil {
 				return err
