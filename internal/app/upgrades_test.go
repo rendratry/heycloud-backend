@@ -157,7 +157,7 @@ func TestRenewalReplacesOpenUpgrade(t *testing.T) {
 	// A yearly term keeps its cycle, and the open invoice never outlives the
 	// time before the renewal.
 	budi.pay(num(renewal["id"]))
-	e.endIn(budi, id, order, 7*dayM+5*hour)
+	e.endIn(budi, id, order, 10*dayM+5*hour)
 	inv = budi.upgrade(path, 3)
 	if due := int64(inv["due_at"].(float64)); due > time.Now().UnixMilli()+5*hour {
 		t.Fatalf("due at %v", time.UnixMilli(due))

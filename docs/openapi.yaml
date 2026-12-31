@@ -1082,6 +1082,30 @@ paths:
           $ref: '#/components/responses/Error'
         '429':
           $ref: '#/components/responses/Error'
+  /api/v1/auth/me/language:
+    put:
+      tags:
+      - Auth
+      summary: Choose the language of emails and invoices
+      operationId: putApiV1AuthMeLanguage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                language:
+                  $ref: '#/components/schemas/Language'
+              required:
+              - language
+      responses:
+        '204':
+          description: Saved
+        '401':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
   /api/v1/packages:
     get:
       tags:
@@ -5623,6 +5647,9 @@ components:
                 type: string
               package_name:
                 type: string
+              package_name_en:
+                type: string
+                description: English name. Empty when there is none.
               user_name:
                 type: string
               status:
@@ -5863,9 +5890,17 @@ components:
           maxLength: 72
       required:
       - password
+    Language:
+      type: string
+      enum:
+      - id
+      - en
+      default: id
     User:
       type: object
       properties:
+        language:
+          $ref: '#/components/schemas/Language'
         id:
           type: integer
           format: int64
@@ -6016,6 +6051,8 @@ components:
     RegisterInput:
       type: object
       properties:
+        language:
+          $ref: '#/components/schemas/Language'
         name:
           type: string
           minLength: 2
@@ -6038,6 +6075,8 @@ components:
     GoogleRegisterInput:
       type: object
       properties:
+        language:
+          $ref: '#/components/schemas/Language'
         name:
           type: string
           minLength: 2
@@ -6074,6 +6113,11 @@ components:
           items:
             type: string
             description: Line shown on the pricing page, in Indonesian.
+        items_en:
+          type: array
+          items:
+            type: string
+          description: The same lines in English. Missing or empty when there are none.
       required:
       - storage_gb
       - ram_mb
@@ -6112,8 +6156,14 @@ components:
           type: string
         name:
           type: string
+        name_en:
+          type: string
+          description: English name. Empty when there is none.
         description:
           type: string
+        description_en:
+          type: string
+          description: English text. Empty when there is none.
         price_monthly_idr:
           type: integer
           format: int64
@@ -6163,8 +6213,16 @@ components:
           type: string
         name:
           type: string
+        name_en:
+          type: string
+          maxLength: 120
+          description: English name. Empty when there is none.
         description:
           type: string
+        description_en:
+          type: string
+          maxLength: 500
+          description: English text. Empty when there is none.
         price_monthly_idr:
           type: integer
           format: int64
@@ -6632,6 +6690,9 @@ components:
         description:
           type: string
           description: What is renewed. A bundle is renewed as a whole.
+        description_en:
+          type: string
+          description: English text. Empty when there is none.
         amount_idr:
           type: integer
           format: int64
@@ -6663,6 +6724,9 @@ components:
       properties:
         package_name:
           type: string
+        package_name_en:
+          type: string
+          description: English name. Empty when there is none.
         price_idr:
           type: integer
           format: int64
@@ -6703,6 +6767,8 @@ components:
                 format: int64
               name:
                 type: string
+              name_en:
+                type: string
               price_idr:
                 type: integer
                 format: int64
@@ -6742,6 +6808,9 @@ components:
           $ref: '#/components/schemas/DatabaseEngine'
         package_name:
           type: string
+        package_name_en:
+          type: string
+          description: English name. Empty when there is none.
         status:
           type: string
           enum:
@@ -6921,6 +6990,9 @@ components:
           format: int64
         package_name:
           type: string
+        package_name_en:
+          type: string
+          description: English name. Empty when there is none.
         site_name:
           type: string
         subdomain:
@@ -7179,6 +7251,9 @@ components:
         description:
           type: string
           description: What was bought, such as Backend Kecil + Database Kecil.
+        description_en:
+          type: string
+          description: English text. Empty when there is none.
         subtotal_idr:
           type: integer
           format: int64
@@ -8015,6 +8090,9 @@ components:
           type: string
         package_name:
           type: string
+        package_name_en:
+          type: string
+          description: English name. Empty when there is none.
         user_id:
           type: integer
           format: int64

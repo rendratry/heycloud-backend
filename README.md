@@ -156,6 +156,15 @@ How it works:
 
 **Password reset.** The link works once, for an hour, and one account gets at most one every 5 minutes. A new password ends all open sessions. Admins and superadmins can use it too, and still need their second step. Without SMTP the website hides it.
 
+## Languages
+
+The website is in Indonesian and English. `users.language` is `id` or `en` and decides the language of emails and PDF invoices. It comes from the page someone registers on, and the website keeps it up to date through `PUT /api/v1/auth/me/language`.
+
+- **Emails and PDFs.** Every text has both languages side by side: `l.Pick("Tagihan", "Invoice")`, where `l` is a `format.Language`. It also writes dates and amounts. Set `mail.Message.Language`, the fixed parts of the layout follow it. Emails to staff about outages and mining are only in Indonesian.
+- **Packages.** `name_en`, `description_en` and `features.items_en` are optional and fall back to the Indonesian text. Invoices keep the name of that moment in `description` and `description_en`.
+- **The rest.** Error codes, log messages and template texts are translated by the frontend. A log message that clients see needs its English text in `src/lib/i18n/en-api.ts` there, or English pages show it in Indonesian.
+- **Client websites** are not translated: their content belongs to the client.
+
 ## ZIP uploads
 
 A client sends a project as a ZIP to `POST /api/v1/uploads`, gets the list of problems or an upload ID, and uses the ID as the source of a backend. Nothing is stored, built or run before the checks pass (`internal/projectzip`).
