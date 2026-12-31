@@ -28,6 +28,7 @@ func TestMissedRenewalOfAnUploadedApp(t *testing.T) {
 	}
 	defer db.Close()
 	b := &backupEnv{env: e, admin: admin, client: budi, id: id, path: path, console: fmt.Sprintf("/admin/backups/%d", id), db: db}
+	b.keep(14)
 	e.exec.setData(appNode, "paid")
 	b.night()
 	saved := b.backups()

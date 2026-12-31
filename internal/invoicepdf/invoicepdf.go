@@ -316,7 +316,11 @@ func (s sheet) totals(y float64, inv domain.Invoice) float64 {
 	}
 	if inv.DiscountIDR > 0 {
 		row("Subtotal", l.Rupiah(inv.SubtotalIDR))
-		row(l.Pick("Diskon voucher", "Voucher discount"), "-"+l.Rupiah(inv.DiscountIDR))
+		title := l.Pick("Diskon voucher", "Voucher discount")
+		if inv.RenewalOf != nil {
+			title = l.Pick("Kelebihan bayar", "Paid in advance")
+		}
+		row(title, "-"+l.Rupiah(inv.DiscountIDR))
 		if inv.VoucherCode != nil {
 			// Codes have up to 32 characters, too many for the same line.
 			s.font("", 8.5, muted)

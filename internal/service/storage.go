@@ -20,6 +20,8 @@ type StorageOption struct {
 	PriceIDR int64 `json:"price_idr"`
 	// AmountIDR is what the rest of the current term costs, to pay now.
 	AmountIDR int64 `json:"amount_idr"`
+	// CreditIDR is the part of AmountIDR above the price, see BackupOption.
+	CreditIDR int64 `json:"credit_idr"`
 	// HasRoom is false when the disk of the server is too small.
 	HasRoom bool `json:"has_room"`
 }
@@ -135,6 +137,7 @@ func (b *Billing) storagePlan(ctx context.Context, store *repository.Store, d do
 			o.PriceIDR = a.PriceYearlyIDR
 		}
 		o.AmountIDR, _ = term.cost(o.PriceIDR)
+		o.CreditIDR = term.credit(o.PriceIDR)
 		p.Options = append(p.Options, o)
 	}
 	return p, nil
@@ -189,7 +192,7 @@ func (b *Billing) AddStorage(ctx context.Context, d domain.Deployment, addonID i
 		item := storageItem(product, o.StorageGB, o.PriceIDR)
 		now := time.Now()
 		inv = domain.Invoice{UserID: p.order.UserID, DeploymentID: d.ID, UpgradeOf: &p.order.ID, BillingCycle: p.BillingCycle,
-			Description: item.Name, DescriptionEN: item.NameEN, SubtotalIDR: o.AmountIDR, AmountIDR: o.AmountIDR,
+			Description: item.Name, DescriptionEN: item.NameEN, SubtotalIDR: o.AmountIDR, AmountIDR: o.AmountIDR, CreditIDR: o.CreditIDR,
 			PeriodStart: new(now.UnixMilli()), PeriodEnd: p.ExpiresAt, Status: domain.InvoiceUnpaid, DueAt: upgradeDue(now, *p.ExpiresAt, p.BillingCycle)}
 		if err := b.saveInvoice(ctx, tx, &inv); err != nil {
 			return err
@@ -250,30 +253,38 @@ func (b *Billing) KeepStorage(ctx context.Context, d domain.Deployment, keep boo
 	if d.InvoiceID == nil || d.ExtraStorageGB == 0 {
 		return domain.E(domain.KindConflict, "no_extra_storage", "this service has no extra storage")
 	}
+	return b.keepAddon(ctx, *d.InvoiceID, d.StorageItem(), keep)
+}
+
+func (b *Billing) keepAddon(ctx context.Context, orderID int64, product string, keep bool) error {
 	return b.Store.InTx(ctx, func(tx *repository.Store) error {
-		d, err := lockOrder(ctx, tx, d)
+		// It must come first, see lockOrder.
+		if _, err := tx.LockInvoice(ctx, orderID); err != nil {
+			return err
+		}
+		items, err := tx.OrderItems(ctx, orderID)
 		if err != nil {
 			return err
 		}
-		items, err := tx.OrderItems(ctx, *d.InvoiceID)
-		if err != nil {
-			return err
-		}
-		i := slices.IndexFunc(items[*d.InvoiceID], func(i domain.OrderItem) bool { return i.Product == d.StorageItem() })
+		i := slices.IndexFunc(items[orderID], func(i domain.OrderItem) bool { return i.Product == product })
 		if i < 0 {
-			return domain.E(domain.KindConflict, "no_extra_storage", "the extra storage already left the order")
+			code := "no_extra_storage"
+			if product == domain.ItemBackup {
+				code = "no_backup_addon"
+			}
+			return domain.E(domain.KindConflict, code, "the add-on already left the order")
 		}
-		if items[*d.InvoiceID][i].Ends == !keep {
+		if items[orderID][i].Ends == !keep {
 			return nil
 		}
-		if err := tx.EndAddon(ctx, *d.InvoiceID, d.StorageItem(), !keep); err != nil {
+		if err := tx.EndAddon(ctx, orderID, product, !keep); err != nil {
 			return err
 		}
 		// A purchase that is still open would bring back what was given up.
-		if _, err := tx.CancelUpgrades(ctx, *d.InvoiceID, d.StorageItem()); err != nil {
+		if _, err := tx.CancelUpgrades(ctx, orderID, product); err != nil {
 			return err
 		}
-		unpaid, err := tx.UnpaidRenewals(ctx, []int64{*d.InvoiceID})
+		unpaid, err := tx.UnpaidRenewals(ctx, []int64{orderID})
 		if err != nil {
 			return err
 		}
@@ -284,7 +295,7 @@ func (b *Billing) KeepStorage(ctx context.Context, d domain.Deployment, keep boo
 		if _, err := tx.CloseInvoice(ctx, unpaid[i].ID, domain.InvoiceCancelled); err != nil {
 			return err
 		}
-		_, err = b.renewIn(ctx, tx, *d.InvoiceID, &unpaid[i])
+		_, err = b.renewIn(ctx, tx, orderID, &unpaid[i])
 		return err
 	})
 }
@@ -306,6 +317,12 @@ func endAddons(ctx context.Context, tx *repository.Store, orderID int64, paid do
 		return err
 	}
 	for _, i := range ended {
+		if i.Product == domain.ItemBackup {
+			if err := endBackups(ctx, tx, orderID, i.Amount, paid.DeploymentID, at); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := tx.EndExtraStorage(ctx, orderID, i.Product, at); err != nil {
 			return err
 		}
@@ -340,7 +357,7 @@ func (b *Billing) EndStorage(ctx context.Context) error {
 }
 
 type AddonInput struct {
-	Kind            string `json:"kind" validate:"required,oneof=storage"`
+	Kind            string `json:"kind" validate:"required,oneof=storage database_backup"`
 	Amount          int    `json:"amount" validate:"required,gte=1,lte=10000"`
 	PriceMonthlyIDR int64  `json:"price_monthly_idr" validate:"required,gte=1000,lte=1000000000"`
 	PriceYearlyIDR  int64  `json:"price_yearly_idr" validate:"required,gte=1000,lte=10000000000"`

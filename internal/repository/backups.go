@@ -10,11 +10,11 @@ import (
 // backed up runs and is complete. The data of a failed backend is still there.
 // A suspended one does not change, so its last backup stays current.
 const backupSubjects = `(
-	SELECT 'database' AS content, b.deployment_id, b.vps_node_id AS node_id, b.restore_request, b.created_at,
+	SELECT 'database' AS content, b.deployment_id, b.vps_node_id AS node_id, b.restore_request, b.created_at, b.backup_days,
 		d.status IN ('active', 'failed') AND NOT COALESCE(b.restore_request->'$.importing' = TRUE, FALSE) AS can_back_up
 	FROM client_databases b JOIN deployments d ON d.id = b.deployment_id WHERE b.status = 'active'
 	UNION ALL
-	SELECT 'files', d.id, d.files_node_id, d.files_restore, d.files_created_at,
+	SELECT 'files', d.id, d.files_node_id, d.files_restore, d.files_created_at, 0,
 		d.status IN ('active', 'failed') AND NOT COALESCE(d.files_restore->'$.importing' = TRUE, FALSE)
 	FROM deployments d WHERE d.files_node_id IS NOT NULL) x`
 
@@ -113,23 +113,32 @@ func (s *Store) BackupByID(ctx context.Context, id int64) (b domain.Backup, err 
 	return b, s.get(ctx, &b, `SELECT * FROM backups WHERE id = ?`, id)
 }
 
-// Backups lists the newest first. Clients only see those they can restore.
-func (s *Store) Backups(ctx context.Context, deploymentID int64, readyOnly bool) ([]domain.Backup, error) {
+// Backups lists the newest first.
+func (s *Store) Backups(ctx context.Context, deploymentID int64) ([]domain.Backup, error) {
 	out := []domain.Backup{}
-	return out, s.list(ctx, &out, `SELECT * FROM backups WHERE deployment_id = ? AND (status = 'ready' OR NOT ?)
-		ORDER BY COALESCE(started_at, created_at) DESC, id DESC LIMIT 200`, deploymentID, readyOnly)
+	return out, s.list(ctx, &out, `SELECT * FROM backups WHERE deployment_id = ?
+		ORDER BY COALESCE(started_at, created_at) DESC, id DESC LIMIT 200`, deploymentID)
+}
+
+// ClientBackups lists those that a client can restore, newest first. Backups of
+// the database are only for clients with the add-on.
+func (s *Store) ClientBackups(ctx context.Context, deploymentID int64, databases bool) ([]domain.Backup, error) {
+	out := []domain.Backup{}
+	return out, s.list(ctx, &out, `SELECT * FROM backups WHERE deployment_id = ? AND status = 'ready' AND (content <> 'database' OR ?)
+		ORDER BY started_at DESC, id DESC LIMIT 200`, deploymentID, databases)
 }
 
 // OldBackups lists what can be deleted: backups whose state of the data ended
-// before the time given for their content. The newest regular one of everything
-// stays, whatever its age, and so does one that is being restored.
-func (s *Store) OldBackups(ctx context.Context, databasesBefore, filesBefore int64) (out []domain.Backup, err error) {
+// more than the given days ago. Databases with the backup add-on keep theirs as
+// long as was paid for. The newest regular one of everything stays, whatever its
+// age, and so does one that is being restored.
+func (s *Store) OldBackups(ctx context.Context, databaseDays, filesDays int) (out []domain.Backup, err error) {
 	return out, s.list(ctx, &out, `SELECT k.* FROM backups k LEFT JOIN `+backupSubjects+` ON `+ofSubject+`
-		WHERE GREATEST(k.created_at, COALESCE(k.unchanged_at, 0)) < IF(k.content = 'files', ?, ?) AND k.status IN ('ready', 'failed')
+		WHERE GREATEST(k.created_at, COALESCE(k.unchanged_at, 0)) < ? - 86400000 * IF(k.content = 'files', ?, GREATEST(?, COALESCE(x.backup_days, 0))) AND k.status IN ('ready', 'failed')
 		AND k.id <> COALESCE((SELECT MAX(n.id) FROM backups n WHERE n.deployment_id = k.deployment_id AND n.content = k.content
 			AND n.status = 'ready' AND n.kind <> 'before_restore'), 0)
 		AND k.id <> COALESCE(x.restore_request->'$.backup_id', 0)
-		ORDER BY k.id LIMIT 200`, filesBefore, databasesBefore)
+		ORDER BY k.id LIMIT 200`, Now(), filesDays, databaseDays)
 }
 
 func (s *Store) DeleteBackup(ctx context.Context, id int64) error {
@@ -172,6 +181,9 @@ type ProtectedData struct {
 	UserEmail    string  `db:"user_email" json:"user_email"`
 	NodeID       int64   `db:"vps_node_id" json:"vps_node_id"`
 	NodeName     string  `db:"node_name" json:"node_name"`
+	// BackupDays is what the client paid for. 0 means that only staff can use the
+	// backups of the database. Files have no add-on.
+	BackupDays int `db:"backup_days" json:"backup_days"`
 	// LastBackupAt and LastSizeBytes describe the newest usable backup. It is
 	// the last time that the backup was found to be current.
 	LastBackupAt  *int64 `db:"last_backup_at" json:"last_backup_at"`
@@ -184,7 +196,7 @@ type ProtectedData struct {
 }
 
 const protectedData = `SELECT x.deployment_id, x.content, d.site_name, d.subdomain, d.status, u.name AS user_name, u.email AS user_email,
-	x.node_id AS vps_node_id, n.name AS node_name, GREATEST(r.started_at, COALESCE(r.unchanged_at, 0)) AS last_backup_at, r.size_bytes AS last_size_bytes,
+	x.node_id AS vps_node_id, n.name AS node_name, x.backup_days, GREATEST(r.started_at, COALESCE(r.unchanged_at, 0)) AS last_backup_at, r.size_bytes AS last_size_bytes,
 	COALESCE(f.error, '') AS last_error,
 	EXISTS (SELECT 1 FROM backups k WHERE ` + ofSubject + ` AND k.status IN ('queued', 'running')) AS is_busy,
 	d.status IN ('active', 'failed') AND COALESCE(GREATEST(r.started_at, COALESCE(r.unchanged_at, 0)), x.created_at) < ? AS is_late

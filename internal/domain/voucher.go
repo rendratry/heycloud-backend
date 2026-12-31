@@ -40,13 +40,15 @@ type Voucher struct {
 	UpdatedAt      int64      `db:"updated_at" json:"updated_at"`
 }
 
-// OrderLine is one package on an invoice.
+// OrderLine is one package or add-on on an invoice.
 type OrderLine struct {
 	Product   string
 	Name      string
 	NameEN    string `json:"-"`
 	PriceIDR  int64
 	PackageID int64
+	AddonID   int64 // instead of PackageID
+	Amount    int   // of the add-on
 }
 
 // Discount returns how much the voucher takes off the lines at time now, or

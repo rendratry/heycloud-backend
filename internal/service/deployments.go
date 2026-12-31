@@ -55,7 +55,9 @@ type Deployments struct {
 	// Resolver is nil when custom domains are simulated: they connect at once.
 	Resolver Resolver
 	// Backups is nil while no storage for them is set.
-	Backups       *backup.Vault
+	Backups *backup.Vault
+	// RetentionDays applies to databases without the backup add-on. Only staff
+	// can use those backups, to bring back a lost server.
 	RetentionDays int
 	// FilesRetentionDays is shorter, because files take more space.
 	FilesRetentionDays int

@@ -2,9 +2,14 @@ package handler
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/rendratry/heycloud-backend/internal/config"
 	"github.com/rendratry/heycloud-backend/internal/domain"
@@ -43,22 +48,22 @@ func (a *API) listBackups(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	backups, err := a.Deployments.ListBackups(r.Context(), d.ID, true)
+	backups, err := a.Deployments.ClientBackups(r.Context(), d.Deployment)
 	if err != nil {
 		return err
 	}
-	views := make([]clientBackup, len(backups))
-	for i, b := range backups {
+	views := make([]clientBackup, len(backups.Backups))
+	for i, b := range backups.Backups {
 		views[i] = clientBackup{b.ID, b.Content, b.Kind, b.SizeBytes, b.StartedAt, b.UnchangedAt}
 	}
 	return ok(w, http.StatusOK, struct {
 		backupPolicy
-		Backups []clientBackup `json:"backups"`
-	}{a.policy(), views})
+		// DatabaseDays is null without a database, and 0 without the add-on.
+		DatabaseDays *int           `json:"database_days"`
+		Backups      []clientBackup `json:"backups"`
+	}{a.policy(), backups.DatabaseDays, views})
 }
 
-// restoreBackup always keeps a copy of the current data. Only staff can
-// skip that, or choose the node.
 func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) error {
 	d, err := a.ownApp(r)
 	if err != nil {
@@ -70,13 +75,97 @@ func (a *API) restoreBackup(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := a.Deployments.Restore(r.Context(), d.ID, service.RestoreInput{BackupID: in.BackupID}); err != nil {
+	if err := a.Deployments.RestoreForClient(r.Context(), d.Deployment, in.BackupID); err != nil {
 		return err
 	}
 	if d, err = a.ownDeployment(r); err != nil {
 		return err
 	}
 	return a.writeDeployment(w, r, http.StatusAccepted, d)
+}
+
+// downloadTimeout is enough for the largest database on a slow connection.
+const downloadTimeout = 3 * time.Hour
+
+// downloadBackup streams the decrypted dump. The response has no length, so the
+// browser reports a download that breaks off as failed.
+func (a *API) downloadBackup(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	id, err := strconv.ParseInt(chi.URLParam(r, "backup"), 10, 64)
+	if err != nil {
+		return domain.NotFound("backup")
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), downloadTimeout)
+	defer cancel()
+	name, content, err := a.Deployments.OpenBackup(ctx, d.Deployment, id)
+	if err != nil {
+		return err
+	}
+	defer content.Close()
+	// The server's own limit is meant for small answers.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(downloadTimeout)); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	if _, err := io.Copy(w, content); err != nil {
+		if r.Context().Err() == nil {
+			slog.ErrorContext(ctx, "a backup download broke off", "request_id", requestID(ctx), "backup_id", id, "error", err)
+		}
+		panic(http.ErrAbortHandler)
+	}
+	return nil
+}
+
+func (a *API) backupPlan(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	p, err := a.Billing.BackupPlan(r.Context(), d.Deployment)
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, p)
+}
+
+func (a *API) buyBackups(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[struct {
+		AddonID int64 `json:"addon_id" validate:"required"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	inv, err := a.Billing.BuyBackups(r.Context(), d.Deployment, in.AddonID)
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, inv)
+}
+
+func (a *API) keepBackups(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[struct {
+		Renew *bool `json:"renew" validate:"required"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	if err := a.Billing.RenewBackups(r.Context(), d.Deployment, *in.Renew); err != nil {
+		return err
+	}
+	return a.backupPlan(w, r)
 }
 
 // --- Console ---------------------------------------------------------------
@@ -131,7 +220,7 @@ func (a *API) adminListBackups(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	backups, err := a.Deployments.ListBackups(r.Context(), id, false)
+	backups, err := a.Deployments.ListBackups(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -165,7 +254,7 @@ func (a *API) adminRestoreBackup(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) acceptedBackups(w http.ResponseWriter, r *http.Request, id int64) error {
-	backups, err := a.Deployments.ListBackups(r.Context(), id, false)
+	backups, err := a.Deployments.ListBackups(r.Context(), id)
 	if err != nil {
 		return err
 	}

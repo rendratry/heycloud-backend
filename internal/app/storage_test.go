@@ -150,7 +150,9 @@ func TestExtraStorage(t *testing.T) {
 		t.Fatalf("unexpected plan %v", p)
 	}
 	replaced := budi.want(200, "GET", fmt.Sprintf("/invoices/%d", num(budi.renewal(id)["invoice_id"])), nil)
-	if num(replaced["amount_idr"]) != 128_000 || replaced["due_at"] != due["due_at"] || num(replaced["id"]) == open {
+	// The first purchase cost less than the least payment. The rest is taken off.
+	credit := num(due["discount_idr"])
+	if credit <= 0 || num(replaced["amount_idr"]) != 128_000-credit || replaced["due_at"] != due["due_at"] || num(replaced["id"]) == open {
 		t.Fatalf("unexpected renewal %v, was %v", replaced, due)
 	}
 	if p := keep(true); p["extra_ends"] != false || num(p["renewal_idr"]) != want {

@@ -1,9 +1,14 @@
 package app
 
 import (
+	"compress/gzip"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +41,14 @@ func newBackupEnv(t *testing.T) *backupEnv {
 	}
 	t.Cleanup(func() { db.Close() })
 	b.db = db
+	b.keep(14)
 	return b
+}
+
+// keep gives the database the backup add-on for some days, or takes it away.
+func (b *backupEnv) keep(days int) {
+	b.t.Helper()
+	b.sql(`UPDATE client_databases SET backup_days = ?`, days)
 }
 
 func (b *backupEnv) sql(query string, args ...any) {
@@ -323,4 +335,115 @@ func TestBackupsWithoutStorage(t *testing.T) {
 		}
 	}
 	admin.want(409, "POST", "/admin/backups/check", nil)
+}
+
+func TestBackupAddOn(t *testing.T) {
+	b := newBackupEnv(t)
+	b.exec.setData(appNode, "monday")
+	b.night()
+	saved := b.backups()[0]
+	file := fmt.Sprintf("%s/backups/%v/download", b.path, saved["id"])
+
+	// download returns the unzipped file, or why reading it failed.
+	download := func(s *session, path string) (int, http.Header, string, error) {
+		t.Helper()
+		status, header, body, err := s.raw(path)
+		if status != 200 || err != nil {
+			return status, header, body, err
+		}
+		unzipped, err := gzip.NewReader(strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := io.ReadAll(unzipped)
+		return status, header, string(out), err
+	}
+	status, header, body, err := download(b.client, file)
+	if status != 200 || err != nil || body != "monday" {
+		t.Fatalf("got %d %q %v", status, body, err)
+	}
+	if d := header.Get("Content-Disposition"); !strings.HasPrefix(d, `attachment; filename="api-budi-2`) || !strings.HasSuffix(d, `.sql.gz"`) {
+		t.Fatalf("got %q", d)
+	}
+	if status, _, _, _ = download(b.env.client("sari@example.com"), file); status != 404 {
+		t.Fatalf("another client got %d", status)
+	}
+	for _, v := range b.backupsOf("files") {
+		b.client.want(404, "GET", fmt.Sprintf("%s/backups/%v/download", b.path, v["id"]), nil)
+	}
+
+	// Without the add-on staff still has the last night, the client nothing.
+	b.keep(0)
+	got := b.client.want(200, "GET", b.path+"/backups", nil)
+	if len(b.backups()) != 0 || num(got["database_days"]) != 0 {
+		t.Fatalf("got %v", got)
+	}
+	if got := b.client.want(403, "GET", file, nil); got["code"] != "backup_addon_required" {
+		t.Fatalf("got %v", got)
+	}
+	b.client.want(403, "POST", b.path+"/restore", object{"backup_id": saved["id"]})
+	databases := func() (n int) {
+		b.db.QueryRow(`SELECT COUNT(*) FROM backups WHERE content = 'database'`).Scan(&n) //nolint:errcheck
+		return n
+	}
+	for range 3 {
+		b.age(86_400_000)
+		b.night()
+	}
+	b.night()
+	if n := databases(); n < 1 || n > 2 {
+		t.Fatalf("%d backups are kept without the add-on", n)
+	}
+	b.admin.want(202, "POST", b.console+"/restore", object{"backup_id": b.latest()})
+	b.admin.awaitStatus(b.id, "active")
+
+	b.keep(7)
+	for range 9 {
+		b.age(86_400_000)
+		b.night()
+	}
+	b.night()
+	if n := databases(); n != 7 && n != 8 {
+		t.Fatalf("%d backups are kept for 7 days", n)
+	}
+	if got := b.client.want(200, "GET", b.path+"/backups", nil); num(got["database_days"]) != 7 || len(b.backups()) != databases() {
+		t.Fatalf("got %v", got)
+	}
+
+	// A damaged file must not look like a complete one.
+	var key string
+	latest := b.latest()
+	if err := b.db.QueryRow(`SELECT storage_key FROM backups WHERE id = ?`, latest).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(b.env.backups, key)
+	info, err := os.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(name, info.Size()-5); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _, err := download(b.client, fmt.Sprintf("%s/backups/%d/download", b.path, latest)); status == 200 && err == nil {
+		t.Fatal("a shortened backup was served as if it were complete")
+	}
+}
+
+func (b *backupEnv) latest() (id int) {
+	b.t.Helper()
+	if err := b.db.QueryRow(`SELECT MAX(id) FROM backups WHERE content = 'database' AND status = 'ready'`).Scan(&id); err != nil {
+		b.t.Fatal(err)
+	}
+	return id
+}
+
+// raw reads an answer as it is, and returns an error when it breaks off.
+func (s *session) raw(path string) (int, http.Header, string, error) {
+	res, err := s.http.Get(s.url + "/api/v1" + path)
+	if err != nil {
+		return 0, nil, "", err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	return res.StatusCode, res.Header, string(body), err
 }

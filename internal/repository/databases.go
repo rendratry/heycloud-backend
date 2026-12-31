@@ -29,8 +29,8 @@ func (s *Store) CreateDatabase(ctx context.Context, d *domain.ClientDatabase) (e
 	d.CreatedAt = Now()
 	d.UpdatedAt = d.CreatedAt
 	d.ID, err = s.insert(ctx, `INSERT INTO client_databases
-		(deployment_id, package_id, invoice_id, engine, status, encrypted_password, encrypted_root_password, created_at, updated_at)
-		VALUES (:deployment_id, :package_id, :invoice_id, :engine, :status, :encrypted_password, :encrypted_root_password, :created_at, :updated_at)`, d)
+		(deployment_id, package_id, invoice_id, engine, status, encrypted_password, encrypted_root_password, backup_days, created_at, updated_at)
+		VALUES (:deployment_id, :package_id, :invoice_id, :engine, :status, :encrypted_password, :encrypted_root_password, :backup_days, :created_at, :updated_at)`, d)
 	return err
 }
 
@@ -67,6 +67,20 @@ func (s *Store) SettleDatabase(ctx context.Context, invoiceID, expiresAt int64) 
 		return 0, err
 	}
 	return deploymentID, s.get(ctx, &deploymentID, `SELECT deployment_id FROM client_databases WHERE invoice_id = ?`, invoiceID)
+}
+
+// SetBackupDays is about the add-on of an order's database. endsAt is nil unless
+// the client gave it back.
+func (s *Store) SetBackupDays(ctx context.Context, orderID int64, days int, endsAt *int64) error {
+	_, err := s.exec(ctx, `UPDATE client_databases SET backup_days = ?, backup_ends_at = ?, updated_at = ? WHERE invoice_id = ?`, days, endsAt, Now(), orderID)
+	return err
+}
+
+// EndBackupAddons takes the add-on from databases whose paid time is over.
+func (s *Store) EndBackupAddons(ctx context.Context) error {
+	now := Now()
+	_, err := s.exec(ctx, `UPDATE client_databases SET backup_days = 0, backup_ends_at = NULL, updated_at = ? WHERE backup_ends_at <= ?`, now, now)
+	return err
 }
 
 func (s *Store) CancelDatabase(ctx context.Context, invoiceID int64) error {
