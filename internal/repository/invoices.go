@@ -11,11 +11,12 @@ type InvoiceRow struct {
 	domain.Invoice
 	UserName         string `db:"user_name" json:"user_name"`
 	UserEmail        string `db:"user_email" json:"user_email"`
+	UserLanguage     string `db:"user_language" json:"-"`
 	SiteName         string `db:"site_name" json:"site_name"`
 	DeploymentStatus string `db:"deployment_status" json:"deployment_status"`
 }
 
-const invoiceRows = `SELECT i.*, u.name AS user_name, u.email AS user_email, d.site_name, d.status AS deployment_status
+const invoiceRows = `SELECT i.*, u.name AS user_name, u.email AS user_email, u.language AS user_language, d.site_name, d.status AS deployment_status
 	FROM invoices i
 	JOIN users u ON u.id = i.user_id
 	JOIN deployments d ON d.id = i.deployment_id`
@@ -34,9 +35,9 @@ func (s *Store) NextInvoiceNumber(ctx context.Context, year int) (string, error)
 func (s *Store) CreateInvoice(ctx context.Context, i *domain.Invoice) (err error) {
 	i.CreatedAt = Now()
 	i.ID, err = s.insert(ctx, `INSERT INTO invoices
-		(invoice_number, user_id, deployment_id, renewal_of, description, subtotal_idr, discount_idr, amount_idr, voucher_id, voucher_code,
+		(invoice_number, user_id, deployment_id, renewal_of, description, description_en, subtotal_idr, discount_idr, amount_idr, voucher_id, voucher_code,
 		 billing_cycle, period_start, period_end, renewal_notice, status, payment_provider, due_at, created_at)
-		VALUES (:invoice_number, :user_id, :deployment_id, :renewal_of, :description, :subtotal_idr, :discount_idr, :amount_idr, :voucher_id, :voucher_code,
+		VALUES (:invoice_number, :user_id, :deployment_id, :renewal_of, :description, :description_en, :subtotal_idr, :discount_idr, :amount_idr, :voucher_id, :voucher_code,
 		 :billing_cycle, :period_start, :period_end, :renewal_notice, :status, :payment_provider, :due_at, :created_at)`, i)
 	return err
 }

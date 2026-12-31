@@ -26,6 +26,8 @@ type User struct {
 	Phone        string `db:"phone" json:"phone"`
 	PasswordHash string `db:"password_hash" json:"-"`
 	Role         Role   `db:"role" json:"role"`
+	// Language is "id" or "en", for emails and invoices.
+	Language string `db:"language" json:"language"`
 	// Permissions only matter for admins, see Can.
 	Permissions StringList `db:"permissions" json:"permissions"`
 	// IsActive is false for accounts that may not sign in.
@@ -88,6 +90,8 @@ type PackageFeatures struct {
 	RAMMB     int      `json:"ram_mb" validate:"gte=0,lte=1048576"`
 	CPU       float64  `json:"cpu" validate:"gte=0,lte=256"`
 	Items     []string `json:"items" validate:"max=20,dive,required,max=120"`
+	// ItemsEN is the English version of Items. Empty shows Items.
+	ItemsEN []string `json:"items_en" validate:"max=20,dive,required,max=120"`
 }
 
 const (
@@ -110,7 +114,9 @@ type Package struct {
 	Product         string          `db:"product" json:"product"`
 	Slug            string          `db:"slug" json:"slug"`
 	Name            string          `db:"name" json:"name"`
+	NameEN          string          `db:"name_en" json:"name_en"` // empty shows Name
 	Description     string          `db:"description" json:"description"`
+	DescriptionEN   string          `db:"description_en" json:"description_en"`
 	PriceMonthlyIDR int64           `db:"price_monthly_idr" json:"price_monthly_idr"`
 	PriceYearlyIDR  int64           `db:"price_yearly_idr" json:"price_yearly_idr"`
 	Features        PackageFeatures `db:"features" json:"features"`
@@ -344,14 +350,16 @@ type Invoice struct {
 	UserID        int64  `db:"user_id" json:"user_id"`
 	DeploymentID  int64  `db:"deployment_id" json:"deployment_id"`
 	// RenewalOf is the order whose services get another term. Nil on orders.
-	RenewalOf    *int64  `db:"renewal_of" json:"renewal_of"`
-	Description  string  `db:"description" json:"description"`
-	SubtotalIDR  int64   `db:"subtotal_idr" json:"subtotal_idr"`
-	DiscountIDR  int64   `db:"discount_idr" json:"discount_idr"`
-	AmountIDR    int64   `db:"amount_idr" json:"amount_idr"` // to pay, after the discount
-	VoucherID    *int64  `db:"voucher_id" json:"voucher_id"`
-	VoucherCode  *string `db:"voucher_code" json:"voucher_code"`
-	BillingCycle string  `db:"billing_cycle" json:"billing_cycle"`
+	RenewalOf   *int64 `db:"renewal_of" json:"renewal_of"`
+	Description string `db:"description" json:"description"`
+	// DescriptionEN is empty on invoices from before there was English.
+	DescriptionEN string  `db:"description_en" json:"description_en"`
+	SubtotalIDR   int64   `db:"subtotal_idr" json:"subtotal_idr"`
+	DiscountIDR   int64   `db:"discount_idr" json:"discount_idr"`
+	AmountIDR     int64   `db:"amount_idr" json:"amount_idr"` // to pay, after the discount
+	VoucherID     *int64  `db:"voucher_id" json:"voucher_id"`
+	VoucherCode   *string `db:"voucher_code" json:"voucher_code"`
+	BillingCycle  string  `db:"billing_cycle" json:"billing_cycle"`
 	// The term this invoice pays for. Nil on orders that are not paid.
 	PeriodStart      *int64  `db:"period_start" json:"period_start"`
 	PeriodEnd        *int64  `db:"period_end" json:"period_end"`
@@ -421,6 +429,9 @@ func (l *StringList) Scan(src any) error { return scanJSON(src, l) }
 func (f PackageFeatures) Value() (driver.Value, error) {
 	if f.Items == nil {
 		f.Items = []string{}
+	}
+	if f.ItemsEN == nil {
+		f.ItemsEN = []string{}
 	}
 	b, err := json.Marshal(f)
 	return string(b), err

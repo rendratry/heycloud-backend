@@ -137,12 +137,13 @@ func (s *Store) Standing(ctx context.Context, now int64) (o Standing, err error)
 }
 
 type ExpiringService struct {
-	DeploymentID int64  `db:"deployment_id" json:"deployment_id"`
-	SiteName     string `db:"site_name" json:"site_name"`
-	PackageName  string `db:"package_name" json:"package_name"`
-	UserID       int64  `db:"user_id" json:"user_id"`
-	UserName     string `db:"user_name" json:"user_name"`
-	ExpiresAt    int64  `db:"expires_at" json:"expires_at"`
+	DeploymentID  int64  `db:"deployment_id" json:"deployment_id"`
+	SiteName      string `db:"site_name" json:"site_name"`
+	PackageName   string `db:"package_name" json:"package_name"`
+	PackageNameEN string `db:"package_name_en" json:"package_name_en"`
+	UserID        int64  `db:"user_id" json:"user_id"`
+	UserName      string `db:"user_name" json:"user_name"`
+	ExpiresAt     int64  `db:"expires_at" json:"expires_at"`
 }
 
 // Expiring lists running services whose paid term ends before the given time,
@@ -160,7 +161,7 @@ func (s *Store) Expiring(ctx context.Context, before int64, limit int) ([]Expiri
 		return nil, 0, err
 	}
 	out := []ExpiringService{}
-	err := s.list(ctx, &out, `SELECT x.deployment_id, x.site_name, p.name AS package_name, x.user_id, u.name AS user_name, x.expires_at`+from+`
+	err := s.list(ctx, &out, `SELECT x.deployment_id, x.site_name, p.name AS package_name, p.name_en AS package_name_en, x.user_id, u.name AS user_name, x.expires_at`+from+`
 		JOIN packages p ON p.id = x.package_id JOIN users u ON u.id = x.user_id
 		ORDER BY x.expires_at, x.deployment_id LIMIT ?`, before, before, limit)
 	return out, total, err

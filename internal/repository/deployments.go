@@ -12,15 +12,16 @@ import (
 // DeploymentRow adds the joined columns that lists and detail views show.
 type DeploymentRow struct {
 	domain.Deployment
-	PackageName  string  `db:"package_name"`
-	TemplateName *string `db:"template_name"`
-	UserName     string  `db:"user_name"`
-	UserEmail    string  `db:"user_email"`
-	NodeName     *string `db:"node_name"`
-	NodeIP       *string `db:"node_ip"`
+	PackageName   string  `db:"package_name"`
+	PackageNameEN string  `db:"package_name_en"`
+	TemplateName  *string `db:"template_name"`
+	UserName      string  `db:"user_name"`
+	UserEmail     string  `db:"user_email"`
+	NodeName      *string `db:"node_name"`
+	NodeIP        *string `db:"node_ip"`
 }
 
-const deploymentRows = `SELECT d.*, p.name AS package_name, t.name AS template_name, u.name AS user_name, u.email AS user_email,
+const deploymentRows = `SELECT d.*, p.name AS package_name, p.name_en AS package_name_en, t.name AS template_name, u.name AS user_name, u.email AS user_email,
 	n.name AS node_name, n.ip_address AS node_ip
 	FROM deployments d
 	JOIN packages p ON p.id = d.package_id

@@ -44,6 +44,7 @@ type Voucher struct {
 type OrderLine struct {
 	Product  string
 	Name     string
+	NameEN   string `json:"-"`
 	PriceIDR int64
 }
 

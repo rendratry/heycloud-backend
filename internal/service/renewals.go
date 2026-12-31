@@ -67,7 +67,8 @@ func (b *Billing) Renew(ctx context.Context, orderID int64) (domain.Invoice, err
 		}
 		end := addMonths(time.UnixMilli(*term).In(wib), termMonths(order.BillingCycle)).UnixMilli()
 		inv = domain.Invoice{UserID: order.UserID, DeploymentID: order.DeploymentID, RenewalOf: &order.ID, BillingCycle: order.BillingCycle,
-			Description: shorten("Perpanjangan "+order.Description, 255), SubtotalIDR: order.SubtotalIDR, AmountIDR: order.SubtotalIDR,
+			Description: shorten("Perpanjangan "+order.Description, 255), DescriptionEN: shorten("Renewal of "+format.English.Pick(order.Description, order.DescriptionEN), 255),
+			SubtotalIDR: order.SubtotalIDR, AmountIDR: order.SubtotalIDR,
 			PeriodStart: term, PeriodEnd: &end, Status: domain.InvoiceUnpaid,
 			DueAt: max(*term, now.Add(domain.RenewalMinNotice).UnixMilli())}
 		if cutOff {

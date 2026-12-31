@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/format"
 	"github.com/rendratry/heycloud-backend/internal/payment"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 )
@@ -191,7 +192,7 @@ func price(pkg domain.Package, cycle string) int64 {
 }
 
 func orderLine(pkg domain.Package, cycle string) domain.OrderLine {
-	return domain.OrderLine{Product: pkg.Product, Name: pkg.Name, PriceIDR: price(pkg, cycle)}
+	return domain.OrderLine{Product: pkg.Product, Name: pkg.Name, NameEN: pkg.NameEN, PriceIDR: price(pkg, cycle)}
 }
 
 func (b *Billing) checkOpenOrders(ctx context.Context, userID int64) error {
@@ -254,12 +255,13 @@ func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (
 
 func newInvoice(userID int64, cycle string, lines []domain.OrderLine) *domain.Invoice {
 	inv := &domain.Invoice{UserID: userID, BillingCycle: cycle, Status: domain.InvoiceUnpaid, DueAt: time.Now().Add(paymentWindow).UnixMilli()}
-	names := make([]string, len(lines))
+	names, english := make([]string, len(lines)), make([]string, len(lines))
 	for i, l := range lines {
-		names[i] = l.Name
+		names[i], english[i] = l.Name, format.English.Pick(l.Name, l.NameEN)
 		inv.SubtotalIDR += l.PriceIDR
 	}
-	inv.AmountIDR, inv.Description = inv.SubtotalIDR, strings.Join(names, " + ")
+	inv.AmountIDR = inv.SubtotalIDR
+	inv.Description, inv.DescriptionEN = strings.Join(names, " + "), strings.Join(english, " + ")
 	return inv
 }
 

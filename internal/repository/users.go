@@ -9,8 +9,11 @@ import (
 func (s *Store) CreateUser(ctx context.Context, u *domain.User) (err error) {
 	u.CreatedAt = Now()
 	u.UpdatedAt = u.CreatedAt
-	u.ID, err = s.insert(ctx, `INSERT INTO users (name, email, phone, password_hash, role, permissions, is_active, created_at, updated_at)
-		VALUES (:name, :email, :phone, :password_hash, :role, :permissions, :is_active, :created_at, :updated_at)`, u)
+	if u.Language == "" {
+		u.Language = "id"
+	}
+	u.ID, err = s.insert(ctx, `INSERT INTO users (name, email, phone, password_hash, role, language, permissions, is_active, created_at, updated_at)
+		VALUES (:name, :email, :phone, :password_hash, :role, :language, :permissions, :is_active, :created_at, :updated_at)`, u)
 	return err
 }
 
@@ -45,4 +48,9 @@ func (s *Store) LinkGoogle(ctx context.Context, userID int64, subject string) er
 func (s *Store) ReplacePassword(ctx context.Context, userID int64, oldHash, newHash string) (bool, error) {
 	n, err := s.exec(ctx, `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`, newHash, Now(), userID, oldHash)
 	return n > 0, err
+}
+
+func (s *Store) SetLanguage(ctx context.Context, userID int64, language string) error {
+	_, err := s.exec(ctx, `UPDATE users SET language = ?, updated_at = ? WHERE id = ?`, language, Now(), userID)
+	return err
 }

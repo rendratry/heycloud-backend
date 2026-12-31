@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="{{or .Language "id"}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
@@ -12,7 +12,7 @@
 <tr><td style="background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;padding:28px 24px">
 <h1 style="margin:0 0 20px;font-size:22px;line-height:1.3">{{.Heading}}</h1>
 {{- with .Greeting}}
-<p style="margin:0 0 16px">Halo {{.}},</p>
+<p style="margin:0 0 16px">{{$.Hello}} {{.}},</p>
 {{- end}}
 {{- range .Lines}}
 <p style="margin:0 0 16px">{{.}}</p>
@@ -29,13 +29,13 @@
 {{- end}}
 {{- with .Button}}
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 20px"><tr><td style="background:#0052ff;border-radius:6px"><a href="{{.URL}}" style="display:inline-block;padding:12px 22px;color:#ffffff;font-weight:bold;text-decoration:none">{{.Label}}</a></td></tr></table>
-<p style="margin:0 0 16px;font-size:13px;color:#475569">Tombol tidak bisa dibuka? Salin alamat ini ke browser:<br><a href="{{.URL}}" style="color:#0052ff;word-break:break-all">{{.URL}}</a></p>
+<p style="margin:0 0 16px;font-size:13px;color:#475569">{{$.ButtonHelp}}<br><a href="{{.URL}}" style="color:#0052ff;word-break:break-all">{{.URL}}</a></p>
 {{- end}}
 {{- range .Notes}}
 <p style="margin:0 0 8px;font-size:14px;color:#475569">{{.}}</p>
 {{- end}}
 </td></tr>
-<tr><td style="padding:16px 0;font-size:13px;color:#475569">Email otomatis dari Hey Cloud.</td></tr>
+<tr><td style="padding:16px 0;font-size:13px;color:#475569">{{.Footer}}</td></tr>
 </table>
 </td></tr></table>
 </body>

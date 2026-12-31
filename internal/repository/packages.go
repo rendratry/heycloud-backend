@@ -23,9 +23,9 @@ func (s *Store) CreatePackage(ctx context.Context, p *domain.Package) (err error
 	p.CreatedAt = Now()
 	bundleColumns(p)
 	p.ID, err = s.insert(ctx, `INSERT INTO packages
-		(product, slug, name, description, price_monthly_idr, price_yearly_idr, features, target_node_tag,
+		(product, slug, name, name_en, description, description_en, price_monthly_idr, price_yearly_idr, features, target_node_tag,
 		 bundle_landing_page_id, bundle_backend_id, bundle_database_id, is_active, created_at)
-		VALUES (:product, :slug, :name, :description, :price_monthly_idr, :price_yearly_idr, :features, :target_node_tag,
+		VALUES (:product, :slug, :name, :name_en, :description, :description_en, :price_monthly_idr, :price_yearly_idr, :features, :target_node_tag,
 		 :bundle_landing_page_id, :bundle_backend_id, :bundle_database_id, :is_active, :created_at)`, p)
 	return err
 }
@@ -33,10 +33,10 @@ func (s *Store) CreatePackage(ctx context.Context, p *domain.Package) (err error
 // UpdatePackage leaves the product out: services were already sold as it.
 func (s *Store) UpdatePackage(ctx context.Context, p *domain.Package) error {
 	bundleColumns(p)
-	_, err := s.exec(ctx, `UPDATE packages SET slug = ?, name = ?, description = ?, price_monthly_idr = ?,
+	_, err := s.exec(ctx, `UPDATE packages SET slug = ?, name = ?, name_en = ?, description = ?, description_en = ?, price_monthly_idr = ?,
 		price_yearly_idr = ?, features = ?, target_node_tag = ?, bundle_landing_page_id = ?, bundle_backend_id = ?,
 		bundle_database_id = ?, is_active = ? WHERE id = ?`,
-		p.Slug, p.Name, p.Description, p.PriceMonthlyIDR, p.PriceYearlyIDR, p.Features, p.TargetNodeTag,
+		p.Slug, p.Name, p.NameEN, p.Description, p.DescriptionEN, p.PriceMonthlyIDR, p.PriceYearlyIDR, p.Features, p.TargetNodeTag,
 		p.BundleLandingID, p.BundleBackendID, p.BundleDBID, p.IsActive, p.ID)
 	return err
 }

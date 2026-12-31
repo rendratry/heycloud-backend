@@ -35,6 +35,10 @@ func TestCompose(t *testing.T) {
 	if text := m.text(); !strings.Contains(text, "Halo Budi,\n\nSatu <b>") || !strings.Contains(text, "> a\n> <script>") {
 		t.Error(text)
 	}
+	m.Language = "en"
+	if english, _ := m.html(); !strings.Contains(english, `lang="en"`) || !strings.Contains(english, "Hello Budi") || strings.Contains(english, "Halo") {
+		t.Error(english)
+	}
 	if dir := os.Getenv("PREVIEW_DIR"); dir != "" {
 		os.WriteFile(dir+"/mail.html", []byte(html), 0o600) //nolint:errcheck
 	}

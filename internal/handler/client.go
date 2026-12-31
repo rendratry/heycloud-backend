@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/format"
 	"github.com/rendratry/heycloud-backend/internal/invoicepdf"
 	"github.com/rendratry/heycloud-backend/internal/registrar"
 	"github.com/rendratry/heycloud-backend/internal/repository"
@@ -136,6 +137,22 @@ func (a *API) me(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, http.StatusOK, currentUser(r))
 }
 
+type languageInput struct {
+	Language string `json:"language" validate:"required,oneof=id en"`
+}
+
+func (a *API) setLanguage(w http.ResponseWriter, r *http.Request) error {
+	in, err := decode[languageInput](w, r)
+	if err != nil {
+		return err
+	}
+	if err := a.Store.SetLanguage(r.Context(), currentUser(r).ID, in.Language); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 // --- Public catalogue ------------------------------------------------------
 
 func (a *API) listPackages(w http.ResponseWriter, r *http.Request) error {
@@ -207,6 +224,7 @@ type deploymentView struct {
 	ID            int64                   `json:"id"`
 	PackageID     int64                   `json:"package_id"`
 	PackageName   string                  `json:"package_name"`
+	PackageNameEN string                  `json:"package_name_en"`
 	SiteName      string                  `json:"site_name"`
 	Subdomain     *string                 `json:"subdomain"`
 	CustomDomain  *string                 `json:"custom_domain"`
@@ -234,20 +252,21 @@ type deploymentView struct {
 }
 
 type databaseView struct {
-	Engine      string `json:"engine"`
-	PackageName string `json:"package_name"`
-	Status      string `json:"status"`
-	LimitMB     int    `json:"limit_mb"`
-	UsedMB      int    `json:"used_mb"`
-	IsOverLimit bool   `json:"is_over_limit"`
-	CheckedAt   *int64 `json:"checked_at"`
-	ExpiresAt   *int64 `json:"expires_at"`
+	Engine        string `json:"engine"`
+	PackageName   string `json:"package_name"`
+	PackageNameEN string `json:"package_name_en"`
+	Status        string `json:"status"`
+	LimitMB       int    `json:"limit_mb"`
+	UsedMB        int    `json:"used_mb"`
+	IsOverLimit   bool   `json:"is_over_limit"`
+	CheckedAt     *int64 `json:"checked_at"`
+	ExpiresAt     *int64 `json:"expires_at"`
 	// Renewal is nil when the database is renewed together with its backend.
 	Renewal *renewalView `json:"renewal"`
 }
 
 func viewDatabase(d repository.DatabaseRow) databaseView {
-	return databaseView{Engine: d.Engine, PackageName: d.PackageName, Status: d.Status, LimitMB: d.LimitMB(), UsedMB: d.UsedMB, IsOverLimit: d.IsOverLimit,
+	return databaseView{Engine: d.Engine, PackageName: d.PackageName, PackageNameEN: d.PackageNameEN, Status: d.Status, LimitMB: d.LimitMB(), UsedMB: d.UsedMB, IsOverLimit: d.IsOverLimit,
 		CheckedAt: d.CheckedAt, ExpiresAt: d.ExpiresAt}
 }
 
@@ -333,7 +352,7 @@ func (a *API) views(ctx context.Context, rows []repository.DeploymentRow) ([]dep
 }
 
 func (a *API) view(d repository.DeploymentRow) deploymentView {
-	v := deploymentView{ID: d.ID, PackageID: d.PackageID, PackageName: d.PackageName, SiteName: d.SiteName, Subdomain: d.Subdomain,
+	v := deploymentView{ID: d.ID, PackageID: d.PackageID, PackageName: d.PackageName, PackageNameEN: d.PackageNameEN, SiteName: d.SiteName, Subdomain: d.Subdomain,
 		CustomDomain: d.CustomDomain, TemplateType: d.TemplateType, TemplateID: d.TemplateID, TemplateName: d.TemplateName, RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort,
 		Status: d.Status, SSLStatus: d.SSLStatus, SuspendedUnpaid: d.Status == domain.StatusSuspended && d.SuspendedUnpaid, DNSRecords: []dnsRecord{}, DeployedAt: d.DeployedAt, ExpiresAt: d.ExpiresAt,
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
@@ -603,7 +622,7 @@ func (a *API) downloadInvoice(w http.ResponseWriter, r *http.Request) error {
 		Seller: invoicepdf.Seller{Name: c.InvoiceSellerName, Address: c.InvoiceSellerAddress, NPWP: c.InvoiceSellerNPWP,
 			Email: c.InvoiceSellerEmail, Phone: c.InvoiceSellerPhone, Website: c.SitesDomain},
 		Buyer:    invoicepdf.Buyer{Name: inv.UserName, Email: inv.UserEmail},
-		SiteName: inv.SiteName, Invoice: inv.Invoice,
+		SiteName: inv.SiteName, Invoice: inv.Invoice, Language: format.Language(currentUser(r).Language),
 	}, time.Now())
 	if err != nil {
 		return err

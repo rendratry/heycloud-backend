@@ -125,6 +125,7 @@ func (a *API) Routes() (http.Handler, error) {
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireUser)
 			get(r, "/auth/me", a.me)
+			r.Method(http.MethodPut, "/auth/me/language", endpoint(a.setLanguage))
 			// One budget for everything that accepts a voucher code, so that
 			// codes cannot be guessed.
 			r.Group(func(r chi.Router) {

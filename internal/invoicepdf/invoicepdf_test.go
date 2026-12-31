@@ -38,11 +38,13 @@ func TestRender(t *testing.T) {
 
 	free := sample()
 	free.Invoice.DiscountIDR, free.Invoice.AmountIDR, free.Invoice.PaymentProvider = 128_000, 0, "voucher"
+	english := sample()
+	english.Language, english.Invoice.DescriptionEN = format.English, "Small Backend + Small Database"
 	unpaid := sample()
 	unpaid.Buyer.Name = "店 🌸"
 	unpaid.Invoice.Status, unpaid.Invoice.PaidAt, unpaid.Invoice.DiscountIDR, unpaid.Invoice.AmountIDR = domain.InvoiceUnpaid, nil, 0, 128_000
 
-	for name, d := range map[string]Data{"paid": sample(), "longest": full, "free": free, "unpaid": unpaid} {
+	for name, d := range map[string]Data{"paid": sample(), "longest": full, "free": free, "unpaid": unpaid, "english": english} {
 		got, err := Render(d, time.UnixMilli(created))
 		if err != nil || !bytes.HasPrefix(got, []byte("%PDF-")) {
 			t.Fatalf("%s: %v", name, err)
@@ -59,6 +61,8 @@ func TestText(t *testing.T) {
 	for _, c := range [][2]string{
 		{format.Rupiah(0), "Rp\u00a00"}, {format.Rupiah(999), "Rp\u00a0999"}, {format.Rupiah(1_234_567), "Rp\u00a01.234.567"},
 		{format.DateTime(created), "1 Januari 2027, 01.30 WIB"},
+		{format.English.Rupiah(1_234_567), "Rp\u00a01,234,567"}, {format.English.DateTime(created), "1 January 2027, 01:30 WIB"}, {format.English.Date(created), "1 January 2027"},
+		{format.Language("").Date(created), "1 Januari 2027"}, {format.English.Pick("Halo", ""), "Halo"},
 		{printable("Toko 🌸 Ayu\nJosé"), "Toko Ayu José"},
 	} {
 		if c[0] != c[1] {
@@ -68,8 +72,11 @@ func TestText(t *testing.T) {
 	inv := sample().Invoice
 	inv.Status = domain.InvoiceUnpaid
 	for now, want := range map[int64]string{inv.DueAt - 1: "BELUM DIBAYAR", inv.DueAt: "LEWAT BATAS WAKTU"} {
-		if got, _ := status(inv, time.UnixMilli(now)); got != want {
+		if got, _ := status(format.Indonesian, inv, time.UnixMilli(now)); got != want {
 			t.Errorf("got %s, want %s", got, want)
 		}
+	}
+	if got, _ := status(format.English, inv, time.UnixMilli(inv.DueAt)); got != "PAST DUE" {
+		t.Errorf("got %s", got)
 	}
 }

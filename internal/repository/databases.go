@@ -9,8 +9,9 @@ import (
 // DatabaseRow adds the package columns that views and storage checks need.
 type DatabaseRow struct {
 	domain.ClientDatabase
-	PackageName string                 `db:"package_name"`
-	Features    domain.PackageFeatures `db:"features"`
+	PackageName   string                 `db:"package_name"`
+	PackageNameEN string                 `db:"package_name_en"`
+	Features      domain.PackageFeatures `db:"features"`
 }
 
 // LimitMB is the storage the client paid for.
@@ -22,7 +23,7 @@ func (d DatabaseRow) LimitMB() int {
 	return limit
 }
 
-const databaseRows = `SELECT b.*, p.name AS package_name, p.features FROM client_databases b JOIN packages p ON p.id = b.package_id`
+const databaseRows = `SELECT b.*, p.name AS package_name, p.name_en AS package_name_en, p.features FROM client_databases b JOIN packages p ON p.id = b.package_id`
 
 func (s *Store) CreateDatabase(ctx context.Context, d *domain.ClientDatabase) (err error) {
 	d.CreatedAt = Now()
