@@ -30,6 +30,7 @@ type API struct {
 	Admins      *service.Admins
 	Monitoring  *service.Monitoring
 	Analytics   *service.Analytics
+	Tickets     *service.Tickets
 	Registrar   registrar.Registrar
 	// Mock is set only while the mock payment gateway is in use.
 	Mock *payment.MockGateway
@@ -118,6 +119,16 @@ func (a *API) Routes() (http.Handler, error) {
 				post(r, "/dev/invoices/{id}/simulate-payment", a.simulatePayment)
 			}
 
+			get(r, "/tickets", a.listTickets)
+			get(r, "/tickets/summary", a.ticketSummary)
+			get(r, "/tickets/{id}", ticketAction(client, a.Tickets.Get))
+			post(r, "/tickets/{id}/close", ticketAction(client, a.Tickets.Close))
+			r.Group(func(r chi.Router) {
+				r.Use(limit(20, time.Minute))
+				post(r, "/tickets", a.createTicket)
+				post(r, "/tickets/{id}/messages", a.replyTicket(client))
+			})
+
 			r.Route("/admin", func(admin chi.Router) {
 				// Routes on r are for superadmins only. To let a superadmin assign
 				// a route to admins, register it on the router of its feature.
@@ -132,6 +143,7 @@ func (a *API) Routes() (http.Handler, error) {
 				packages := feature(domain.FeaturePackages)
 				vouchers := feature(domain.FeatureVouchers)
 				templates := feature(domain.FeatureTemplates)
+				support := feature(domain.FeatureSupport)
 
 				get(r, "/admins", a.adminListAdmins)
 				post(r, "/admins", a.adminCreateAdmin)
@@ -183,6 +195,12 @@ func (a *API) Routes() (http.Handler, error) {
 				get(vouchers, "/vouchers/{id}", a.adminGetVoucher)
 				vouchers.Method(http.MethodPut, "/vouchers/{id}", endpoint(a.adminUpdateVoucher))
 				vouchers.Method(http.MethodDelete, "/vouchers/{id}", endpoint(a.adminDeleteVoucher))
+
+				get(support, "/tickets", a.adminListTickets)
+				get(support, "/tickets/summary", a.adminTicketSummary)
+				get(support, "/tickets/{id}", ticketAction(staff, a.Tickets.Get))
+				post(support, "/tickets/{id}/messages", a.replyTicket(staff))
+				post(support, "/tickets/{id}/close", ticketAction(staff, a.Tickets.Close))
 
 				get(orders, "/invoices", a.adminListInvoices)
 				post(orders, "/invoices/{id}/mark-paid", a.adminMarkPaid)

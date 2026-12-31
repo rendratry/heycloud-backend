@@ -94,6 +94,15 @@ Superadmins manage discount codes at `/admin/vouchers`. A voucher takes off a pe
 - An invoice has no lines, so revenue is split by what the order contained. A backend ordered with a database is a kind of its own.
 - `monthly_value_idr` is the list price of everything that runs. It is not income: there are no renewals yet.
 
+## Support tickets
+
+Clients open tickets at `/dashboard/support`, optionally about one of their services, and staff answers at `/admin/support`.
+
+- `open` waits for staff, `answered` waits for the client. A message on a closed ticket opens it again.
+- The staff list starts with whoever has waited longest. Further messages from a client keep their place.
+- Clients see answers as coming from the team, without the name of the person who wrote them.
+- A client can have 10 tickets that are not closed (`domain.MaxActiveTickets`).
+
 ## Page templates
 
 Templates live in the `site_templates` table, and a superadmin manages them at `/admin/templates` in the console. No release is needed. `internal/sitepage/builtin` only seeds an empty table.
@@ -149,6 +158,7 @@ Visits to `http://` addresses are counted once, after the redirect. A site that 
 ### Known limits
 
 - **Domains and DNS are simulated.** `MockRegistrar` returns made-up availability and creates no records. Until a real registrar is connected, `*.heycloud.id` records must be created by hand; each deployment log says which.
+- **Tickets send no email or WhatsApp.** Both sides see new messages in the console only, and messages are text without attachments.
 - **No renewals.** `expires_at` is stored, but nothing bills or suspends a site when it passes.
 - **Storage is only enforced for databases.** Between two checks a database can pass its limit.
 - **Builds have no memory or CPU limit.** Git builds run on the node that serves clients.

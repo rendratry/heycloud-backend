@@ -33,6 +33,7 @@ tags:
 - name: Admin monitoring
 - name: Admin deployments
 - name: Admin billing
+- name: Admin support
 - name: System
 paths:
   /healthz:
@@ -901,6 +902,205 @@ paths:
         '409':
           $ref: '#/components/responses/Error'
         '502':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets:
+    get:
+      tags:
+      - Client
+      summary: Own support tickets, latest message first
+      operationId: getApiV1Tickets
+      parameters:
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/TicketStatus'
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Ticket'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Open a support ticket
+      operationId: postApiV1Tickets
+      description: >-
+        deployment_id must be a service of this client. Errors: too_many_open_tickets (10 that are not closed), message_required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets/summary:
+    get:
+      tags:
+      - Client
+      summary: Number of tickets with an unread answer
+      operationId: getApiV1TicketsSummary
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketSummary'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets/{id}:
+    get:
+      tags:
+      - Client
+      summary: Read a ticket with its messages
+      operationId: getApiV1TicketsByid
+      description: >-
+        Marks the ticket as read. is_client_unread is still true in that one response.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets/{id}/messages:
+    post:
+      tags:
+      - Client
+      summary: Add a message
+      operationId: postApiV1TicketsByidMessages
+      description: >-
+        The ticket becomes open, also when it was closed.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketReply'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets/{id}/close:
+    post:
+      tags:
+      - Client
+      summary: Close a ticket
+      operationId: postApiV1TicketsByidClose
+      description: >-
+        A later message from either side opens it again.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
           $ref: '#/components/responses/Error'
   /api/v1/dev/invoices/{id}/simulate-payment:
     post:
@@ -2520,6 +2720,191 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets:
+    get:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Tickets of all clients, longest waiting first
+      operationId: getApiV1AdminTickets
+      parameters:
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/TicketStatus'
+      - name: q
+        in: query
+        description: Part of the subject, client name, client email or service name, or a ticket number like "#12".
+        schema:
+          type: string
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Ticket'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets/summary:
+    get:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Number of tickets waiting for an answer
+      operationId: getApiV1AdminTicketsSummary
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketSummary'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets/{id}:
+    get:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Read a ticket with its messages
+      operationId: getApiV1AdminTicketsByid
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets/{id}/messages:
+    post:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Answer a client
+      operationId: postApiV1AdminTicketsByidMessages
+      description: >-
+        The ticket becomes answered.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketReply'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets/{id}/close:
+    post:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Close a ticket
+      operationId: postApiV1AdminTicketsByidClose
+      description: >-
+        A later message from either side opens it again.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/invoices:
     get:
       x-features:
@@ -2969,6 +3354,7 @@ components:
       - packages
       - vouchers
       - templates
+      - support
     AdminInput:
       type: object
       properties:
@@ -3897,6 +4283,159 @@ components:
         - user_email
         - site_name
         - deployment_status
+    TicketStatus:
+      type: string
+      description: open waits for staff, answered waits for the client.
+      enum:
+      - open
+      - answered
+      - closed
+    TicketInput:
+      type: object
+      properties:
+        subject:
+          type: string
+          maxLength: 150
+        category:
+          type: string
+          enum:
+          - technical
+          - billing
+          - other
+        deployment_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The service the ticket is about.
+        message:
+          type: string
+          maxLength: 5000
+      required:
+      - subject
+      - category
+      - message
+    TicketReply:
+      type: object
+      properties:
+        message:
+          type: string
+          maxLength: 5000
+      required:
+      - message
+    TicketSummary:
+      type: object
+      properties:
+        count:
+          type: integer
+      required:
+      - count
+    Ticket:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        user_id:
+          type: integer
+          format: int64
+        user_name:
+          type: string
+        user_email:
+          type: string
+        user_phone:
+          type: string
+        deployment_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        site_name:
+          type:
+          - string
+          - 'null'
+        subject:
+          type: string
+        category:
+          type: string
+          enum:
+          - technical
+          - billing
+          - other
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        waiting_since:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC) of the first message without an answer. Only set while open.
+        is_client_unread:
+          type: boolean
+          description: Staff has answered and the client has not looked yet.
+        last_message_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        updated_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - user_id
+      - user_name
+      - user_email
+      - user_phone
+      - deployment_id
+      - site_name
+      - subject
+      - category
+      - status
+      - waiting_since
+      - is_client_unread
+      - last_message_at
+      - created_at
+      - updated_at
+    TicketMessage:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        is_staff:
+          type: boolean
+        author_name:
+          type: string
+          description: Empty for staff messages when a client reads them.
+        body:
+          type: string
+          description: Plain text with line breaks. Never render it as HTML.
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - is_staff
+      - author_name
+      - body
+      - created_at
+    TicketDetail:
+      allOf:
+      - $ref: '#/components/schemas/Ticket'
+      - type: object
+        properties:
+          messages:
+            type: array
+            items:
+              $ref: '#/components/schemas/TicketMessage'
+        required:
+        - messages
     VoucherStatus:
       type: string
       description: >-
