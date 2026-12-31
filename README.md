@@ -64,6 +64,14 @@ In development with empty iPaymu credentials, `POST /api/v1/dev/invoices/{id}/si
 
 **Unpaid orders** are closed 6 hours after the due date, which frees the hostname.
 
+## Invoices and payment history
+
+Clients see their payments, newest first, through `GET /api/v1/invoices?status=paid&sort=paid_at` and download any invoice from `GET /api/v1/invoices/{id}/pdf`. `internal/invoicepdf` draws the PDF on request, so nothing is stored.
+
+Set your business details in `INVOICE_SELLER_NAME`, `_ADDRESS`, `_NPWP`, `_EMAIL` and `_PHONE`. Empty values are left out. They apply to every download, also of older invoices.
+
+The PDF is a commercial invoice, not a tax invoice (*faktur pajak*), and shows no PPN. A payment confirmed by an admin does not show the admin's note.
+
 ## Google sign-in
 
 Clients can use "Lanjutkan dengan Google" next to email and password. The button appears once the credentials below are set.
@@ -192,6 +200,7 @@ internal/service        auth, orders, billing, routing, node setup, monitoring, 
 internal/handler        HTTP handlers and middleware
 internal/sitepage       page templates: checks, rendering, built-ins
 internal/orchestrator   SSHExecutor, MockExecutor
+internal/invoicepdf     PDF invoices
 internal/payment        iPaymu v2, mock gateway
 internal/registrar      registrar interface, mock
 internal/crypto         AES-256-GCM

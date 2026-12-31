@@ -933,7 +933,7 @@ paths:
     get:
       tags:
       - Client
-      summary: My invoices, newest first
+      summary: My invoices
       operationId: getApiV1Invoices
       parameters:
       - name: status
@@ -950,6 +950,14 @@ paths:
         schema:
           type: integer
           format: int64
+      - name: sort
+        in: query
+        description: paid_at lists the newest payment first, for a payment history together with status=paid. The
+          default is the newest invoice first.
+        schema:
+          type: string
+          enum:
+          - paid_at
       - name: page
         in: query
         schema:
@@ -1005,6 +1013,33 @@ paths:
                     $ref: '#/components/schemas/InvoiceDetail'
                 required:
                 - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/invoices/{id}/pdf:
+    get:
+      tags:
+      - Client
+      summary: Download one invoice as PDF
+      operationId: getApiV1InvoicesByidPdf
+      description: Works for every status, which the document shows. In Indonesian, with dates in WIB. The seller's
+        details come from the INVOICE_SELLER_* variables.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: The invoice, as Invoice-{invoice_number}.pdf
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
         '401':
           $ref: '#/components/responses/Error'
         '404':
@@ -2570,6 +2605,14 @@ paths:
         schema:
           type: integer
           format: int64
+      - name: sort
+        in: query
+        description: paid_at lists the newest payment first, for a payment history together with status=paid. The
+          default is the newest invoice first.
+        schema:
+          type: string
+          enum:
+          - paid_at
       - name: page
         in: query
         schema:

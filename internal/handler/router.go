@@ -123,6 +123,7 @@ func (a *API) Routes() (http.Handler, error) {
 			get(r, "/deployments/{id}/database", a.getDatabase)
 			get(r, "/invoices", a.listInvoices)
 			get(r, "/invoices/{id}", a.getInvoice)
+			get(r, "/invoices/{id}/pdf", a.downloadInvoice)
 			post(r, "/invoices/{id}/pay", a.payInvoice)
 			if a.Mock != nil {
 				post(r, "/dev/invoices/{id}/simulate-payment", a.simulatePayment)

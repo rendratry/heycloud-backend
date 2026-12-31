@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/invoicepdf"
 	"github.com/rendratry/heycloud-backend/internal/registrar"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/service"
@@ -383,8 +384,12 @@ func (a *API) invoices(w http.ResponseWriter, r *http.Request, userID int64) err
 	if err != nil {
 		return err
 	}
+	sort := r.URL.Query().Get("sort")
+	if sort != "" && sort != "paid_at" {
+		return domain.E(domain.KindInvalid, "invalid_query", "sort must be paid_at or empty")
+	}
 	rows, total, err := a.Store.InvoiceRows(r.Context(), repository.InvoiceFilter{UserID: userID, DeploymentID: deploymentID, VoucherID: voucherID,
-		Status: r.URL.Query().Get("status"), Limit: p.PerPage, Offset: p.offset()})
+		Status: r.URL.Query().Get("status"), NewestPayment: sort != "", Limit: p.PerPage, Offset: p.offset()})
 	if err != nil {
 		return err
 	}
@@ -397,6 +402,28 @@ func (a *API) getInvoice(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return ok(w, http.StatusOK, inv)
+}
+
+func (a *API) downloadInvoice(w http.ResponseWriter, r *http.Request) error {
+	inv, err := a.ownInvoice(r)
+	if err != nil {
+		return err
+	}
+	c := a.Config
+	pdf, err := invoicepdf.Render(invoicepdf.Data{
+		Seller: invoicepdf.Seller{Name: c.InvoiceSellerName, Address: c.InvoiceSellerAddress, NPWP: c.InvoiceSellerNPWP,
+			Email: c.InvoiceSellerEmail, Phone: c.InvoiceSellerPhone, Website: c.SitesDomain},
+		Buyer:    invoicepdf.Buyer{Name: inv.UserName, Email: inv.UserEmail},
+		SiteName: inv.SiteName, Invoice: inv.Invoice,
+	}, time.Now())
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `attachment; filename="Invoice-`+inv.InvoiceNumber+`.pdf"`)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(pdf) //nolint:errcheck // the client is gone
+	return nil
 }
 
 func (a *API) payInvoice(w http.ResponseWriter, r *http.Request) error {

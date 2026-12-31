@@ -47,6 +47,13 @@ type Config struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 	GoogleRedirectURL  string
+
+	// The business on PDF invoices. Empty fields are left out.
+	InvoiceSellerName    string
+	InvoiceSellerAddress string
+	InvoiceSellerNPWP    string
+	InvoiceSellerEmail   string
+	InvoiceSellerPhone   string
 }
 
 // GoogleCallbackPath is where the API receives clients back from Google.
@@ -82,6 +89,12 @@ func Load() (*Config, error) {
 		GoogleClientID:     get("GOOGLE_CLIENT_ID", ""),
 		GoogleClientSecret: get("GOOGLE_CLIENT_SECRET", ""),
 		GoogleRedirectURL:  get("GOOGLE_REDIRECT_URL", "http://localhost:8080"+GoogleCallbackPath),
+
+		InvoiceSellerName:    get("INVOICE_SELLER_NAME", ""),
+		InvoiceSellerAddress: get("INVOICE_SELLER_ADDRESS", ""),
+		InvoiceSellerNPWP:    get("INVOICE_SELLER_NPWP", ""),
+		InvoiceSellerEmail:   get("INVOICE_SELLER_EMAIL", ""),
+		InvoiceSellerPhone:   get("INVOICE_SELLER_PHONE", ""),
 	}
 
 	switch c.Env {
