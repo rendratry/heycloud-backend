@@ -125,7 +125,7 @@ With `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` set, the API manages one re
 - **Migration, or a changed node address:** the record follows the site. It moves once the new node serves it.
 - **Every 5 minutes:** missing or wrong records of live sites are repaired, which also covers sites from before this was set up. Records of released names are removed.
 
-Create the token at *My Profile > API Tokens* with the *Edit zone DNS* template, limited to the zone of `SITES_DOMAIN`. Do not use the Global API Key.
+Create the token at *User settings > API credentials > API tokens* with the *Edit Zone DNS* template, limited to the zone of `SITES_DOMAIN`. Do not use the Global API Key.
 
 Managed records carry a comment such as `heycloud:production:42`. Records without it are never changed or removed, and their names cannot be ordered. The exception is a record made by hand for a client site that already has the right address, which is adopted. Staging and production can share a zone, but give them different `SITES_DOMAIN` values.
 
