@@ -1,0 +1,120 @@
+package handler
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+
+	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/orchestrator"
+	"github.com/rendratry/heycloud-backend/internal/repository"
+	"github.com/rendratry/heycloud-backend/internal/service"
+)
+
+// ownApp returns the client's own backend. The environment and the database
+// login stay between the client and their application, so no admin route
+// returns them.
+func (a *API) ownApp(r *http.Request) (repository.DeploymentRow, error) {
+	d, err := a.ownDeployment(r)
+	if err == nil && !d.IsApp() {
+		err = domain.NotFound("backend")
+	}
+	return d, err
+}
+
+func (a *API) getApp(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	env, err := a.Deployments.Env(d.Deployment)
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, service.AppInput{Env: env,
+		AppSource: service.AppSource{SourceType: d.TemplateType, RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort}})
+}
+
+func (a *API) updateApp(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[service.AppInput](w, r)
+	if err != nil {
+		return err
+	}
+	if err := a.Deployments.SaveApp(r.Context(), d.Deployment, in); err != nil {
+		return err
+	}
+	return a.getApp(w, r)
+}
+
+func (a *API) redeploy(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	if err := a.Deployments.Redeploy(r.Context(), d.Deployment); err != nil {
+		return err
+	}
+	if d, err = a.ownDeployment(r); err != nil {
+		return err
+	}
+	return a.writeDeployment(w, r, http.StatusAccepted, d)
+}
+
+type databaseLogin struct {
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Name     string `json:"name"`
+	User     string `json:"user"`
+	Password string `json:"password"`
+	URL      string `json:"url"`
+}
+
+type databaseDetail struct {
+	databaseView
+	// Login is null until the database is paid for.
+	Login *databaseLogin `json:"login"`
+}
+
+func (a *API) getDatabase(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	db, err := a.Store.DatabaseOf(r.Context(), d.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.NotFound("database")
+	}
+	if err != nil {
+		return err
+	}
+	view := databaseDetail{databaseView: viewDatabase(db)}
+	if db.Status != domain.DatabasePendingPayment {
+		password, err := a.Deployments.DatabasePassword(db.ClientDatabase)
+		if err != nil {
+			return err
+		}
+		view.Login = &databaseLogin{domain.DatabaseHost, domain.DatabasePort, domain.DatabaseName, domain.DatabaseUser, password,
+			orchestrator.DatabaseURL(password)}
+	}
+	return ok(w, http.StatusOK, view)
+}
+
+func (a *API) addDatabase(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[service.DatabaseOrder](w, r)
+	if err != nil {
+		return err
+	}
+	inv, err := a.Billing.AddDatabase(r.Context(), d.Deployment, in)
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusCreated, inv)
+}

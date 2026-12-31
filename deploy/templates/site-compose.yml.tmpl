@@ -3,16 +3,21 @@ name: hc-site-{{.ID}}
 services:
   web:
     image: {{quote .Image}}
+{{- if .Built}}
+    pull_policy: never
+{{- end}}
     container_name: hc-site-{{.ID}}
     restart: unless-stopped
     environment:
-      PORT: "{{.Port}}"
+{{- range .Env}}
+      {{quote .Key}}: {{quote .Value}}
+{{- end}}
     mem_limit: {{.RAMMB}}m
     cpus: "{{.CPU}}"
     pids_limit: 256
     security_opt:
       - no-new-privileges:true
-    logging:
+    logging: &logging
       driver: json-file
       options:
         max-size: 10m
@@ -23,8 +28,46 @@ services:
 {{- end}}
     networks:
       - site
+{{- with .Database}}
+
+  # No published port: only this site's network can reach it.
+  db:
+    image: mysql:8.4
+    container_name: hc-db-{{$.ID}}
+    restart: unless-stopped
+    command:
+      - --innodb-buffer-pool-size={{.BufferMB}}M
+      - --innodb-redo-log-capacity=64M
+      - --performance-schema=OFF
+      - --max-connections=60
+      - --skip-log-bin
+    environment:
+      MYSQL_DATABASE: {{quote .Name}}
+      MYSQL_USER: {{quote .User}}
+      MYSQL_PASSWORD: {{quote .Password}}
+      MYSQL_ROOT_PASSWORD: {{quote .RootPassword}}
+      MYSQL_ROOT_HOST: localhost
+    mem_limit: {{.RAMMB}}m
+    cpus: "{{.CPU}}"
+    pids_limit: 512
+    security_opt:
+      - no-new-privileges:true
+    logging: *logging
+    volumes:
+      - data:/var/lib/mysql
+    networks:
+      site:
+        aliases:
+          - {{.Host}}
+{{- end}}
 
 networks:
   site:
     name: hc-net-{{.ID}}
     external: true
+{{- if .Database}}
+
+volumes:
+  data:
+    name: hc-db-{{.ID}}
+{{- end}}

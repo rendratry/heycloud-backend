@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hey Cloud API
-  version: 1.0.0
+  version: 2.0.0
   license:
     name: Proprietary
     url: https://heycloud.id
@@ -277,11 +277,14 @@ paths:
     post:
       tags:
       - Client
-      summary: Order a website
+      summary: Place an order
       operationId: postApiV1Orders
-      description: 'Creates a pending_payment deployment and an unpaid invoice due in 24 hours. Then call pay on
-        the invoice. Errors: hostname_required, invalid_subdomain, subdomain_taken, hostname_taken, invalid_custom_domain,
-        invalid_image, invalid_repo, too_many_pending_orders.'
+      description: >-
+        Creates one pending_payment deployment per part and a single unpaid invoice due in 24 hours. Then call pay on
+        the invoice. A landing_page package needs site, a backend needs app and may add database_package_id, and a
+        bundle needs both and includes its database. Errors: site_required, app_required, wrong_product,
+        hostname_required, invalid_subdomain, subdomain_taken, hostname_taken, invalid_custom_domain,
+        template_unavailable, invalid_image, invalid_repo, too_many_pending_orders.
       requestBody:
         required: true
         content:
@@ -299,12 +302,15 @@ paths:
                   data:
                     type: object
                     properties:
-                      deployment:
-                        $ref: '#/components/schemas/Deployment'
+                      deployments:
+                        type: array
+                        description: The landing page first, then the backend.
+                        items:
+                          $ref: '#/components/schemas/Deployment'
                       invoice:
                         $ref: '#/components/schemas/Invoice'
                     required:
-                    - deployment
+                    - deployments
                     - invoice
                 required:
                 - data
@@ -448,7 +454,9 @@ paths:
       - Client
       summary: Deployment timeline
       operationId: getApiV1DeploymentsByidLogs
-      description: Messages are in Indonesian and ready to show.
+      description: >-
+        Messages are in Indonesian and ready to show, except level output: raw lines of the client's own build or
+        application.
       parameters:
       - name: id
         in: path
@@ -547,6 +555,181 @@ paths:
                 properties:
                   data:
                     $ref: '#/components/schemas/SiteContent'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/app:
+    get:
+      tags:
+      - Client
+      summary: Read a backend's source and environment variables
+      operationId: getApiV1DeploymentsByidApp
+      description: >-
+        404 for websites. Never available to admins.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/App'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - Client
+      summary: Replace a backend's source and environment variables
+      operationId: putApiV1DeploymentsByidApp
+      description: >-
+        Allowed while status is pending_payment, active or failed. A paid backend is redeployed. Errors: invalid_image, invalid_repo, invalid_env, invalid_state.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/App'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/App'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/redeploy:
+    post:
+      tags:
+      - Client
+      summary: Publish the latest commit or image
+      operationId: postApiV1DeploymentsByidRedeploy
+      description: >-
+        Backends only, while status is active or failed.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Deployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/database:
+    get:
+      tags:
+      - Client
+      summary: Read a backend's database and its login
+      operationId: getApiV1DeploymentsByidDatabase
+      description: >-
+        404 while the backend has none. The host only resolves for the backend itself.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DatabaseDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Order a database for an existing backend
+      operationId: postApiV1DeploymentsByidDatabase
+      description: >-
+        The backend must be active or failed, and is redeployed with the database after payment. Errors: database_exists, wrong_product, invalid_state, too_many_pending_orders.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatabaseOrder'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
                 required:
                 - data
         '401':
@@ -1321,6 +1504,7 @@ paths:
       - Admin billing
       summary: Add a package
       operationId: postApiV1AdminPackages
+      description: 'Errors: slug_taken, invalid_slug, invalid_bundle, limits_too_low, storage_required.'
       requestBody:
         required: true
         content:
@@ -1353,7 +1537,7 @@ paths:
       - Admin billing
       summary: Replace a package
       operationId: putApiV1AdminPackagesByid
-      description: Set is_active to false to stop selling it. Existing sites keep it.
+      description: Set is_active to false to stop selling it. Existing services keep it. The product cannot change (product_fixed).
       parameters:
       - name: id
         in: path
@@ -1836,6 +2020,7 @@ components:
       properties:
         storage_gb:
           type: integer
+          description: Enforced for databases. Otherwise informative, and 0 promises nothing.
         ram_mb:
           type: integer
         cpu:
@@ -1850,9 +2035,32 @@ components:
       - ram_mb
       - cpu
       - items
+    Bundle:
+      type: object
+      properties:
+        landing_page_id:
+          type: integer
+          format: int64
+        backend_id:
+          type: integer
+          format: int64
+        database_id:
+          type: integer
+          format: int64
+      required:
+      - landing_page_id
+      - backend_id
+      - database_id
     Package:
       type: object
       properties:
+        product:
+          type: string
+          enum:
+          - landing_page
+          - backend
+          - database
+          - bundle
         id:
           type: integer
           format: int64
@@ -1873,6 +2081,11 @@ components:
         target_node_tag:
           type: string
           description: Empty means any node.
+        bundle:
+          description: 'Bundles only: the packages whose limits the parts get. Null otherwise.'
+          anyOf:
+          - $ref: '#/components/schemas/Bundle'
+          - type: 'null'
         is_active:
           type: boolean
         created_at:
@@ -1881,6 +2094,8 @@ components:
           description: Unix epoch milliseconds (UTC)
       required:
       - id
+      - product
+      - bundle
       - slug
       - name
       - description
@@ -1893,6 +2108,13 @@ components:
     PackageInput:
       type: object
       properties:
+        product:
+          type: string
+          enum:
+          - landing_page
+          - backend
+          - database
+          - bundle
         slug:
           type: string
         name:
@@ -1910,9 +2132,15 @@ components:
         target_node_tag:
           type: string
           description: Empty means any node.
+        bundle:
+          description: 'Bundles only: the packages whose limits the parts get. Null otherwise.'
+          anyOf:
+          - $ref: '#/components/schemas/Bundle'
+          - type: 'null'
         is_active:
           type: boolean
       required:
+      - product
       - slug
       - name
       - price_monthly_idr
@@ -2116,6 +2344,70 @@ components:
       - subdomain
       - hostname
       - available
+    Address:
+      type: object
+      properties:
+        site_name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        subdomain:
+          type: string
+          pattern: ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$
+        custom_domain:
+          type: string
+          maxLength: 253
+      required:
+      - site_name
+      description: At least one of subdomain and custom_domain is required.
+    AppSource:
+      type: object
+      properties:
+        source_type:
+          type: string
+          enum:
+          - docker_app
+          - git_app
+        repo_or_image:
+          type: string
+          maxLength: 300
+          description: 'docker_app: public image such as nginx:alpine. git_app: public https Git URL with a Dockerfile
+            at its root.'
+        container_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: The port the application listens on, also given to it as PORT.
+      required:
+      - source_type
+      - repo_or_image
+      - container_port
+    App:
+      allOf:
+      - $ref: '#/components/schemas/AppSource'
+      - type: object
+        properties:
+          env:
+            type: array
+            maxItems: 100
+            description: >-
+              Set in the container next to DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD and DATABASE_URL, which exist when
+              the backend has a database and can be replaced here. PORT is reserved.
+            items:
+              type: object
+              properties:
+                key:
+                  type: string
+                  pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+                  maxLength: 100
+                value:
+                  type: string
+                  maxLength: 8192
+              required:
+              - key
+              - value
+        required:
+        - env
     OrderInput:
       type: object
       properties:
@@ -2127,41 +2419,114 @@ components:
           enum:
           - monthly
           - yearly
-        site_name:
-          type: string
-          minLength: 2
-          maxLength: 120
-        subdomain:
-          type: string
-          pattern: ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$
-        custom_domain:
-          type: string
-          maxLength: 253
-        template_type:
-          type: string
-          enum:
-          - page
-          - static_site
-          - docker_app
-        template_id:
+        database_package_id:
           type: integer
           format: int64
-          description: 'page only, and required there: an id from GET /api/v1/templates.'
-        repo_or_image:
-          type: string
-          maxLength: 300
-          description: 'docker_app: public image such as nginx:alpine. static_site: public https Git URL with index.html
-            at its root. Ignored for other templates.'
-        container_port:
-          type: integer
-          default: 80
-          description: 'docker_app only: the port the container listens on.'
+          description: Adds a database to a backend.
+        site:
+          allOf:
+          - $ref: '#/components/schemas/Address'
+          - type: object
+            properties:
+              template_id:
+                type: integer
+                format: int64
+                description: An id from GET /api/v1/templates.
+            required:
+            - template_id
+        app:
+          allOf:
+          - $ref: '#/components/schemas/Address'
+          - $ref: '#/components/schemas/AppSource'
       required:
       - package_id
       - billing_cycle
-      - site_name
-      - template_type
-      description: At least one of subdomain and custom_domain is required.
+    DatabaseOrder:
+      type: object
+      properties:
+        package_id:
+          type: integer
+          format: int64
+        billing_cycle:
+          type: string
+          enum:
+          - monthly
+          - yearly
+      required:
+      - package_id
+      - billing_cycle
+    Database:
+      type: object
+      properties:
+        package_name:
+          type: string
+        status:
+          type: string
+          enum:
+          - pending_payment
+          - queued
+          - active
+          description: 'queued: paid, and created by the next deployment of the backend.'
+        limit_mb:
+          type: integer
+        used_mb:
+          type: integer
+          description: Measured every 5 minutes.
+        is_over_limit:
+          type: boolean
+          description: While true, data can be read and deleted but not added.
+        checked_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        expires_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - package_name
+      - status
+      - limit_mb
+      - used_mb
+      - is_over_limit
+      - checked_at
+      - expires_at
+    DatabaseDetail:
+      allOf:
+      - $ref: '#/components/schemas/Database'
+      - type: object
+        properties:
+          login:
+            description: Null until the database is paid for.
+            type:
+            - object
+            - 'null'
+            properties:
+              host:
+                type: string
+              port:
+                type: integer
+              name:
+                type: string
+              user:
+                type: string
+              password:
+                type: string
+              url:
+                type: string
+            required:
+            - host
+            - port
+            - name
+            - user
+            - password
+            - url
+        required:
+        - login
     DNSRecord:
       type: object
       properties:
@@ -2205,6 +2570,8 @@ components:
           - page
           - static_site
           - docker_app
+          - git_app
+          description: static_site is no longer sold; existing sites keep it.
         template_id:
           type:
           - integer
@@ -2245,6 +2612,11 @@ components:
           items:
             $ref: '#/components/schemas/DNSRecord'
           description: Records the client must create for a custom domain. Empty until a node is assigned.
+        database:
+          description: Backends only. Null without one.
+          anyOf:
+          - $ref: '#/components/schemas/Database'
+          - type: 'null'
         deployed_at:
           type:
           - integer
@@ -2281,6 +2653,7 @@ components:
       - ssl_status
       - live_url
       - dns_records
+      - database
       - deployed_at
       - expires_at
       - created_at
@@ -2345,6 +2718,7 @@ components:
           - info
           - warn
           - error
+          - output
         message:
           type: string
         created_at:
@@ -2392,6 +2766,9 @@ components:
         deployment_id:
           type: integer
           format: int64
+        description:
+          type: string
+          description: What was bought, such as Backend Kecil + Database Kecil.
         amount_idr:
           type: integer
           format: int64
@@ -2440,6 +2817,7 @@ components:
       - invoice_number
       - user_id
       - deployment_id
+      - description
       - amount_idr
       - billing_cycle
       - status
@@ -2460,8 +2838,6 @@ components:
             type: string
           site_name:
             type: string
-          package_name:
-            type: string
           deployment_status:
             type: string
             enum:
@@ -2476,7 +2852,6 @@ components:
         - user_name
         - user_email
         - site_name
-        - package_name
         - deployment_status
     NodeInput:
       type: object

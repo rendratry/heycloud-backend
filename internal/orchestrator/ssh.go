@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/rendratry/heycloud-backend/deploy/templates"
+	"github.com/rendratry/heycloud-backend/internal/domain"
 )
 
 // ErrHostKeyMismatch means the server is not the one that was first registered.
@@ -158,22 +160,83 @@ func (c *connection) run(ctx context.Context, command, stdin string, onLine func
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
+func scriptArgs(args []string) (out string) {
+	for _, a := range args {
+		out += " " + shellQuote(a)
+	}
+	return out
+}
+
 func (c *connection) script(ctx context.Context, onLine func(string), args ...string) error {
 	body, err := templates.FS.ReadFile("node.sh")
 	if err != nil {
 		return err
 	}
-	command := "sh -s --"
-	for _, a := range args {
-		command += " " + shellQuote(a)
+	return c.run(ctx, "sh -s --"+scriptArgs(args), string(body), onLine)
+}
+
+// pipe runs a node.sh command with stdin and stdout free for data.
+func (c *connection) pipe(ctx context.Context, stdin io.Reader, stdout io.Writer, args ...string) error {
+	body, err := templates.FS.ReadFile("node.sh")
+	if err != nil {
+		return err
 	}
-	return c.run(ctx, command, string(body), onLine)
+	session, err := c.client.NewSession()
+	if err != nil {
+		return err
+	}
+	defer session.Close()
+	var stderr tail
+	session.Stdin, session.Stdout, session.Stderr = stdin, stdout, &stderr
+	err = session.Run("sh -c " + shellQuote(string(body)) + " node.sh" + scriptArgs(args))
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w: %s", args[0], err, strings.TrimSpace(string(stderr)))
+	}
+	return nil
+}
+
+// tail keeps the last part of what is written to it.
+type tail []byte
+
+func (t *tail) Write(p []byte) (int, error) {
+	*t = append(*t, p...)
+	if extra := len(*t) - 1500; extra > 0 {
+		*t = append(tail(nil), (*t)[extra:]...)
+	}
+	return len(p), nil
+}
+
+// copyDatabase streams a dump from one node to the other through this process.
+func copyDatabase(ctx context.Context, from, to *connection, deployment string) error {
+	reader, writer := io.Pipe()
+	exported := make(chan error, 1)
+	go func() {
+		err := from.pipe(ctx, nil, writer, "db-export", deployment)
+		writer.CloseWithError(err)
+		exported <- err
+	}()
+	importErr := to.pipe(ctx, reader, io.Discard, "db-import", deployment)
+	reader.CloseWithError(errors.New("the import stopped"))
+	exportErr := <-exported
+	return errors.Join(importErr, exportErr)
 }
 
 func (c *connection) upload(ctx context.Context, path, content string) error {
 	dir := path[:strings.LastIndex(path, "/")]
 	var output []string
-	err := c.run(ctx, fmt.Sprintf("mkdir -p %s && cat > %s", shellQuote(dir), shellQuote(path)), content,
+	// Compose files hold passwords. Everything else is read by containers that
+	// run as other users.
+	mode := "644"
+	if strings.HasSuffix(path, "/compose.yml") {
+		mode = "600"
+	}
+	// $$ keeps parallel uploads of the shared Caddyfile apart.
+	command := fmt.Sprintf("umask 022 && mkdir -p %[1]s && (umask 077 && cat > %[2]s.$$) && chmod %[3]s %[2]s.$$ && mv %[2]s.$$ %[2]s",
+		shellQuote(dir), shellQuote(path), mode)
+	err := c.run(ctx, command, content,
 		func(l string) { output = append(output, l) })
 	if err != nil {
 		return fmt.Errorf("upload %s: %w: %s", path, err, strings.Join(output, "; "))
@@ -204,7 +267,7 @@ func (e SSHExecutor) Probe(ctx context.Context, t Target) (NodeSpecs, error) {
 	}, nil
 }
 
-func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFunc) error {
+func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFunc) (err error) {
 	compose, err := renderCompose(s)
 	if err != nil {
 		return err
@@ -220,7 +283,7 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 	}
 	defer c.Close()
 
-	log("info", "Menyiapkan berkas website", true)
+	log("info", s.preparing(), true)
 	dir := siteDir(s)
 	files := [][2]string{{nodeRoot + "/caddy/Caddyfile", caddyfile}, {dir + "/compose.yml", compose}}
 	if s.Page != "" {
@@ -234,17 +297,70 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 	if err := c.uploadCaddy(ctx, s, false); err != nil {
 		return err
 	}
-	repo := ""
-	if s.Template == "static_site" {
-		repo = s.RepoOrImage
+	if s.MoveDatabaseFrom != nil {
+		log("info", "Memindahkan database", true)
+		old, dialErr := dial(ctx, *s.MoveDatabaseFrom)
+		if dialErr != nil {
+			return fmt.Errorf("reach the node that holds the database: %w", dialErr)
+		}
+		defer old.Close()
+		if err := c.script(ctx, output(log), "db-start", id(s), s.subnet()); err != nil {
+			return err
+		}
+		// The export stops the application, so bring it back if anything fails.
+		defer func() {
+			if err != nil {
+				resumeOld(ctx, *s.MoveDatabaseFrom, s, log)
+			}
+		}()
+		if err := copyDatabase(ctx, old, c, id(s)); err != nil {
+			return fmt.Errorf("move the database: %w", err)
+		}
 	}
-	log("info", "Menjalankan website", true)
-	return c.script(ctx, output(log), "provision", id(s), s.subnet(), strconv.Itoa(s.port()), repo)
+	source, repo := s.source()
+	switch {
+	case source == "build":
+		log("info", "Membangun aplikasi dari repositori Git", true)
+	case s.isApp():
+		log("info", "Menjalankan aplikasi", true)
+	default:
+		log("info", "Menjalankan website", true)
+	}
+	return s.explain(c.script(ctx, output(log), "provision", id(s), s.subnet(), strconv.Itoa(s.port()), source, repo))
+}
+
+func resumeOld(ctx context.Context, t Target, s Site, log LogFunc) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	err := withNode(ctx, t, func(c *connection) error { return c.script(ctx, output(log), "web-start", id(s)) })
+	if err != nil {
+		log("error", fmt.Sprintf("the application on the old node could not be started again: %v", err), false)
+	}
+}
+
+var clientErrors = map[int]string{
+	20: "Dockerfile tidak ditemukan di folder utama repositori.",
+	21: "Repositori Git tidak bisa diunduh. Periksa alamatnya dan pastikan repositorinya publik.",
+	22: "Aplikasi gagal dibangun dari Dockerfile. Periksa log di atas.",
+	23: "Aplikasi tidak membuka port yang diatur. Periksa port dan log aplikasi di atas.",
+	24: "Image Docker tidak bisa diunduh. Periksa namanya dan pastikan image-nya publik.",
+}
+
+// explain turns the exit codes of node.sh into advice for clients who bring
+// their own code. On template pages the same failures are ours to solve.
+func (s Site) explain(err error) error {
+	var exit *ssh.ExitError
+	if s.Template != domain.TemplatePage && errors.As(err, &exit) {
+		if message, known := clientErrors[exit.ExitStatus()]; known {
+			return &ClientError{message}
+		}
+	}
+	return err
 }
 
 func (e SSHExecutor) Restart(ctx context.Context, t Target, s Site, log LogFunc) error {
 	return withNode(ctx, t, func(c *connection) error {
-		return c.script(ctx, output(log), "restart", id(s), strconv.Itoa(s.port()))
+		return s.explain(c.script(ctx, output(log), "restart", id(s), strconv.Itoa(s.port())))
 	})
 }
 
@@ -262,7 +378,7 @@ func (e SSHExecutor) Unsuspend(ctx context.Context, t Target, s Site, log LogFun
 		if err := c.uploadCaddy(ctx, s, false); err != nil {
 			return err
 		}
-		return c.script(ctx, output(log), "unsuspend", id(s), strconv.Itoa(s.port()))
+		return s.explain(c.script(ctx, output(log), "unsuspend", id(s), strconv.Itoa(s.port())))
 	})
 }
 
@@ -270,6 +386,25 @@ func (e SSHExecutor) Teardown(ctx context.Context, t Target, s Site, log LogFunc
 	return withNode(ctx, t, func(c *connection) error {
 		return c.script(ctx, output(log), "teardown", id(s))
 	})
+}
+
+func (SSHExecutor) CheckDatabases(ctx context.Context, t Target, limits []DatabaseLimit) ([]DatabaseUsage, error) {
+	args := []string{"db-check"}
+	for _, l := range limits {
+		args = append(args, fmt.Sprintf("%d:%d", l.DeploymentID, l.LimitMB))
+	}
+	out := []DatabaseUsage{}
+	err := withNode(ctx, t, func(c *connection) error {
+		return c.script(ctx, func(line string) {
+			var u DatabaseUsage
+			var over int
+			if n, _ := fmt.Sscanf(line, "db %d %d %d", &u.DeploymentID, &u.UsedMB, &over); n == 3 {
+				u.OverLimit = over == 1
+				out = append(out, u)
+			}
+		}, args...)
+	})
+	return out, err
 }
 
 func (SSHExecutor) CheckSSL(ctx context.Context, ip, host string) error {
@@ -296,6 +431,17 @@ func withNode(ctx context.Context, t Target, fn func(*connection) error) error {
 func id(s Site) string      { return strconv.FormatInt(s.DeploymentID, 10) }
 func siteDir(s Site) string { return nodeRoot + "/sites/" + id(s) }
 
+var ansiCodes = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+
+// output logs what node.sh prints. It marks lines that belong to the client.
 func output(log LogFunc) func(string) {
-	return func(line string) { log("info", line, false) }
+	return func(line string) {
+		if own, ok := strings.CutPrefix(line, "@client"); ok {
+			if own = strings.TrimSpace(ansiCodes.ReplaceAllString(own, "")); own != "" {
+				log("output", own, true)
+			}
+			return
+		}
+		log("info", line, false)
+	}
 }

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -151,8 +152,14 @@ type adminDeploymentView struct {
 	PreviousNodeID *int64  `json:"previous_node_id"`
 }
 
-func (a *API) adminView(d repository.DeploymentRow) adminDeploymentView {
-	return adminDeploymentView{a.view(d), d.UserID, d.UserName, d.UserEmail, d.NodeID, d.NodeName, d.NodeIP, d.PreviousNodeID}
+func (a *API) adminViews(ctx context.Context, rows []repository.DeploymentRow) ([]adminDeploymentView, error) {
+	views, err := a.views(ctx, rows)
+	out := make([]adminDeploymentView, len(views))
+	for i, v := range views {
+		d := rows[i]
+		out[i] = adminDeploymentView{v, d.UserID, d.UserName, d.UserEmail, d.NodeID, d.NodeName, d.NodeIP, d.PreviousNodeID}
+	}
+	return out, err
 }
 
 func (a *API) adminListDeployments(w http.ResponseWriter, r *http.Request) error {
@@ -174,9 +181,9 @@ func (a *API) adminListDeployments(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	views := make([]adminDeploymentView, len(rows))
-	for i, d := range rows {
-		views[i] = a.adminView(d)
+	views, err := a.adminViews(r.Context(), rows)
+	if err != nil {
+		return err
 	}
 	return okPage(w, views, p, total)
 }
@@ -193,7 +200,11 @@ func (a *API) writeAdminDeployment(w http.ResponseWriter, r *http.Request, statu
 	if err != nil {
 		return err
 	}
-	return ok(w, status, a.adminView(d))
+	views, err := a.adminViews(r.Context(), []repository.DeploymentRow{d})
+	if err != nil {
+		return err
+	}
+	return ok(w, status, views[0])
 }
 
 func (a *API) adminGetDeployment(w http.ResponseWriter, r *http.Request) error {
@@ -260,17 +271,67 @@ func (a *API) adminAction(action string) endpoint {
 // --- Packages --------------------------------------------------------------
 
 type packageInput struct {
+	Product         string                 `json:"product" validate:"required,oneof=landing_page backend database bundle"`
 	Slug            string                 `json:"slug" validate:"required,max=60"`
 	Name            string                 `json:"name" validate:"required,max=120"`
 	Description     string                 `json:"description" validate:"max=500"`
 	PriceMonthlyIDR int64                  `json:"price_monthly_idr" validate:"required,gte=1000,lte=1000000000"`
 	PriceYearlyIDR  int64                  `json:"price_yearly_idr" validate:"required,gte=1000,lte=10000000000"`
 	Features        domain.PackageFeatures `json:"features"`
+	Bundle          *domain.Bundle         `json:"bundle"`
 	TargetNodeTag   string                 `json:"target_node_tag" validate:"max=60"`
 	IsActive        *bool                  `json:"is_active" validate:"required"`
 }
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+
+// checkProduct makes sure a package describes something that can be deployed.
+func (a *API) checkProduct(ctx context.Context, id int64, in packageInput) error {
+	if id != 0 {
+		current, err := a.Store.PackageByID(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.NotFound("package")
+		}
+		if err != nil {
+			return err
+		}
+		if current.Product != in.Product {
+			return domain.E(domain.KindConflict, "product_fixed", "the product of a package cannot change")
+		}
+	}
+	if in.Product != domain.ProductBundle {
+		if in.Bundle != nil {
+			return domain.E(domain.KindInvalid, "invalid_bundle", "only a bundle contains other packages")
+		}
+		f := in.Features
+		minRAM := 64
+		if in.Product == domain.ProductDatabase {
+			// MySQL 8.4 does not start reliably with less.
+			minRAM = 512
+			if f.StorageGB < 1 {
+				return domain.E(domain.KindInvalid, "storage_required", "a database needs at least 1 GB of storage")
+			}
+		}
+		if f.RAMMB < minRAM || f.CPU < 0.1 {
+			return domain.E(domain.KindInvalid, "limits_too_low", "this product needs at least %d MB RAM and 0.1 CPU", minRAM)
+		}
+		return nil
+	}
+	if in.Bundle == nil {
+		return domain.E(domain.KindInvalid, "invalid_bundle", "a bundle needs a landing page, a backend and a database package")
+	}
+	for product, part := range map[string]int64{domain.ProductLandingPage: in.Bundle.LandingPageID,
+		domain.ProductBackend: in.Bundle.BackendID, domain.ProductDatabase: in.Bundle.DatabaseID} {
+		p, err := a.Store.PackageByID(ctx, part)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err != nil || p.Product != product {
+			return domain.E(domain.KindInvalid, "invalid_bundle", "package %d is not a %s", part, product)
+		}
+	}
+	return nil
+}
 
 func (a *API) savePackage(w http.ResponseWriter, r *http.Request, id int64) error {
 	in, err := decode[packageInput](w, r)
@@ -280,7 +341,10 @@ func (a *API) savePackage(w http.ResponseWriter, r *http.Request, id int64) erro
 	if !slugPattern.MatchString(in.Slug) || in.TargetNodeTag != "" && !slugPattern.MatchString(in.TargetNodeTag) {
 		return domain.E(domain.KindInvalid, "invalid_slug", "slug and target_node_tag may only use a-z, 0-9 and hyphens")
 	}
-	p := domain.Package{ID: id, Slug: in.Slug, Name: in.Name, Description: in.Description, PriceMonthlyIDR: in.PriceMonthlyIDR,
+	if err := a.checkProduct(r.Context(), id, in); err != nil {
+		return err
+	}
+	p := domain.Package{ID: id, Product: in.Product, Bundle: in.Bundle, Slug: in.Slug, Name: in.Name, Description: in.Description, PriceMonthlyIDR: in.PriceMonthlyIDR,
 		PriceYearlyIDR: in.PriceYearlyIDR, Features: in.Features, TargetNodeTag: in.TargetNodeTag, IsActive: *in.IsActive}
 	status := http.StatusOK
 	if id == 0 {

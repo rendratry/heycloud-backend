@@ -141,3 +141,6 @@ func (s *Store) insert(ctx context.Context, query string, arg any) (int64, error
 	}
 	return res.LastInsertId()
 }
+
+// in expands a slice argument for an IN (?) clause.
+func in(query string, args ...any) (string, []any, error) { return sqlx.In(query, args...) }

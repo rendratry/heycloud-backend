@@ -33,16 +33,38 @@ type Billing struct {
 	WebURL      string
 }
 
+// Address is where a service is published.
+type Address struct {
+	SiteName     string `json:"site_name" validate:"required,min=2,max=120"`
+	Subdomain    string `json:"subdomain" validate:"max=63"`
+	CustomDomain string `json:"custom_domain" validate:"max=253"`
+}
+
+type SiteInput struct {
+	Address
+	TemplateID int64 `json:"template_id" validate:"required"`
+}
+
+type AppOrder struct {
+	Address
+	AppSource
+}
+
+// OrderInput needs site for a landing page, app for a backend, and both for a
+// bundle.
 type OrderInput struct {
-	PackageID     int64  `json:"package_id" validate:"required"`
-	BillingCycle  string `json:"billing_cycle" validate:"required,oneof=monthly yearly"`
-	SiteName      string `json:"site_name" validate:"required,min=2,max=120"`
-	Subdomain     string `json:"subdomain" validate:"max=63"`
-	CustomDomain  string `json:"custom_domain" validate:"max=253"`
-	TemplateType  string `json:"template_type" validate:"required,oneof=page static_site docker_app"`
-	TemplateID    int64  `json:"template_id"`
-	RepoOrImage   string `json:"repo_or_image" validate:"max=300"`
-	ContainerPort int    `json:"container_port" validate:"omitempty,gte=1,lte=65535"`
+	PackageID    int64  `json:"package_id" validate:"required"`
+	BillingCycle string `json:"billing_cycle" validate:"required,oneof=monthly yearly"`
+	// DatabasePackageID adds a database to a backend.
+	DatabasePackageID int64      `json:"database_package_id"`
+	Site              *SiteInput `json:"site"`
+	App               *AppOrder  `json:"app"`
+}
+
+// Placed is a new order. The database, if any, belongs to a backend.
+type Placed struct {
+	DeploymentIDs []int64
+	Invoice       domain.Invoice
 }
 
 var (
@@ -73,8 +95,8 @@ func (b *Billing) CheckSubdomain(ctx context.Context, name string) (string, erro
 	return name, err
 }
 
-func (b *Billing) newDeployment(ctx context.Context, userID int64, in OrderInput) (*domain.Deployment, error) {
-	d := &domain.Deployment{UserID: userID, PackageID: in.PackageID, SiteName: strings.TrimSpace(in.SiteName), TemplateType: in.TemplateType,
+func (b *Billing) newDeployment(ctx context.Context, userID, packageID int64, in Address) (*domain.Deployment, error) {
+	d := &domain.Deployment{UserID: userID, PackageID: packageID, SiteName: strings.TrimSpace(in.SiteName),
 		ContainerPort: 80, Status: domain.StatusPendingPayment, SSLStatus: domain.SSLPending}
 	if in.Subdomain == "" && in.CustomDomain == "" {
 		return nil, domain.E(domain.KindInvalid, "hostname_required", "choose a subdomain or a custom domain")
@@ -95,80 +117,217 @@ func (b *Billing) newDeployment(ctx context.Context, userID int64, in OrderInput
 		}
 		d.CustomDomain = &name
 	}
-	in.RepoOrImage = strings.TrimSpace(in.RepoOrImage)
-	switch in.TemplateType {
-	case domain.TemplatePage:
-		t, err := b.Store.SiteTemplateByID(ctx, in.TemplateID)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && !t.IsActive {
-			return nil, domain.E(domain.KindConflict, "template_unavailable", "template_id is not an available template")
-		}
-		if err != nil {
-			return nil, err
-		}
-		d.TemplateID = &t.ID
-	case domain.TemplateDockerApp:
-		if !imagePattern.MatchString(in.RepoOrImage) {
-			return nil, domain.E(domain.KindInvalid, "invalid_image", "repo_or_image must be a public Docker image such as nginx:alpine")
-		}
-		if in.ContainerPort != 0 {
-			d.ContainerPort = in.ContainerPort
-		}
-		d.RepoOrImage = in.RepoOrImage
-	case domain.TemplateStaticSite:
-		if !repoPattern.MatchString(in.RepoOrImage) {
-			return nil, domain.E(domain.KindInvalid, "invalid_repo", "repo_or_image must be a public https Git repository URL")
-		}
-		d.RepoOrImage = in.RepoOrImage
-	}
 	return d, nil
 }
 
-// PlaceOrder creates the deployment and its first invoice.
-func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (domain.Deployment, domain.Invoice, error) {
-	fail := func(err error) (domain.Deployment, domain.Invoice, error) {
-		return domain.Deployment{}, domain.Invoice{}, err
+func (b *Billing) newSite(ctx context.Context, userID, packageID int64, in *SiteInput) (*domain.Deployment, error) {
+	if in == nil {
+		return nil, domain.E(domain.KindInvalid, "site_required", "this product needs site")
 	}
-	pkg, err := b.Store.PackageByID(ctx, in.PackageID)
+	d, err := b.newDeployment(ctx, userID, packageID, in.Address)
 	if err != nil {
-		return fail(orNotFound(err, "package"))
+		return nil, err
+	}
+	t, err := b.Store.SiteTemplateByID(ctx, in.TemplateID)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !t.IsActive {
+		return nil, domain.E(domain.KindConflict, "template_unavailable", "template_id is not an available template")
+	}
+	if err != nil {
+		return nil, err
+	}
+	d.TemplateType, d.TemplateID = domain.TemplatePage, &t.ID
+	return d, nil
+}
+
+func (b *Billing) newApp(ctx context.Context, userID, packageID int64, in *AppOrder) (*domain.Deployment, error) {
+	if in == nil {
+		return nil, domain.E(domain.KindInvalid, "app_required", "this product needs app")
+	}
+	d, err := b.newDeployment(ctx, userID, packageID, in.Address)
+	if err != nil {
+		return nil, err
+	}
+	return d, in.AppSource.apply(d)
+}
+
+// soldPackage returns a package that clients may order now.
+func (b *Billing) soldPackage(ctx context.Context, id int64) (domain.Package, error) {
+	pkg, err := b.Store.PackageByID(ctx, id)
+	if err != nil {
+		return pkg, orNotFound(err, "package")
 	}
 	if !pkg.IsActive {
-		return fail(domain.NotFound("package"))
+		return pkg, domain.NotFound("package")
 	}
-	pending, err := b.Store.CountPendingOrders(ctx, userID)
+	return pkg, nil
+}
+
+func (b *Billing) databasePackage(ctx context.Context, id int64) (domain.Package, error) {
+	pkg, err := b.soldPackage(ctx, id)
+	if err == nil && pkg.Product != domain.ProductDatabase {
+		err = domain.E(domain.KindInvalid, "wrong_product", "the package is not a database")
+	}
+	return pkg, err
+}
+
+func price(pkg domain.Package, cycle string) int64 {
+	if cycle == domain.CycleYearly {
+		return pkg.PriceYearlyIDR
+	}
+	return pkg.PriceMonthlyIDR
+}
+
+func (b *Billing) checkOpenOrders(ctx context.Context, userID int64) error {
+	open, err := b.Store.CountUnpaidInvoices(ctx, userID)
+	if err == nil && open >= maxPendingOrders {
+		err = domain.E(domain.KindConflict, "too_many_pending_orders", "pay or wait out your %d open orders first", open)
+	}
+	return err
+}
+
+// draft is an order before it is saved.
+type draft struct {
+	site, app *domain.Deployment
+	database  *domain.ClientDatabase
+	names     []string
+	amount    int64
+}
+
+func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (o draft, err error) {
+	pkg, err := b.soldPackage(ctx, in.PackageID)
 	if err != nil {
-		return fail(err)
+		return o, err
 	}
-	if pending >= maxPendingOrders {
-		return fail(domain.E(domain.KindConflict, "too_many_pending_orders", "pay or wait out your %d open orders first", pending))
+	o.names, o.amount = []string{pkg.Name}, price(pkg, in.BillingCycle)
+	if in.DatabasePackageID != 0 && pkg.Product != domain.ProductBackend {
+		return o, domain.E(domain.KindInvalid, "wrong_product", "a database can only be added to a backend")
 	}
-	d, err := b.newDeployment(ctx, userID, in)
+	sitePackage, appPackage, databasePackage := pkg.ID, pkg.ID, in.DatabasePackageID
+	switch pkg.Product {
+	case domain.ProductDatabase:
+		return o, domain.E(domain.KindInvalid, "wrong_product", "a database is ordered together with a backend, or added to one")
+	case domain.ProductBundle:
+		if pkg.Bundle == nil {
+			return o, domain.NotFound("package")
+		}
+		sitePackage, appPackage, databasePackage = pkg.Bundle.LandingPageID, pkg.Bundle.BackendID, pkg.Bundle.DatabaseID
+	}
+	if pkg.Product != domain.ProductBackend {
+		if o.site, err = b.newSite(ctx, userID, sitePackage, in.Site); err != nil {
+			return o, err
+		}
+	}
+	if pkg.Product != domain.ProductLandingPage {
+		if o.app, err = b.newApp(ctx, userID, appPackage, in.App); err != nil {
+			return o, err
+		}
+	}
+	if databasePackage == 0 {
+		return o, nil
+	}
+	if pkg.Product == domain.ProductBackend {
+		add, err := b.databasePackage(ctx, databasePackage)
+		if err != nil {
+			return o, err
+		}
+		o.names, o.amount = append(o.names, add.Name), o.amount+price(add, in.BillingCycle)
+	}
+	o.database, err = b.Deployments.newDatabase(databasePackage)
+	return o, err
+}
+
+func (b *Billing) newInvoice(userID, amount int64, cycle string, names []string) *domain.Invoice {
+	return &domain.Invoice{UserID: userID, AmountIDR: amount, BillingCycle: cycle, Description: strings.Join(names, " + "),
+		Status: domain.InvoiceUnpaid, PaymentProvider: b.Gateway.Name(), DueAt: time.Now().Add(paymentWindow).UnixMilli()}
+}
+
+func saveInvoice(ctx context.Context, tx *repository.Store, inv *domain.Invoice) (err error) {
+	if inv.InvoiceNumber, err = tx.NextInvoiceNumber(ctx, time.Now().In(wib).Year()); err != nil {
+		return err
+	}
+	return tx.CreateInvoice(ctx, inv)
+}
+
+// PlaceOrder creates everything a package contains, and one invoice for it.
+func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (Placed, error) {
+	if err := b.checkOpenOrders(ctx, userID); err != nil {
+		return Placed{}, err
+	}
+	o, err := b.draftOrder(ctx, userID, in)
 	if err != nil {
-		return fail(err)
+		return Placed{}, err
 	}
-	now := time.Now()
-	inv := &domain.Invoice{UserID: userID, AmountIDR: pkg.PriceMonthlyIDR, BillingCycle: in.BillingCycle, Status: domain.InvoiceUnpaid,
-		PaymentProvider: b.Gateway.Name(), DueAt: now.Add(paymentWindow).UnixMilli()}
-	if in.BillingCycle == domain.CycleYearly {
-		inv.AmountIDR = pkg.PriceYearlyIDR
-	}
+	inv := b.newInvoice(userID, o.amount, in.BillingCycle, o.names)
+	var placed Placed
 	err = b.Store.InTx(ctx, func(tx *repository.Store) error {
-		if err := tx.CreateDeployment(ctx, d); err != nil {
+		for _, d := range []*domain.Deployment{o.site, o.app} {
+			if d == nil {
+				continue
+			}
+			if err := tx.CreateDeployment(ctx, d); err != nil {
+				return err
+			}
+			placed.DeploymentIDs = append(placed.DeploymentIDs, d.ID)
+		}
+		inv.DeploymentID = placed.DeploymentIDs[0]
+		if err := saveInvoice(ctx, tx, inv); err != nil {
 			return err
 		}
-		inv.DeploymentID = d.ID
-		if inv.InvoiceNumber, err = tx.NextInvoiceNumber(ctx, now.In(wib).Year()); err != nil {
-			return err
+		for _, id := range placed.DeploymentIDs {
+			if err := tx.SetDeploymentInvoice(ctx, id, inv.ID); err != nil {
+				return err
+			}
 		}
-		return tx.CreateInvoice(ctx, inv)
+		if o.database == nil {
+			return nil
+		}
+		o.database.DeploymentID, o.database.InvoiceID = o.app.ID, inv.ID
+		return tx.CreateDatabase(ctx, o.database)
 	})
 	if repository.IsDuplicate(err) {
-		return fail(domain.E(domain.KindConflict, "hostname_taken", "this subdomain or domain is already in use"))
+		return Placed{}, domain.E(domain.KindConflict, "hostname_taken", "this subdomain or domain is already in use")
 	}
+	placed.Invoice = *inv
+	return placed, err
+}
+
+type DatabaseOrder struct {
+	PackageID    int64  `json:"package_id" validate:"required"`
+	BillingCycle string `json:"billing_cycle" validate:"required,oneof=monthly yearly"`
+}
+
+// AddDatabase orders a database for a backend that already runs.
+func (b *Billing) AddDatabase(ctx context.Context, d domain.Deployment, in DatabaseOrder) (domain.Invoice, error) {
+	if !d.IsApp() {
+		return domain.Invoice{}, domain.E(domain.KindConflict, "not_an_app", "a database can only be added to a backend")
+	}
+	if d.Status != domain.StatusActive && d.Status != domain.StatusFailed {
+		return domain.Invoice{}, domain.E(domain.KindConflict, "invalid_state", "a database cannot be added to a %s deployment", d.Status)
+	}
+	if err := b.checkOpenOrders(ctx, d.UserID); err != nil {
+		return domain.Invoice{}, err
+	}
+	pkg, err := b.databasePackage(ctx, in.PackageID)
 	if err != nil {
-		return fail(err)
+		return domain.Invoice{}, err
 	}
-	return *d, *inv, nil
+	db, err := b.Deployments.newDatabase(pkg.ID)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
+	inv := b.newInvoice(d.UserID, price(pkg, in.BillingCycle), in.BillingCycle, []string{pkg.Name})
+	inv.DeploymentID = d.ID
+	err = b.Store.InTx(ctx, func(tx *repository.Store) error {
+		if err := saveInvoice(ctx, tx, inv); err != nil {
+			return err
+		}
+		db.DeploymentID, db.InvoiceID = d.ID, inv.ID
+		return tx.CreateDatabase(ctx, db)
+	})
+	if repository.IsDuplicate(err) {
+		err = domain.E(domain.KindConflict, "database_exists", "this backend already has a database, or an unpaid order for one")
+	}
+	return *inv, err
 }
 
 // Pay returns the invoice with a payment URL, reusing an open session.
@@ -240,36 +399,73 @@ func (b *Billing) MarkPaid(ctx context.Context, id int64, note string) error {
 	return b.settle(ctx, inv, "manual", note)
 }
 
-// settle marks the invoice paid and queues the deployment exactly once.
+// settle marks the invoice paid and queues what it pays for exactly once.
 func (b *Billing) settle(ctx context.Context, inv domain.Invoice, provider, reference string) error {
 	now := time.Now()
-	queued := false
+	months := 1
+	if inv.BillingCycle == domain.CycleYearly {
+		months = 12
+	}
+	expires := addMonths(now.In(wib), months).UnixMilli()
+	var queued []int64
 	err := b.Store.InTx(ctx, func(tx *repository.Store) error {
 		first, err := tx.MarkInvoicePaid(ctx, inv.ID, provider, reference, now.UnixMilli())
 		if err != nil || !first {
 			return err
 		}
-		if queued, err = tx.Transition(ctx, inv.DeploymentID, domain.StatusPendingPayment, domain.StatusQueued); err != nil {
+		note := func(id int64, level, message string, visible bool) error {
+			return tx.AddLog(ctx, &domain.DeploymentLog{DeploymentID: id, Action: domain.ActionProvision, Level: level, Message: message, IsClientVisible: visible})
+		}
+		deployments, err := tx.DeploymentsByInvoice(ctx, inv.ID)
+		if err != nil {
 			return err
 		}
-		entry := domain.DeploymentLog{DeploymentID: inv.DeploymentID, Action: domain.ActionProvision, Level: domain.LevelInfo,
-			Message: "Pembayaran diterima, website masuk antrean", IsClientVisible: true}
-		if !queued {
-			entry.Level, entry.IsClientVisible = domain.LevelError, false
-			entry.Message = "payment for " + inv.InvoiceNumber + " arrived after the order was closed; refund it or place a new order for the client"
-			return tx.AddLog(ctx, &entry)
+		for _, d := range deployments {
+			ok, err := tx.Transition(ctx, d.ID, domain.StatusPendingPayment, domain.StatusQueued)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			queued = append(queued, d.ID)
+			if err := tx.SetExpiry(ctx, d.ID, expires); err != nil {
+				return err
+			}
+			if err := note(d.ID, domain.LevelInfo, "Pembayaran diterima, "+strings.ToLower(noun(d))+" masuk antrean", true); err != nil {
+				return err
+			}
 		}
-		months := 1
-		if inv.BillingCycle == domain.CycleYearly {
-			months = 12
-		}
-		if err := tx.SetExpiry(ctx, inv.DeploymentID, addMonths(now.In(wib), months).UnixMilli()); err != nil {
+		backend, err := tx.SettleDatabase(ctx, inv.ID, expires)
+		if err != nil {
 			return err
 		}
-		return tx.AddLog(ctx, &entry)
+		switch {
+		case backend != 0 && !slices.Contains(queued, backend):
+			if err := note(backend, domain.LevelInfo, "Pembayaran diterima, database sedang disiapkan", true); err != nil {
+				return err
+			}
+			// A busy or suspended backend gets its database when it is done.
+			for _, from := range []domain.DeploymentStatus{domain.StatusActive, domain.StatusFailed} {
+				ok, err := tx.Transition(ctx, backend, from, domain.StatusQueued)
+				if err != nil {
+					return err
+				}
+				if ok {
+					queued = append(queued, backend)
+					break
+				}
+			}
+		case backend == 0 && len(queued) == 0:
+			return note(inv.DeploymentID, domain.LevelError,
+				"payment for "+inv.InvoiceNumber+" arrived after the order was closed; refund it or place a new order for the client", false)
+		}
+		return nil
 	})
-	if err == nil && queued {
-		b.Deployments.wake(inv.DeploymentID)
+	if err == nil {
+		for _, id := range queued {
+			b.Deployments.wake(id)
+		}
 	}
 	return err
 }
@@ -292,16 +488,24 @@ func (b *Billing) closeOrder(ctx context.Context, inv domain.Invoice, status str
 		if closed, err = tx.CloseInvoice(ctx, inv.ID, status); err != nil || !closed {
 			return err
 		}
-		d, err := tx.LockDeployment(ctx, inv.DeploymentID)
-		if err != nil || d.Status != domain.StatusPendingPayment {
+		deployments, err := tx.DeploymentsByInvoice(ctx, inv.ID)
+		if err != nil {
 			return err
 		}
-		if d.NodeID != nil {
-			if err := tx.ReleaseSlot(ctx, *d.NodeID); err != nil {
+		for _, d := range deployments {
+			if d.Status != domain.StatusPendingPayment {
+				continue
+			}
+			if d.NodeID != nil {
+				if err := tx.ReleaseSlot(ctx, *d.NodeID); err != nil {
+					return err
+				}
+			}
+			if err := tx.ReleaseHostname(ctx, d.ID); err != nil {
 				return err
 			}
 		}
-		return tx.ReleaseHostname(ctx, d.ID)
+		return tx.CancelDatabase(ctx, inv.ID)
 	})
 	return closed, err
 }

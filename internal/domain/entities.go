@@ -61,16 +61,35 @@ type Node struct {
 }
 
 // PackageFeatures carries the resource limits enforced on the node and the
-// marketing lines shown on the pricing page.
+// marketing lines shown on the pricing page. Bundles only have lines: their
+// limits come from the packages they contain.
 type PackageFeatures struct {
-	StorageGB int      `json:"storage_gb" validate:"gte=1,lte=10000"`
-	RAMMB     int      `json:"ram_mb" validate:"gte=64,lte=1048576"`
-	CPU       float64  `json:"cpu" validate:"gte=0.1,lte=256"`
+	// StorageGB is a hard limit for databases and only informative otherwise.
+	// 0 means nothing is promised.
+	StorageGB int      `json:"storage_gb" validate:"gte=0,lte=10000"`
+	RAMMB     int      `json:"ram_mb" validate:"gte=0,lte=1048576"`
+	CPU       float64  `json:"cpu" validate:"gte=0,lte=256"`
 	Items     []string `json:"items" validate:"max=20,dive,required,max=120"`
+}
+
+const (
+	ProductLandingPage = "landing_page"
+	ProductBackend     = "backend"
+	// ProductDatabase is sold as an add-on to a backend.
+	ProductDatabase = "database"
+	ProductBundle   = "bundle"
+)
+
+// Bundle names the packages whose limits the parts of a bundle get.
+type Bundle struct {
+	LandingPageID int64 `json:"landing_page_id" validate:"required"`
+	BackendID     int64 `json:"backend_id" validate:"required"`
+	DatabaseID    int64 `json:"database_id" validate:"required"`
 }
 
 type Package struct {
 	ID              int64           `db:"id" json:"id"`
+	Product         string          `db:"product" json:"product"`
 	Slug            string          `db:"slug" json:"slug"`
 	Name            string          `db:"name" json:"name"`
 	Description     string          `db:"description" json:"description"`
@@ -78,6 +97,10 @@ type Package struct {
 	PriceYearlyIDR  int64           `db:"price_yearly_idr" json:"price_yearly_idr"`
 	Features        PackageFeatures `db:"features" json:"features"`
 	TargetNodeTag   string          `db:"target_node_tag" json:"target_node_tag"`
+	BundleLandingID *int64          `db:"bundle_landing_page_id" json:"-"`
+	BundleBackendID *int64          `db:"bundle_backend_id" json:"-"`
+	BundleDBID      *int64          `db:"bundle_database_id" json:"-"`
+	Bundle          *Bundle         `db:"-" json:"bundle"`
 	IsActive        bool            `db:"is_active" json:"is_active"`
 	CreatedAt       int64           `db:"created_at" json:"created_at"`
 }
@@ -131,9 +154,12 @@ const (
 
 const (
 	// TemplatePage is a page rendered from a SiteTemplate.
-	TemplatePage       = "page"
+	TemplatePage = "page"
+	// TemplateStaticSite is no longer sold, but existing sites keep it.
 	TemplateStaticSite = "static_site"
 	TemplateDockerApp  = "docker_app"
+	// TemplateGitApp is built on the node from the repository's Dockerfile.
+	TemplateGitApp = "git_app"
 
 	SSLPending = "pending"
 	SSLActive  = "active"
@@ -144,6 +170,7 @@ type Deployment struct {
 	ID             int64            `db:"id"`
 	UserID         int64            `db:"user_id"`
 	PackageID      int64            `db:"package_id"`
+	InvoiceID      *int64           `db:"invoice_id"` // the order that pays for it
 	NodeID         *int64           `db:"vps_node_id"`
 	PreviousNodeID *int64           `db:"previous_node_id"`
 	SiteName       string           `db:"site_name"`
@@ -154,12 +181,58 @@ type Deployment struct {
 	Content        Content          `db:"content"`
 	RepoOrImage    string           `db:"repo_or_image"`
 	ContainerPort  int              `db:"container_port"`
+	EncryptedEnv   *string          `db:"encrypted_env"`
 	Status         DeploymentStatus `db:"status"`
 	SSLStatus      string           `db:"ssl_status"`
 	DeployedAt     *int64           `db:"deployed_at"`
 	ExpiresAt      *int64           `db:"expires_at"`
 	CreatedAt      int64            `db:"created_at"`
 	UpdatedAt      int64            `db:"updated_at"`
+}
+
+// IsApp tells a client's own application from a website.
+func (d Deployment) IsApp() bool {
+	return d.TemplateType == TemplateDockerApp || d.TemplateType == TemplateGitApp
+}
+
+type EnvVar struct {
+	Key   string `json:"key" validate:"required,max=100"`
+	Value string `json:"value" validate:"max=8192"`
+}
+
+const (
+	DatabasePendingPayment = "pending_payment"
+	// DatabaseQueued is paid for and created by the backend's next deployment.
+	DatabaseQueued    = "queued"
+	DatabaseActive    = "active"
+	DatabaseCancelled = "cancelled"
+
+	// Every database has a server of its own, so the names can be the same.
+	DatabaseHost = "db"
+	DatabasePort = 3306
+	DatabaseName = "app"
+	DatabaseUser = "app"
+)
+
+// ClientDatabase is a private MySQL server next to one backend.
+type ClientDatabase struct {
+	ID           int64 `db:"id"`
+	DeploymentID int64 `db:"deployment_id"`
+	PackageID    int64 `db:"package_id"`
+	InvoiceID    int64 `db:"invoice_id"`
+	// NodeID is where the data lives. It differs from the backend's node while
+	// a migration is unfinished.
+	NodeID                *int64 `db:"vps_node_id"`
+	Status                string `db:"status"`
+	EncryptedPassword     string `db:"encrypted_password"`
+	EncryptedRootPassword string `db:"encrypted_root_password"`
+	UsedMB                int    `db:"used_mb"`
+	IsOverLimit           bool   `db:"is_over_limit"`
+	CheckedAt             *int64 `db:"checked_at"`
+	ExpiresAt             *int64 `db:"expires_at"`
+	CreatedAt             int64  `db:"created_at"`
+	UpdatedAt             int64  `db:"updated_at"`
+	LiveDeploymentID      *int64 `db:"live_deployment_id"`
 }
 
 const (
@@ -177,6 +250,7 @@ type Invoice struct {
 	InvoiceNumber    string  `db:"invoice_number" json:"invoice_number"`
 	UserID           int64   `db:"user_id" json:"user_id"`
 	DeploymentID     int64   `db:"deployment_id" json:"deployment_id"`
+	Description      string  `db:"description" json:"description"`
 	AmountIDR        int64   `db:"amount_idr" json:"amount_idr"`
 	BillingCycle     string  `db:"billing_cycle" json:"billing_cycle"`
 	Status           string  `db:"status" json:"status"`
@@ -199,6 +273,8 @@ const (
 	LevelInfo  = "info"
 	LevelWarn  = "warn"
 	LevelError = "error"
+	// LevelOutput marks raw lines of the client's own build or application.
+	LevelOutput = "output"
 )
 
 type DeploymentLog struct {

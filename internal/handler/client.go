@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -155,10 +156,47 @@ type deploymentView struct {
 	LiveURL       *string                 `json:"live_url"`
 	// DNSRecords is what the client must set for a custom domain.
 	DNSRecords []dnsRecord `json:"dns_records"`
-	DeployedAt *int64      `json:"deployed_at"`
-	ExpiresAt  *int64      `json:"expires_at"`
-	CreatedAt  int64       `json:"created_at"`
-	UpdatedAt  int64       `json:"updated_at"`
+	// Database is the summary; the login has its own endpoint.
+	Database   *databaseView `json:"database"`
+	DeployedAt *int64        `json:"deployed_at"`
+	ExpiresAt  *int64        `json:"expires_at"`
+	CreatedAt  int64         `json:"created_at"`
+	UpdatedAt  int64         `json:"updated_at"`
+}
+
+type databaseView struct {
+	PackageName string `json:"package_name"`
+	Status      string `json:"status"`
+	LimitMB     int    `json:"limit_mb"`
+	UsedMB      int    `json:"used_mb"`
+	IsOverLimit bool   `json:"is_over_limit"`
+	CheckedAt   *int64 `json:"checked_at"`
+	ExpiresAt   *int64 `json:"expires_at"`
+}
+
+func viewDatabase(d repository.DatabaseRow) databaseView {
+	return databaseView{d.PackageName, d.Status, d.LimitMB(), d.UsedMB, d.IsOverLimit, d.CheckedAt, d.ExpiresAt}
+}
+
+// views adds each backend's database to the deployments.
+func (a *API) views(ctx context.Context, rows []repository.DeploymentRow) ([]deploymentView, error) {
+	ids := make([]int64, len(rows))
+	for i, d := range rows {
+		ids[i] = d.ID
+	}
+	databases, err := a.Store.DatabasesOf(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]deploymentView, len(rows))
+	for i, d := range rows {
+		out[i] = a.view(d)
+		if db, found := databases[d.ID]; found {
+			v := viewDatabase(db)
+			out[i].Database = &v
+		}
+	}
+	return out, nil
 }
 
 func (a *API) view(d repository.DeploymentRow) deploymentView {
@@ -198,15 +236,21 @@ func (a *API) createOrder(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	d, inv, err := a.Billing.PlaceOrder(r.Context(), currentUser(r).ID, in)
+	placed, err := a.Billing.PlaceOrder(r.Context(), currentUser(r).ID, in)
 	if err != nil {
 		return err
 	}
-	row, err := a.Store.DeploymentRowByID(r.Context(), d.ID)
+	rows := make([]repository.DeploymentRow, len(placed.DeploymentIDs))
+	for i, id := range placed.DeploymentIDs {
+		if rows[i], err = a.Store.DeploymentRowByID(r.Context(), id); err != nil {
+			return err
+		}
+	}
+	views, err := a.views(r.Context(), rows)
 	if err != nil {
 		return err
 	}
-	return ok(w, http.StatusCreated, map[string]any{"deployment": a.view(row), "invoice": inv})
+	return ok(w, http.StatusCreated, map[string]any{"deployments": views, "invoice": placed.Invoice})
 }
 
 func (a *API) listDeployments(w http.ResponseWriter, r *http.Request) error {
@@ -219,9 +263,9 @@ func (a *API) listDeployments(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	views := make([]deploymentView, len(rows))
-	for i, d := range rows {
-		views[i] = a.view(d)
+	views, err := a.views(r.Context(), rows)
+	if err != nil {
+		return err
 	}
 	return okPage(w, views, p, total)
 }
@@ -231,7 +275,15 @@ func (a *API) getDeployment(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return ok(w, http.StatusOK, a.view(d))
+	return a.writeDeployment(w, r, http.StatusOK, d)
+}
+
+func (a *API) writeDeployment(w http.ResponseWriter, r *http.Request, status int, d repository.DeploymentRow) error {
+	views, err := a.views(r.Context(), []repository.DeploymentRow{d})
+	if err != nil {
+		return err
+	}
+	return ok(w, status, views[0])
 }
 
 func (a *API) updateDeployment(w http.ResponseWriter, r *http.Request) error {

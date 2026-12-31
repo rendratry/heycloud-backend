@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -15,10 +17,13 @@ import (
 )
 
 const (
-	provisionTimeout = 10 * time.Minute
-	actionTimeout    = 3 * time.Minute
-	pickupInterval   = 15 * time.Second
-	sslRecheck       = 5 * time.Minute
+	provisionTimeout = 15 * time.Minute
+	// moveTimeout applies when a database is copied to another node first.
+	moveTimeout     = 90 * time.Minute
+	actionTimeout   = 3 * time.Minute
+	pickupInterval  = 15 * time.Second
+	sslRecheck      = 5 * time.Minute
+	databaseRecheck = 5 * time.Minute
 )
 
 type job struct {
@@ -70,6 +75,7 @@ func (s *Deployments) Start(ctx context.Context) error {
 	}
 	s.wg.Go(func() { every(ctx, pickupInterval, s.pickUpQueued) })
 	s.wg.Go(func() { every(ctx, sslRecheck, s.recheckSSL) })
+	s.wg.Go(func() { every(ctx, databaseRecheck, s.CheckDatabases) })
 	return nil
 }
 
@@ -231,17 +237,26 @@ func (s *Deployments) settleFailure(ctx context.Context, j job, node *int64, cau
 		to = domain.StatusQueued
 		log(domain.LevelWarn, "interrupted by a server restart, will resume", false)
 	} else {
-		log(domain.LevelError, cause.Error(), false)
+		log(domain.LevelError, cause.Error(), clientCause(cause))
 	}
 	if j.action != domain.ActionProvision {
 		return
 	}
 	if to == domain.StatusFailed {
-		log(domain.LevelError, "Proses belum berhasil. Tim Hey Cloud akan menindaklanjuti.", true)
+		message := "Proses belum berhasil. Tim Hey Cloud akan menindaklanjuti."
+		if clientCause(cause) {
+			message = "Proses belum berhasil. Perbaiki pengaturan atau kode aplikasi, lalu deploy ulang."
+		}
+		log(domain.LevelError, message, true)
 	}
 	if _, err := s.Store.Transition(context.WithoutCancel(ctx), j.id, domain.StatusProvisioning, to); err != nil {
 		slog.Error("cannot save deployment status", "deployment_id", j.id, "error", err)
 	}
+}
+
+func clientCause(err error) bool {
+	var own *orchestrator.ClientError
+	return errors.As(err, &own)
 }
 
 func (s *Deployments) provision(parent context.Context, j job) {
@@ -252,11 +267,23 @@ func (s *Deployments) provision(parent context.Context, j job) {
 		}
 		return
 	}
-	ctx, cancel := context.WithTimeout(parent, provisionTimeout)
-	defer cancel()
-	node, err := s.runProvision(ctx, j.id)
+	node, err := s.runProvision(parent, j.id)
 	if err != nil {
 		s.settleFailure(parent, j, node, err)
+		return
+	}
+	s.addQueuedDatabase(parent, j.id)
+}
+
+// addQueuedDatabase deploys again when a database was paid for while the
+// backend was busy or suspended.
+func (s *Deployments) addQueuedDatabase(ctx context.Context, id int64) {
+	db, err := s.Store.DatabaseOf(ctx, id)
+	if err == nil && db.Status == domain.DatabaseQueued {
+		err = s.Provision(ctx, id)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		slog.Error("cannot add the queued database", "deployment_id", id, "error", err)
 	}
 }
 
@@ -296,10 +323,30 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 			return d.NodeID, err
 		}
 	}
+	timeout := provisionTimeout
+	db, err := s.attachDatabase(ctx, d, &site)
+	if err != nil {
+		return d.NodeID, err
+	}
+	if site.MoveDatabaseFrom != nil {
+		timeout = moveTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	log := s.logger(ctx, id, d.NodeID, domain.ActionProvision)
 	log(domain.LevelInfo, fmt.Sprintf("deploying to node %s (%s)", node.Name, node.IPAddress), false)
 	if err := s.Executor.Provision(ctx, target, site, log); err != nil {
 		return d.NodeID, err
+	}
+	if db != nil {
+		// From here on the application may write to this copy, so a retry must
+		// not take the old one again.
+		if err := s.Store.PlaceDatabase(ctx, db.ID, node.ID); err != nil {
+			return d.NodeID, err
+		}
+		if db.Status == domain.DatabaseQueued {
+			log(domain.LevelInfo, "Database siap dan terhubung ke aplikasi", true)
+		}
 	}
 	s.updateDNS(ctx, d, node, log)
 
@@ -313,7 +360,7 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 	if err := s.Store.MarkDeployed(ctx, id, ssl); err != nil {
 		return d.NodeID, err
 	}
-	log(domain.LevelInfo, "Website aktif", true)
+	log(domain.LevelInfo, noun(d)+" aktif", true)
 	if d.PreviousNodeID != nil {
 		s.leavePreviousNode(ctx, d, site)
 	}
@@ -398,7 +445,7 @@ func (s *Deployments) leavePreviousNode(ctx context.Context, d domain.Deployment
 	}
 	log(domain.LevelInfo, "migration finished", false)
 	if d.CustomDomain != nil {
-		log(domain.LevelWarn, "Website pindah server. Perbarui A record domain Anda ke alamat IP baru.", true)
+		log(domain.LevelWarn, noun(d)+" pindah server. Perbarui A record domain Anda ke alamat IP baru.", true)
 	}
 }
 
@@ -439,7 +486,7 @@ func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, action
 		if err := s.Executor.Restart(ctx, target, site, log); err != nil {
 			return err
 		}
-		log(domain.LevelInfo, "Website dimulai ulang", true)
+		log(domain.LevelInfo, noun(d)+" dimulai ulang", true)
 	case domain.ActionSuspend:
 		if err := s.Executor.Suspend(ctx, target, site, log); err != nil {
 			return err
@@ -456,6 +503,7 @@ func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, action
 			return err
 		}
 		log(domain.LevelInfo, "Layanan aktif kembali", true)
+		s.addQueuedDatabase(ctx, d.ID)
 	}
 	return nil
 }
@@ -471,8 +519,23 @@ func (s *Deployments) target(ctx context.Context, nodeID int64) (domain.Node, or
 
 func (s *Deployments) site(ctx context.Context, d domain.Deployment, pkg domain.Package) (orchestrator.Site, error) {
 	u, err := s.Store.UserByID(ctx, d.UserID)
+	if err != nil {
+		return orchestrator.Site{}, err
+	}
+	env, err := s.Env(d)
+	vars := make([]orchestrator.EnvVar, len(env))
+	for i, v := range env {
+		vars[i] = orchestrator.EnvVar{Key: v.Key, Value: v.Value}
+	}
 	return orchestrator.Site{DeploymentID: d.ID, Name: d.SiteName, Hosts: Hosts(d, s.SitesDomain), Template: d.TemplateType,
-		RepoOrImage: d.RepoOrImage, Port: d.ContainerPort, WhatsApp: u.Phone, RAMMB: pkg.Features.RAMMB, CPU: pkg.Features.CPU}, err
+		RepoOrImage: d.RepoOrImage, Port: d.ContainerPort, WhatsApp: u.Phone, RAMMB: pkg.Features.RAMMB, CPU: pkg.Features.CPU, Env: vars}, err
+}
+
+func noun(d domain.Deployment) string {
+	if d.IsApp() {
+		return "Aplikasi"
+	}
+	return "Website"
 }
 
 // Hosts lists the site's hostnames, the preferred one first.

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -53,44 +54,101 @@ func seedSuperadmin(ctx context.Context, cfg *config.Config, store *repository.S
 	return nil
 }
 
+// seedPackages creates the default catalogue. The prices are placeholders
+// until the owner sets them at /admin/packages.
 func seedPackages(ctx context.Context, store *repository.Store) error {
 	existing, err := store.Packages(ctx, false)
-	if err != nil || len(existing) > 0 {
+	if err != nil {
 		return err
 	}
-	for _, p := range []domain.Package{
-		{
-			Slug: "umkm-starter", Name: "UMKM Starter",
-			Description:     "Website pertama untuk usaha kecil, langsung online tanpa urusan teknis.",
-			PriceMonthlyIDR: 49_000, PriceYearlyIDR: 490_000, TargetNodeTag: "umkm-shared",
-			Features: domain.PackageFeatures{StorageGB: 5, RAMMB: 256, CPU: 0.5, Items: []string{
-				"Penyimpanan SSD 5 GB", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp jam kerja",
-			}},
-		},
-		{
-			Slug: "bisnis-pro", Name: "Bisnis Pro",
-			Description:     "Untuk bisnis yang sudah punya domain sendiri dan pengunjung rutin setiap hari.",
-			PriceMonthlyIDR: 149_000, PriceYearlyIDR: 1_490_000, TargetNodeTag: "umkm-shared",
-			Features: domain.PackageFeatures{StorageGB: 25, RAMMB: 1024, CPU: 1, Items: []string{
-				"Penyimpanan SSD 25 GB", "RAM 1 GB dan 1 vCPU", "SSL gratis", "Dukungan WhatsApp prioritas",
-			}},
-		},
-		{
-			Slug: "cloud-dedicated", Name: "Cloud Dedicated",
-			Description:     "Sumber daya lebih besar untuk aplikasi Docker dan toko online yang ramai.",
-			PriceMonthlyIDR: 499_000, PriceYearlyIDR: 4_990_000, TargetNodeTag: "high-cpu",
-			Features: domain.PackageFeatures{StorageGB: 100, RAMMB: 4096, CPU: 2, Items: []string{
-				"Penyimpanan SSD 100 GB", "RAM 4 GB dan 2 vCPU", "Cocok untuk aplikasi Docker", "SSL gratis", "Dukungan WhatsApp prioritas",
-			}},
-		},
-	} {
-		p.IsActive = true
-		if err := store.CreatePackage(ctx, &p); err != nil {
-			return err
+	for _, p := range existing {
+		// Databases older than the product catalogue only hold landing_page.
+		if p.Product != domain.ProductLandingPage {
+			return nil
 		}
 	}
-	slog.Info("default packages created")
-	return nil
+	err = store.InTx(ctx, func(tx *repository.Store) error {
+		ids := map[string]int64{}
+		for _, p := range defaultPackages {
+			p.PriceYearlyIDR, p.IsActive = p.PriceMonthlyIDR*10, true
+			if p.Product == domain.ProductBundle {
+				size := strings.TrimPrefix(p.Slug, "lengkap-")
+				p.Bundle = &domain.Bundle{LandingPageID: ids["landing-"+size], BackendID: ids["backend-"+size], DatabaseID: ids["database-"+size]}
+			}
+			if err := tx.CreatePackage(ctx, &p); err != nil {
+				return err
+			}
+			ids[p.Slug] = p.ID
+		}
+		return nil
+	})
+	if err == nil {
+		slog.Info("default packages created")
+	}
+	return err
+}
+
+var defaultPackages = []domain.Package{
+	{
+		Product: domain.ProductLandingPage, Slug: "landing-kecil", Name: "Landing Page Kecil", PriceMonthlyIDR: 49_000, TargetNodeTag: "umkm-shared",
+		Description: "Halaman pertama untuk usaha kecil, langsung online tanpa urusan teknis.",
+		Features:    domain.PackageFeatures{RAMMB: 128, CPU: 0.25, Items: []string{"Semua template halaman", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp"}},
+	},
+	{
+		Product: domain.ProductLandingPage, Slug: "landing-sedang", Name: "Landing Page Sedang", PriceMonthlyIDR: 99_000, TargetNodeTag: "umkm-shared",
+		Description: "Untuk usaha yang rutin beriklan dan menerima pengunjung setiap hari.",
+		Features:    domain.PackageFeatures{RAMMB: 256, CPU: 0.5, Items: []string{"Semua template halaman", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp", "Kapasitas 2 kali ukuran Kecil"}},
+	},
+	{
+		Product: domain.ProductLandingPage, Slug: "landing-besar", Name: "Landing Page Besar", PriceMonthlyIDR: 199_000, TargetNodeTag: "umkm-shared",
+		Description: "Untuk promo dan katalog dengan lonjakan pengunjung.",
+		Features:    domain.PackageFeatures{RAMMB: 512, CPU: 1, Items: []string{"Semua template halaman", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp", "Kapasitas 4 kali ukuran Kecil"}},
+	},
+	{
+		Product: domain.ProductBackend, Slug: "backend-kecil", Name: "Backend Kecil", PriceMonthlyIDR: 79_000, TargetNodeTag: "high-cpu",
+		Description: "Untuk API sederhana, bot, atau aplikasi internal.",
+		Features:    domain.PackageFeatures{RAMMB: 512, CPU: 0.5, Items: []string{"RAM 512 MB dan 0,5 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp"}},
+	},
+	{
+		Product: domain.ProductBackend, Slug: "backend-sedang", Name: "Backend Sedang", PriceMonthlyIDR: 149_000, TargetNodeTag: "high-cpu",
+		Description: "Untuk aplikasi yang dipakai pelanggan setiap hari.",
+		Features:    domain.PackageFeatures{RAMMB: 1024, CPU: 1, Items: []string{"RAM 1 GB dan 1 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp"}},
+	},
+	{
+		Product: domain.ProductBackend, Slug: "backend-besar", Name: "Backend Besar", PriceMonthlyIDR: 299_000, TargetNodeTag: "high-cpu",
+		Description: "Untuk aplikasi dengan banyak pengguna atau proses berat.",
+		Features:    domain.PackageFeatures{RAMMB: 2048, CPU: 2, Items: []string{"RAM 2 GB dan 2 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp"}},
+	},
+	{
+		Product: domain.ProductDatabase, Slug: "database-kecil", Name: "Database Kecil", PriceMonthlyIDR: 49_000,
+		Description: "Cukup untuk data pelanggan dan pesanan usaha kecil.",
+		Features:    domain.PackageFeatures{StorageGB: 1, RAMMB: 512, CPU: 0.5, Items: []string{"MySQL 8.4 dengan login sendiri", "Penyimpanan 1 GB", "RAM 512 MB"}},
+	},
+	{
+		Product: domain.ProductDatabase, Slug: "database-sedang", Name: "Database Sedang", PriceMonthlyIDR: 99_000,
+		Description: "Untuk toko online atau aplikasi dengan data yang terus bertambah.",
+		Features:    domain.PackageFeatures{StorageGB: 5, RAMMB: 1024, CPU: 1, Items: []string{"MySQL 8.4 dengan login sendiri", "Penyimpanan 5 GB", "RAM 1 GB"}},
+	},
+	{
+		Product: domain.ProductDatabase, Slug: "database-besar", Name: "Database Besar", PriceMonthlyIDR: 199_000,
+		Description: "Untuk data besar dan laporan yang berat.",
+		Features:    domain.PackageFeatures{StorageGB: 20, RAMMB: 2048, CPU: 2, Items: []string{"MySQL 8.4 dengan login sendiri", "Penyimpanan 20 GB", "RAM 2 GB"}},
+	},
+	{
+		Product: domain.ProductBundle, Slug: "lengkap-kecil", Name: "Paket Lengkap Kecil", PriceMonthlyIDR: 149_000,
+		Description: "Landing page, backend, dan database untuk memulai.",
+		Features:    domain.PackageFeatures{Items: []string{}},
+	},
+	{
+		Product: domain.ProductBundle, Slug: "lengkap-sedang", Name: "Paket Lengkap Sedang", PriceMonthlyIDR: 299_000,
+		Description: "Ketiganya dengan ukuran untuk bisnis yang sudah berjalan.",
+		Features:    domain.PackageFeatures{Items: []string{}},
+	},
+	{
+		Product: domain.ProductBundle, Slug: "lengkap-besar", Name: "Paket Lengkap Besar", PriceMonthlyIDR: 599_000,
+		Description: "Ketiganya dengan ukuran terbesar.",
+		Features:    domain.PackageFeatures{Items: []string{}},
+	},
 }
 
 func seedSiteTemplates(ctx context.Context, store *repository.Store) error {

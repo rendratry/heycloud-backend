@@ -34,6 +34,8 @@ type fakeExecutor struct {
 	fail  error
 	calls []string
 	page  string // last page deployed
+	site  orchestrator.Site
+	usage int // MB reported for every database
 }
 
 func (f *fakeExecutor) record(name string, t orchestrator.Target) error {
@@ -68,13 +70,29 @@ func (f *fakeExecutor) Provision(ctx context.Context, t orchestrator.Target, s o
 		return err
 	}
 	f.mu.Lock()
-	f.page = s.Page
+	f.page, f.site = s.Page, s
 	f.mu.Unlock()
 	return f.MockExecutor.Provision(ctx, t, s, log)
 }
 
 func (f *fakeExecutor) Teardown(_ context.Context, t orchestrator.Target, _ orchestrator.Site, _ orchestrator.LogFunc) error {
 	return f.record("teardown", t)
+}
+
+func (f *fakeExecutor) CheckDatabases(_ context.Context, _ orchestrator.Target, limits []orchestrator.DatabaseLimit) ([]orchestrator.DatabaseUsage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []orchestrator.DatabaseUsage{}
+	for _, l := range limits {
+		out = append(out, orchestrator.DatabaseUsage{DeploymentID: l.DeploymentID, UsedMB: f.usage, OverLimit: f.usage > l.LimitMB})
+	}
+	return out, nil
+}
+
+func (f *fakeExecutor) lastSite() orchestrator.Site {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.site
 }
 
 type env struct {
@@ -205,8 +223,31 @@ func (s *session) want(status int, method, path string, body any) object {
 
 func (s *session) order(subdomain string) (deployment, invoice int) {
 	s.t.Helper()
-	d := s.want(201, "POST", "/orders", object{"package_id": 1, "billing_cycle": "monthly", "site_name": "Toko Budi", "subdomain": subdomain, "template_type": "page", "template_id": 1})
-	return num(d["deployment"].(object)["id"]), num(d["invoice"].(object)["id"])
+	ids, invoice := s.place(object{"package_id": 1, "site": site(subdomain, 1)})
+	return ids[0], invoice
+}
+
+func site(subdomain string, template int) object {
+	return object{"site_name": "Toko Budi", "subdomain": subdomain, "template_id": template}
+}
+
+func backend(subdomain string) object {
+	return object{"site_name": "API Budi", "subdomain": subdomain, "source_type": "docker_app", "repo_or_image": "acme/api:1", "container_port": 3000}
+}
+
+func (s *session) place(order object) (deployments []int, invoice int) {
+	s.t.Helper()
+	order["billing_cycle"] = "monthly"
+	d := s.want(201, "POST", "/orders", order)
+	for _, v := range d["deployments"].([]any) {
+		deployments = append(deployments, num(v.(object)["id"]))
+	}
+	return deployments, num(d["invoice"].(object)["id"])
+}
+
+func (s *session) pay(invoice int) {
+	s.t.Helper()
+	s.want(200, "POST", fmt.Sprintf("/dev/invoices/%d/simulate-payment", invoice), nil)
 }
 
 func (s *session) awaitStatus(id int, status string) object {
@@ -465,34 +506,50 @@ func TestAccessControl(t *testing.T) {
 func TestOrderValidationAndExpiry(t *testing.T) {
 	e := newEnv(t)
 	client := e.client("budi@example.com")
-	base := func(extra object) object {
-		o := object{"package_id": 1, "billing_cycle": "monthly", "site_name": "Toko", "template_type": "page", "template_id": 1}
+	merge := func(base, extra object) object {
 		for k, v := range extra {
-			o[k] = v
+			base[k] = v
 		}
-		return o
+		return base
+	}
+	landing := func(extra object) object {
+		return object{"package_id": 1, "billing_cycle": "monthly", "site": merge(object{"site_name": "Toko", "template_id": 1}, extra)}
+	}
+	app := func(extra object) object {
+		return object{"package_id": 4, "billing_cycle": "monthly", "app": merge(backend("api-toko"), extra)}
 	}
 	for _, c := range []struct {
 		status int
 		code   string
-		extra  object
+		order  object
 	}{
-		{422, "hostname_required", object{}},
-		{422, "validation_failed", object{"subdomain": "tokoa", "billing_cycle": "weekly"}},
-		{409, "subdomain_taken", object{"subdomain": "admin"}},
-		{422, "invalid_custom_domain", object{"custom_domain": "admin.heycloud.id"}},
-		{422, "invalid_image", object{"subdomain": "tokoa", "template_type": "docker_app", "repo_or_image": "nginx; reboot"}},
-		{409, "template_unavailable", object{"subdomain": "tokoa", "template_id": 99}},
-		{422, "invalid_repo", object{"subdomain": "tokoa", "template_type": "static_site", "repo_or_image": "file:///etc"}},
-		{404, "not_found", object{"subdomain": "tokoa", "package_id": 99}},
+		{422, "hostname_required", landing(object{})},
+		{422, "validation_failed", merge(landing(object{"subdomain": "tokoa"}), object{"billing_cycle": "weekly"})},
+		{409, "subdomain_taken", landing(object{"subdomain": "admin"})},
+		{422, "invalid_custom_domain", landing(object{"custom_domain": "admin.heycloud.id"})},
+		{409, "template_unavailable", landing(object{"subdomain": "tokoa", "template_id": 99})},
+		{404, "not_found", merge(landing(object{"subdomain": "tokoa"}), object{"package_id": 99})},
+		{422, "invalid_image", app(object{"repo_or_image": "nginx; reboot"})},
+		{422, "invalid_repo", app(object{"source_type": "git_app", "repo_or_image": "file:///etc"})},
+		{422, "app_required", merge(landing(object{"subdomain": "tokoa"}), object{"package_id": 4})},
+		{422, "site_required", merge(app(nil), object{"package_id": 1})},
+		{422, "app_required", merge(landing(object{"subdomain": "tokoa"}), object{"package_id": 10})},
+		{422, "wrong_product", merge(app(nil), object{"package_id": 7})},
+		{422, "wrong_product", merge(app(nil), object{"database_package_id": 5})},
+		{422, "wrong_product", merge(landing(object{"subdomain": "tokoa"}), object{"database_package_id": 7})},
 	} {
-		if got := client.want(c.status, "POST", "/orders", base(c.extra)); got["code"] != c.code {
-			t.Errorf("%v: got %v, want %s", c.extra, got["code"], c.code)
+		if got := client.want(c.status, "POST", "/orders", c.order); got["code"] != c.code {
+			t.Errorf("%v: got %v, want %s", c.order, got["code"], c.code)
 		}
+	}
+	// A bundle whose two parts want the same address must leave nothing behind.
+	client.want(409, "POST", "/orders", object{"package_id": 10, "billing_cycle": "monthly", "site": site("sama", 1), "app": backend("sama")})
+	if got := client.want(200, "GET", "/subdomains/check?name=sama", nil); got["available"] != true {
+		t.Fatal("a refused order must not hold its address")
 	}
 
 	id, inv := client.order("tokobudi")
-	client.want(409, "POST", "/orders", base(object{"subdomain": "TokoBudi"}))
+	client.want(409, "POST", "/orders", landing(object{"subdomain": "TokoBudi"}))
 	db, err := sql.Open("mysql", e.dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -559,22 +616,21 @@ func TestTemplates(t *testing.T) {
 	if got := admin.want(200, "POST", "/admin/templates/preview", object{"html": in["html"], "fields": in["fields"], "sample_name": "A", "sample": in["sample"]}); got["html"] != "<h1>A</h1><p>Halo</p>" {
 		t.Fatalf("unexpected preview %v", got)
 	}
-	d := budi.want(201, "POST", "/orders", object{"package_id": 1, "billing_cycle": "monthly", "site_name": "Toko Budi", "subdomain": "tokobudi", "template_type": "page", "template_id": id})
-	site, inv := num(d["deployment"].(object)["id"]), num(d["invoice"].(object)["id"])
-	content := fmt.Sprintf("/deployments/%d/content", site)
+	ids, inv := budi.place(object{"package_id": 1, "site": site("tokobudi", id)})
+	content := fmt.Sprintf("/deployments/%d/content", ids[0])
 	sari.want(404, "GET", content, nil)
 	sari.want(404, "PUT", content, object{"content": object{"title": "x"}})
 	budi.want(422, "PUT", content, object{"content": object{"title": 5}})
 	budi.want(200, "PUT", content, object{"content": object{"title": "Buka <hari> ini"}})
 	budi.want(200, "POST", fmt.Sprintf("/dev/invoices/%d/simulate-payment", inv), nil)
-	if d := admin.awaitStatus(site, "active"); d["template_name"] != "Undangan" {
+	if d := admin.awaitStatus(ids[0], "active"); d["template_name"] != "Undangan" {
 		t.Fatalf("unexpected deployment %v", d)
 	}
 	if got := e.exec.lastPage(); got != "<h1>Toko Budi</h1><p>Buka &lt;hari&gt; ini</p>" {
 		t.Fatalf("deployed %q", got)
 	}
 	budi.want(200, "PUT", content, object{"content": object{"title": "Tutup"}})
-	admin.awaitStatus(site, "active")
+	admin.awaitStatus(ids[0], "active")
 	if !strings.Contains(e.exec.lastPage(), "Tutup") {
 		t.Fatal("new content must be republished")
 	}
@@ -590,9 +646,9 @@ func TestTemplates(t *testing.T) {
 	in["html"], in["is_active"] = "<b>{{.site_name}}</b>", false
 	admin.want(200, "PUT", path, in)
 	anyone.want(404, "GET", fmt.Sprintf("/templates/%d/preview", id), nil)
-	budi.want(409, "POST", "/orders", object{"package_id": 1, "billing_cycle": "monthly", "site_name": "Dua", "subdomain": "tokodua", "template_type": "page", "template_id": id})
-	admin.want(202, "POST", fmt.Sprintf("/admin/deployments/%d/provision", site), nil)
-	admin.awaitStatus(site, "active")
+	budi.want(409, "POST", "/orders", object{"package_id": 1, "billing_cycle": "monthly", "site": site("tokodua", id)})
+	admin.want(202, "POST", fmt.Sprintf("/admin/deployments/%d/provision", ids[0]), nil)
+	admin.awaitStatus(ids[0], "active")
 	if e.exec.lastPage() != "<b>Toko Budi</b>" {
 		t.Fatalf("deployed %q", e.exec.lastPage())
 	}
