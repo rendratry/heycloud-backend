@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/url"
 	"os"
 	"regexp"
@@ -55,6 +56,14 @@ type Config struct {
 	GoogleClientSecret string
 	GoogleRedirectURL  string
 
+	// SMTPHost is empty when emails are not sent.
+	SMTPHost     string
+	SMTPPort     int
+	SMTPUsername string
+	SMTPPassword string
+	MailFrom     string
+	MailReplyTo  string
+
 	// The business on PDF invoices. Empty fields are left out.
 	InvoiceSellerName    string
 	InvoiceSellerAddress string
@@ -98,6 +107,12 @@ func Load() (*Config, error) {
 		GoogleClientID:     get("GOOGLE_CLIENT_ID", ""),
 		GoogleClientSecret: get("GOOGLE_CLIENT_SECRET", ""),
 		GoogleRedirectURL:  get("GOOGLE_REDIRECT_URL", "http://localhost:8080"+GoogleCallbackPath),
+
+		SMTPHost:     get("SMTP_HOST", ""),
+		SMTPUsername: get("SMTP_USERNAME", ""),
+		SMTPPassword: os.Getenv("SMTP_PASSWORD"),
+		MailFrom:     get("MAIL_FROM", ""),
+		MailReplyTo:  get("MAIL_REPLY_TO", ""),
 
 		InvoiceSellerName:    get("INVOICE_SELLER_NAME", ""),
 		InvoiceSellerAddress: get("INVOICE_SELLER_ADDRESS", ""),
@@ -178,6 +193,21 @@ func Load() (*Config, error) {
 		} else if c.Env != "development" && u.Scheme != "https" {
 			fail("GOOGLE_REDIRECT_URL must start with https:// outside development")
 		}
+	}
+	if c.SMTPPort, err = strconv.Atoi(get("SMTP_PORT", "587")); err != nil || c.SMTPPort < 1 || c.SMTPPort > 65535 {
+		fail("SMTP_PORT must be a port number, usually 587 or 465")
+	}
+	if (c.SMTPUsername == "") != (c.SMTPPassword == "") {
+		fail("SMTP_USERNAME and SMTP_PASSWORD must be set together")
+	}
+	if c.SMTPHost == "" && (c.SMTPUsername != "" || c.MailFrom != "") {
+		fail("SMTP_HOST is required to send emails")
+	}
+	if _, err := mail.ParseAddress(c.MailFrom); err != nil && c.SMTPHost != "" {
+		fail("MAIL_FROM must be an address, such as Hey Cloud <no-reply@heycloud.id>")
+	}
+	if _, err := mail.ParseAddress(c.MailReplyTo); err != nil && c.MailReplyTo != "" {
+		fail("MAIL_REPLY_TO must be an address")
 	}
 	// Mock payments let any client confirm their own invoice.
 	if c.Env != "development" && c.UseMockPayments() {
