@@ -1,6 +1,6 @@
 module github.com/rendratry/heycloud-backend
 
-go 1.26.0
+go 1.26.10
 
 require (
 	codeberg.org/go-pdf/fpdf v0.12.0
@@ -13,6 +13,7 @@ require (
 	github.com/golang-migrate/migrate/v4 v4.20.1
 	github.com/jmoiron/sqlx v1.4.0
 	github.com/joho/godotenv v1.5.1
+	github.com/wneessen/go-mail v0.8.2
 	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 )

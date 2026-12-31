@@ -3,11 +3,14 @@
 //	server          migrate, seed and serve
 //	server migrate  apply migrations and exit
 //	server seed     apply migrations, seed and exit
+//	server test-email you@example.com
+//	                send one email with the SMTP settings and exit
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -20,6 +23,7 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/app"
 	"github.com/rendratry/heycloud-backend/internal/config"
 	"github.com/rendratry/heycloud-backend/internal/crypto"
+	"github.com/rendratry/heycloud-backend/internal/mail"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/service"
 	"github.com/rendratry/heycloud-backend/migrations"
@@ -49,8 +53,11 @@ func run() error {
 	if len(os.Args) > 1 {
 		command = os.Args[1]
 	}
+	if command == "test-email" {
+		return testEmail(ctx, cfg, os.Args[2:])
+	}
 	if command != "" && command != "migrate" && command != "seed" {
-		return errors.New("unknown command: use migrate, seed or no argument")
+		return errors.New("unknown command: use migrate, seed, test-email or no argument")
 	}
 
 	store, err := repository.Open(ctx, cfg.DBDSN)
@@ -87,6 +94,21 @@ func run() error {
 	defer stop()
 	return serve(ctx, &http.Server{Addr: cfg.HTTPAddr, Handler: application.Handler,
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute})
+}
+
+func testEmail(ctx context.Context, cfg *config.Config, args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: server test-email you@example.com")
+	}
+	if cfg.SMTPHost == "" {
+		return errors.New("SMTP_HOST is empty")
+	}
+	err := app.NewSender(cfg).Send(ctx, fmt.Sprintf("test.%d", time.Now().UnixMilli()), args[0], mail.Message{
+		Subject: "Email percobaan Hey Cloud", Lines: []string{"Pengaturan email Hey Cloud sudah benar."}})
+	if err == nil {
+		slog.Info("email accepted by the mail server", "to", args[0])
+	}
+	return err
 }
 
 func serve(ctx context.Context, srv *http.Server) error {

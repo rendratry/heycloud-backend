@@ -94,6 +94,31 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) error {
 	return a.startSession(w, http.StatusOK, u)
 }
 
+// forgotPassword answers the same whether or not the account exists.
+func (a *API) forgotPassword(w http.ResponseWriter, r *http.Request) error {
+	in, err := decode[service.ForgotPasswordInput](w, r)
+	if err != nil {
+		return err
+	}
+	if err := a.Passwords.SendReset(r.Context(), in); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *API) resetPassword(w http.ResponseWriter, r *http.Request) error {
+	in, err := decode[service.ResetPasswordInput](w, r)
+	if err != nil {
+		return err
+	}
+	if err := a.Passwords.Reset(r.Context(), in); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func (a *API) logout(w http.ResponseWriter, _ *http.Request) error {
 	a.setCookie(w, sessionCookie, "", -1)
 	w.WriteHeader(http.StatusNoContent)

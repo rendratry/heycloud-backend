@@ -13,6 +13,7 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/crypto"
 	"github.com/rendratry/heycloud-backend/internal/dns"
 	"github.com/rendratry/heycloud-backend/internal/handler"
+	"github.com/rendratry/heycloud-backend/internal/mail"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
 	"github.com/rendratry/heycloud-backend/internal/payment"
 	"github.com/rendratry/heycloud-backend/internal/registrar"
@@ -26,6 +27,7 @@ type App struct {
 	Billing     *service.Billing
 	Nodes       *service.Nodes
 	Monitoring  *service.Monitoring
+	Mail        *service.Mail
 	Deployments *service.Deployments
 	wg          sync.WaitGroup
 }
@@ -58,6 +60,11 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 		slog.Warn("CLOUDFLARE_API_TOKEN is not set: create the DNS record of every subdomain by hand")
 	}
 
+	mailer := &service.Mail{Store: store, Cipher: cipher, Sender: NewSender(cfg), WebURL: cfg.WebURL}
+	if !mailer.Enabled() {
+		slog.Warn("SMTP_HOST is not set: no emails are sent and passwords cannot be reset")
+	}
+
 	auth, err := service.NewAuth(store, cfg.JWTSecret, cfg.JWTTTL)
 	if err != nil {
 		return nil, err
@@ -70,19 +77,32 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 		// Not the resolver of the C library, which hides the CNAME of a name.
 		deployments.Resolver = &net.Resolver{PreferGo: true}
 	}
-	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
+	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, Mail: mailer, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
 
 	var google *service.Google
 	if cfg.GoogleClientID != "" {
 		google = service.NewGoogle(auth, cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
 	}
 
-	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Nodes: nodes, Deployments: deployments, Billing: billing,
+	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Passwords: &service.Passwords{Auth: auth, Mail: mailer}, Nodes: nodes, Deployments: deployments, Billing: billing,
 		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring,
-		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store},
+		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store, Mail: mailer},
 		Registrar: domains, Mock: mock}
 	routes, err := api.Routes()
-	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Deployments: deployments}, err
+	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Mail: mailer, Deployments: deployments}, err
+}
+
+// NewSender returns nil when no mail service is configured.
+func NewSender(cfg *config.Config) mail.Sender {
+	development := cfg.Env == "development"
+	switch {
+	case cfg.SMTPHost != "":
+		return mail.SMTP{Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword,
+			From: cfg.MailFrom, ReplyTo: cfg.MailReplyTo, AllowPlaintext: development}
+	case development:
+		return mail.Log{}
+	}
+	return nil
 }
 
 // Start runs the background work until ctx is cancelled.
@@ -95,6 +115,7 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	a.wg.Go(func() { a.Billing.Run(ctx) })
 	a.wg.Go(func() { a.Monitoring.Run(ctx) })
+	a.wg.Go(func() { a.Mail.Run(ctx) })
 	return nil
 }
 

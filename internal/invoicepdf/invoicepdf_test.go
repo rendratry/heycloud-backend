@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/format"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -56,8 +57,8 @@ func TestRender(t *testing.T) {
 
 func TestText(t *testing.T) {
 	for _, c := range [][2]string{
-		{rupiah(0), "Rp\u00a00"}, {rupiah(999), "Rp\u00a0999"}, {rupiah(1_234_567), "Rp\u00a01.234.567"},
-		{dateTime(created), "1 Januari 2027, 01.30 WIB"},
+		{format.Rupiah(0), "Rp\u00a00"}, {format.Rupiah(999), "Rp\u00a0999"}, {format.Rupiah(1_234_567), "Rp\u00a01.234.567"},
+		{format.DateTime(created), "1 Januari 2027, 01.30 WIB"},
 		{printable("Toko 🌸 Ayu\nJosé"), "Toko Ayu José"},
 	} {
 		if c[0] != c[1] {
