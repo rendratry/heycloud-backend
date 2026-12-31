@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -189,11 +190,15 @@ type deploymentView struct {
 	// DNSRecords connect the custom domain. Any one of them is enough.
 	DNSRecords []dnsRecord `json:"dns_records"`
 	// Database is the summary; the login has its own endpoint.
-	Database   *databaseView `json:"database"`
-	DeployedAt *int64        `json:"deployed_at"`
-	ExpiresAt  *int64        `json:"expires_at"`
-	CreatedAt  int64         `json:"created_at"`
-	UpdatedAt  int64         `json:"updated_at"`
+	Database *databaseView `json:"database"`
+	// SuspendedUnpaid means that paying the renewal brings the service back.
+	SuspendedUnpaid bool `json:"suspended_unpaid"`
+	// Renewal is nil until the service has been delivered.
+	Renewal    *renewalView `json:"renewal"`
+	DeployedAt *int64       `json:"deployed_at"`
+	ExpiresAt  *int64       `json:"expires_at"`
+	CreatedAt  int64        `json:"created_at"`
+	UpdatedAt  int64        `json:"updated_at"`
 }
 
 type databaseView struct {
@@ -204,13 +209,57 @@ type databaseView struct {
 	IsOverLimit bool   `json:"is_over_limit"`
 	CheckedAt   *int64 `json:"checked_at"`
 	ExpiresAt   *int64 `json:"expires_at"`
+	// Renewal is nil when the database is renewed together with its backend.
+	Renewal *renewalView `json:"renewal"`
 }
 
 func viewDatabase(d repository.DatabaseRow) databaseView {
-	return databaseView{d.PackageName, d.Status, d.LimitMB(), d.UsedMB, d.IsOverLimit, d.CheckedAt, d.ExpiresAt}
+	return databaseView{PackageName: d.PackageName, Status: d.Status, LimitMB: d.LimitMB(), UsedMB: d.UsedMB, IsOverLimit: d.IsOverLimit,
+		CheckedAt: d.CheckedAt, ExpiresAt: d.ExpiresAt}
 }
 
-// views adds each backend's database to the deployments.
+// renewalView is the next term of a service.
+type renewalView struct {
+	Description  string `json:"description"`
+	AmountIDR    int64  `json:"amount_idr"`
+	BillingCycle string `json:"billing_cycle"`
+	// InvoiceID is the open invoice, nil while there is none.
+	InvoiceID *int64 `json:"invoice_id"`
+	// CutOffAt is when the service stops if the renewal stays unpaid. It is nil
+	// until the next term was invoiced.
+	CutOffAt *int64 `json:"cut_off_at"`
+}
+
+// renewals returns a function that finds the renewal of what an order pays for.
+func (a *API) renewals(ctx context.Context, orderIDs []int64) (func(orderID int64, expiresAt *int64) *renewalView, error) {
+	orders, err := a.Store.InvoicesByID(ctx, orderIDs)
+	if err != nil {
+		return nil, err
+	}
+	unpaid, err := a.Store.UnpaidRenewals(ctx, orderIDs)
+	return func(orderID int64, expiresAt *int64) *renewalView {
+		i := slices.IndexFunc(orders, func(o domain.Invoice) bool { return o.ID == orderID })
+		if i < 0 || expiresAt == nil {
+			return nil
+		}
+		o := orders[i]
+		v := &renewalView{Description: o.Description, AmountIDR: o.SubtotalIDR, BillingCycle: o.BillingCycle}
+		for _, r := range unpaid {
+			if *r.RenewalOf != orderID || r.PeriodStart == nil || *r.PeriodStart != *expiresAt {
+				continue
+			}
+			if r.Status == domain.InvoiceUnpaid {
+				v.InvoiceID = &r.ID
+			}
+			if at := r.DueAt + domain.RenewalGrace.Milliseconds(); v.CutOffAt == nil || at < *v.CutOffAt {
+				v.CutOffAt = &at
+			}
+		}
+		return v
+	}, err
+}
+
+// views adds each backend's database and the renewals to the deployments.
 func (a *API) views(ctx context.Context, rows []repository.DeploymentRow) ([]deploymentView, error) {
 	ids := make([]int64, len(rows))
 	for i, d := range rows {
@@ -220,11 +269,30 @@ func (a *API) views(ctx context.Context, rows []repository.DeploymentRow) ([]dep
 	if err != nil {
 		return nil, err
 	}
+	orders := []int64{}
+	for _, d := range rows {
+		if d.InvoiceID != nil {
+			orders = append(orders, *d.InvoiceID)
+		}
+		if db, found := databases[d.ID]; found {
+			orders = append(orders, db.InvoiceID)
+		}
+	}
+	renewal, err := a.renewals(ctx, orders)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]deploymentView, len(rows))
 	for i, d := range rows {
 		out[i] = a.view(d)
+		if d.InvoiceID != nil && d.DeployedAt != nil && d.Status != domain.StatusCancelled {
+			out[i].Renewal = renewal(*d.InvoiceID, d.ExpiresAt)
+		}
 		if db, found := databases[d.ID]; found {
 			v := viewDatabase(db)
+			if db.Status == domain.DatabaseActive && (d.InvoiceID == nil || *d.InvoiceID != db.InvoiceID) {
+				v.Renewal = renewal(db.InvoiceID, db.ExpiresAt)
+			}
 			out[i].Database = &v
 		}
 	}
@@ -234,7 +302,7 @@ func (a *API) views(ctx context.Context, rows []repository.DeploymentRow) ([]dep
 func (a *API) view(d repository.DeploymentRow) deploymentView {
 	v := deploymentView{ID: d.ID, PackageID: d.PackageID, PackageName: d.PackageName, SiteName: d.SiteName, Subdomain: d.Subdomain,
 		CustomDomain: d.CustomDomain, TemplateType: d.TemplateType, TemplateID: d.TemplateID, TemplateName: d.TemplateName, RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort,
-		Status: d.Status, SSLStatus: d.SSLStatus, DNSRecords: []dnsRecord{}, DeployedAt: d.DeployedAt, ExpiresAt: d.ExpiresAt,
+		Status: d.Status, SSLStatus: d.SSLStatus, SuspendedUnpaid: d.Status == domain.StatusSuspended && d.SuspendedUnpaid, DNSRecords: []dnsRecord{}, DeployedAt: d.DeployedAt, ExpiresAt: d.ExpiresAt,
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
 	if hosts := service.Hosts(d.Deployment, a.Config.SitesDomain); len(hosts) > 0 && d.DeployedAt != nil {
 		live := "https://" + hosts[0]
@@ -407,6 +475,38 @@ func (a *API) deploymentLogs(w http.ResponseWriter, r *http.Request) error {
 		views[i] = clientLog{l.ID, l.Action, l.Level, l.Message, l.CreatedAt}
 	}
 	return ok(w, http.StatusOK, views)
+}
+
+// --- Renewals --------------------------------------------------------------
+
+// renew returns the open renewal invoice of a deployment, or of a database that
+// was ordered later, and creates it when there is none.
+func (a *API) renew(find func(*http.Request) (repository.DeploymentRow, error), database bool) endpoint {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		d, err := find(r)
+		if err != nil {
+			return err
+		}
+		order := d.InvoiceID
+		if database {
+			db, err := a.Store.DatabaseOf(r.Context(), d.ID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return domain.NotFound("database")
+			}
+			if err != nil {
+				return err
+			}
+			order = &db.InvoiceID
+		}
+		if order == nil {
+			return domain.E(domain.KindConflict, "not_renewable", "this deployment has no order")
+		}
+		inv, err := a.Billing.Renew(r.Context(), *order)
+		if err != nil {
+			return err
+		}
+		return ok(w, http.StatusOK, inv)
+	}
 }
 
 // --- Invoices --------------------------------------------------------------

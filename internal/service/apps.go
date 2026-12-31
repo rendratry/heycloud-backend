@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -161,16 +162,30 @@ func (s *Deployments) attachDatabase(ctx context.Context, d domain.Deployment, s
 	return &db, nil
 }
 
+// readOnlyLimit is below the size of any database, also an empty one.
+const readOnlyLimit = -1
+
+type databaseCheck struct {
+	repository.DatabaseRow
+	unpaid bool
+}
+
 // CheckDatabases measures every running database. MySQL has no storage limit
-// of its own, so a full database becomes read-only until space is freed.
+// of its own, so a full database becomes read-only until space is freed. One
+// whose renewal was missed becomes read-only too: the backend it belongs to may
+// be paid for much longer.
 func (s *Deployments) CheckDatabases(ctx context.Context) error {
 	rows, err := s.Store.RunningDatabases(ctx)
 	if err != nil {
 		return err
 	}
-	byNode := map[int64][]repository.DatabaseRow{}
+	unpaid, err := s.Store.UnpaidDatabases(ctx)
+	if err != nil {
+		return err
+	}
+	byNode := map[int64][]databaseCheck{}
 	for _, r := range rows {
-		byNode[*r.NodeID] = append(byNode[*r.NodeID], r)
+		byNode[*r.NodeID] = append(byNode[*r.NodeID], databaseCheck{r, slices.Contains(unpaid, r.ID)})
 	}
 	for nodeID, list := range byNode {
 		if err := s.checkNodeDatabases(ctx, nodeID, list); err != nil && ctx.Err() == nil {
@@ -180,18 +195,21 @@ func (s *Deployments) CheckDatabases(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (s *Deployments) checkNodeDatabases(ctx context.Context, nodeID int64, list []repository.DatabaseRow) error {
+func (s *Deployments) checkNodeDatabases(ctx context.Context, nodeID int64, list []databaseCheck) error {
 	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
 	defer cancel()
 	_, target, err := s.target(ctx, nodeID)
 	if err != nil {
 		return err
 	}
-	byDeployment := map[int64]repository.DatabaseRow{}
+	byDeployment := map[int64]databaseCheck{}
 	limits := make([]orchestrator.DatabaseLimit, len(list))
 	for i, r := range list {
 		byDeployment[r.DeploymentID] = r
 		limits[i] = orchestrator.DatabaseLimit{DeploymentID: r.DeploymentID, LimitMB: r.LimitMB()}
+		if r.unpaid {
+			limits[i].LimitMB = readOnlyLimit
+		}
 	}
 	usage, err := s.Executor.CheckDatabases(ctx, target, limits)
 	if err != nil {
@@ -207,9 +225,12 @@ func (s *Deployments) checkNodeDatabases(ctx context.Context, nodeID int64, list
 		}
 		if u.OverLimit != db.IsOverLimit {
 			log := s.logger(ctx, u.DeploymentID, &nodeID, domain.ActionHealthCheck)
-			if u.OverLimit {
+			switch {
+			case u.OverLimit && db.unpaid:
+				log(domain.LevelWarn, "Database hanya bisa dibaca karena perpanjangannya belum dibayar. Data tetap tersimpan.", true)
+			case u.OverLimit:
 				log(domain.LevelWarn, "Database penuh. Data tetap bisa dibaca dan dihapus, tetapi tidak bisa ditambah.", true)
-			} else {
+			default:
 				log(domain.LevelInfo, "Database bisa diisi lagi", true)
 			}
 		}

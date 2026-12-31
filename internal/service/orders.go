@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
@@ -31,6 +32,10 @@ type Billing struct {
 	Deployments *Deployments
 	SitesDomain string
 	WebURL      string
+	// Mailer is nil while no email can be sent.
+	Mailer Mailer
+
+	attempts sync.Map // renewalAttempt -> time.Time
 }
 
 // Address is where a service is published.
@@ -188,7 +193,7 @@ func orderLine(pkg domain.Package, cycle string) domain.OrderLine {
 }
 
 func (b *Billing) checkOpenOrders(ctx context.Context, userID int64) error {
-	open, err := b.Store.CountUnpaidInvoices(ctx, userID)
+	open, err := b.Store.CountUnpaidOrders(ctx, userID)
 	if err == nil && open >= maxPendingOrders {
 		err = domain.E(domain.KindConflict, "too_many_pending_orders", "pay or wait out your %d open orders first", open)
 	}
@@ -388,11 +393,16 @@ func (b *Billing) AddDatabase(ctx context.Context, d domain.Deployment, in Datab
 
 // Pay returns the invoice with a payment URL, reusing an open session.
 func (b *Billing) Pay(ctx context.Context, user domain.User, inv domain.Invoice) (domain.Invoice, error) {
-	remaining := time.Until(time.UnixMilli(inv.DueAt))
+	expires := time.UnixMilli(inv.DueAt)
+	if inv.RenewalOf != nil {
+		// A renewal can be paid late, so its payment page gets a time of its own.
+		expires = time.Now().Add(paymentWindow)
+	}
+	remaining := time.Until(expires)
 	if inv.Status != domain.InvoiceUnpaid || remaining <= 0 {
 		return inv, domain.E(domain.KindConflict, "invoice_not_payable", "this invoice can no longer be paid")
 	}
-	if inv.PaymentURL != nil {
+	if inv.PaymentURL != nil && (inv.PaymentExpiresAt == nil || *inv.PaymentExpiresAt > repository.Now()) {
 		return inv, nil
 	}
 	back := b.WebURL + "/dashboard/billing?invoice=" + inv.InvoiceNumber
@@ -404,7 +414,7 @@ func (b *Billing) Pay(ctx context.Context, user domain.User, inv domain.Invoice)
 	if err != nil {
 		return inv, upstream(err)
 	}
-	if err := b.Store.SavePaymentSession(ctx, inv.ID, session.Reference, session.URL); err != nil {
+	if err := b.Store.SavePaymentSession(ctx, inv.ID, session.Reference, session.URL, expires.UnixMilli()); err != nil {
 		return inv, err
 	}
 	return b.Store.InvoiceByID(ctx, inv.ID)
@@ -464,6 +474,9 @@ func (b *Billing) settle(ctx context.Context, inv domain.Invoice, provider, refe
 	})
 	if err == nil {
 		b.wake(queued)
+		if inv.RenewalOf != nil {
+			b.resumeRenewed(ctx)
+		}
 	}
 	return err
 }
@@ -477,14 +490,17 @@ func (b *Billing) wake(deployments []int64) {
 // settleIn returns the deployments to wake after the transaction commits.
 func (b *Billing) settleIn(ctx context.Context, tx *repository.Store, inv domain.Invoice, provider, reference string) ([]int64, error) {
 	now := time.Now()
-	months := 1
-	if inv.BillingCycle == domain.CycleYearly {
-		months = 12
-	}
+	months := termMonths(inv.BillingCycle)
 	expires := addMonths(now.In(wib), months).UnixMilli()
+	if inv.RenewalOf != nil {
+		return nil, b.settleRenewal(ctx, tx, inv, provider, reference, months)
+	}
 	var queued []int64
 	first, err := tx.MarkInvoicePaid(ctx, inv.ID, provider, reference, now.UnixMilli())
 	if err != nil || !first {
+		return nil, err
+	}
+	if err := tx.SetPeriod(ctx, inv.ID, now.UnixMilli(), expires); err != nil {
 		return nil, err
 	}
 	note := func(id int64, level, message string, visible bool) error {
@@ -577,9 +593,9 @@ func (b *Billing) closeOrder(ctx context.Context, inv domain.Invoice, status str
 	return closed, err
 }
 
-// ExpireOverdue closes orders that were never paid.
+// ExpireOverdue closes orders and renewals that were never paid.
 func (b *Billing) ExpireOverdue(ctx context.Context) error {
-	overdue, err := b.Store.OverdueInvoices(ctx, time.Now().Add(-closeGrace).UnixMilli())
+	overdue, err := b.Store.OverdueInvoices(ctx, time.Now().Add(-closeGrace).UnixMilli(), time.Now().Add(-domain.RenewalOpenFor).UnixMilli())
 	if err != nil {
 		return err
 	}
@@ -591,8 +607,12 @@ func (b *Billing) ExpireOverdue(ctx context.Context) error {
 	return nil
 }
 
-// Run expires overdue orders until ctx is cancelled.
-func (b *Billing) Run(ctx context.Context) { every(ctx, 5*time.Minute, b.ExpireOverdue) }
+// Run closes overdue invoices and renews services until ctx is cancelled.
+func (b *Billing) Run(ctx context.Context) {
+	every(ctx, 5*time.Minute, func(ctx context.Context) error {
+		return errors.Join(b.ExpireOverdue(ctx), b.RenewServices(ctx))
+	})
+}
 
 // addMonths keeps the day of month, clamped: 31 Jan + 1 month = 28 or 29 Feb.
 func addMonths(t time.Time, months int) time.Time {

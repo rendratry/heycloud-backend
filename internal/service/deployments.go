@@ -33,6 +33,8 @@ const actionDomain = "domain"
 type job struct {
 	id     int64
 	action string
+	// unpaid suspends for a missed renewal, or resumes after it was paid.
+	unpaid bool
 }
 
 // Deployments owns the state machine and the worker pool. Queued work lives in
@@ -121,7 +123,7 @@ func (s *Deployments) pickUpQueued(ctx context.Context) error {
 // is safe, because pickUpQueued finds it again.
 func (s *Deployments) wake(id int64) {
 	select {
-	case s.jobs <- job{id, domain.ActionProvision}:
+	case s.jobs <- job{id: id, action: domain.ActionProvision}:
 	default:
 	}
 }
@@ -161,8 +163,20 @@ func (s *Deployments) Request(ctx context.Context, id int64, action string) erro
 	if d.Status != requiredStatus[action] {
 		return domain.E(domain.KindConflict, "invalid_state", "cannot %s a %s deployment", action, d.Status)
 	}
+	if action == domain.ActionUnsuspend {
+		// It would be suspended again within minutes.
+		if unpaid, err := s.Store.IsCutOff(ctx, id); err != nil {
+			return err
+		} else if unpaid {
+			return domain.E(domain.KindConflict, "renewal_unpaid", "the renewal is not paid; mark its invoice as paid to bring the service back")
+		}
+	}
+	return s.enqueue(job{id: id, action: action})
+}
+
+func (s *Deployments) enqueue(j job) error {
 	select {
-	case s.jobs <- job{id, action}:
+	case s.jobs <- j:
 		return nil
 	default:
 		return domain.E(domain.KindUnavailable, "queue_full", "too many jobs are waiting, try again shortly")
@@ -474,15 +488,44 @@ func (s *Deployments) act(parent context.Context, j job) {
 		return
 	}
 	// The state may have changed while the job waited.
-	if d.Status != requiredStatus[j.action] || d.NodeID == nil {
+	if d.NodeID == nil {
 		return
 	}
-	if err := s.runAction(ctx, d, j.action); err != nil {
+	if j.unpaid {
+		wanted, err := s.unpaidActionStands(ctx, d, j.action)
+		if err != nil {
+			slog.Error("cannot check the renewal", "deployment_id", j.id, "error", err)
+		}
+		if err != nil || !wanted {
+			return
+		}
+	} else if d.Status != requiredStatus[j.action] {
+		return
+	}
+	if err := s.runAction(ctx, d, j); err != nil {
 		s.settleFailure(parent, j, d.NodeID, err)
+		if j.unpaid && j.action == domain.ActionUnsuspend && clientCause(err) {
+			// Trying again cannot help. As failed, the client can repair it.
+			if err := s.Store.Resume(context.WithoutCancel(ctx), d.ID, domain.StatusFailed); err != nil {
+				slog.Error("cannot save deployment status", "deployment_id", d.ID, "error", err)
+			}
+		}
 	}
 }
 
-func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, action string) error {
+// unpaidActionStands checks again, because the client may have paid while the
+// job waited.
+func (s *Deployments) unpaidActionStands(ctx context.Context, d domain.Deployment, action string) (bool, error) {
+	cutOff, err := s.Store.IsCutOff(ctx, d.ID)
+	if action == domain.ActionSuspend {
+		running := d.Status == domain.StatusActive || d.Status == domain.StatusFailed && d.DeployedAt != nil
+		return cutOff && running, err
+	}
+	return !cutOff && d.Status == domain.StatusSuspended && d.SuspendedUnpaid, err
+}
+
+func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, j job) error {
+	action := j.action
 	pkg, err := s.Store.PackageByID(ctx, d.PackageID)
 	if err != nil {
 		return err
@@ -507,15 +550,19 @@ func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, action
 		if err := s.Executor.Suspend(ctx, target, site, log); err != nil {
 			return err
 		}
-		if _, err := s.Store.Transition(ctx, d.ID, domain.StatusActive, domain.StatusSuspended); err != nil {
+		if err := s.Store.Suspend(ctx, d.ID, d.Status, j.unpaid); err != nil {
 			return err
 		}
-		log(domain.LevelWarn, "Layanan ditangguhkan", true)
+		message := "Layanan ditangguhkan"
+		if j.unpaid {
+			message = "Layanan ditangguhkan karena perpanjangannya belum dibayar. Data tetap tersimpan."
+		}
+		log(domain.LevelWarn, message, true)
 	case domain.ActionUnsuspend:
 		if err := s.Executor.Unsuspend(ctx, target, site, log); err != nil {
 			return err
 		}
-		if _, err := s.Store.Transition(ctx, d.ID, domain.StatusSuspended, domain.StatusActive); err != nil {
+		if err := s.Store.Resume(ctx, d.ID, domain.StatusActive); err != nil {
 			return err
 		}
 		log(domain.LevelInfo, "Layanan aktif kembali", true)

@@ -76,6 +76,13 @@ func (f *fakeExecutor) Provision(ctx context.Context, t orchestrator.Target, s o
 	return f.MockExecutor.Provision(ctx, t, s, log)
 }
 
+func (f *fakeExecutor) Unsuspend(ctx context.Context, t orchestrator.Target, s orchestrator.Site, log orchestrator.LogFunc) error {
+	if err := f.record("unsuspend", t); err != nil {
+		return err
+	}
+	return f.MockExecutor.Unsuspend(ctx, t, s, log)
+}
+
 func (f *fakeExecutor) Teardown(_ context.Context, t orchestrator.Target, _ orchestrator.Site, _ orchestrator.LogFunc) error {
 	return f.record("teardown", t)
 }
