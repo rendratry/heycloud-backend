@@ -27,6 +27,7 @@ type API struct {
 	Billing     *service.Billing
 	Templates   *service.Templates
 	Vouchers    *service.Vouchers
+	Tickets     *service.Tickets
 	Registrar   registrar.Registrar
 	// Mock is set only while the mock payment gateway is in use.
 	Mock *payment.MockGateway
@@ -115,6 +116,16 @@ func (a *API) Routes() (http.Handler, error) {
 				post(r, "/dev/invoices/{id}/simulate-payment", a.simulatePayment)
 			}
 
+			get(r, "/tickets", a.listTickets)
+			get(r, "/tickets/summary", a.ticketSummary)
+			get(r, "/tickets/{id}", ticketAction(client, a.Tickets.Get))
+			post(r, "/tickets/{id}/close", ticketAction(client, a.Tickets.Close))
+			r.Group(func(r chi.Router) {
+				r.Use(limit(20, time.Minute))
+				post(r, "/tickets", a.createTicket)
+				post(r, "/tickets/{id}/messages", a.replyTicket(client))
+			})
+
 			r.Route("/admin", func(r chi.Router) {
 				r.Use(requireSuperadmin)
 				get(r, "/overview", a.adminOverview)
@@ -151,6 +162,12 @@ func (a *API) Routes() (http.Handler, error) {
 				get(r, "/vouchers/{id}", a.adminGetVoucher)
 				r.Method(http.MethodPut, "/vouchers/{id}", endpoint(a.adminUpdateVoucher))
 				r.Method(http.MethodDelete, "/vouchers/{id}", endpoint(a.adminDeleteVoucher))
+
+				get(r, "/tickets", a.adminListTickets)
+				get(r, "/tickets/summary", a.adminTicketSummary)
+				get(r, "/tickets/{id}", ticketAction(staff, a.Tickets.Get))
+				post(r, "/tickets/{id}/messages", a.replyTicket(staff))
+				post(r, "/tickets/{id}/close", ticketAction(staff, a.Tickets.Close))
 
 				get(r, "/invoices", a.adminListInvoices)
 				post(r, "/invoices/{id}/mark-paid", a.adminMarkPaid)
