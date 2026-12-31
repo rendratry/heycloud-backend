@@ -114,6 +114,11 @@ func TestCustomDomainOnALiveSite(t *testing.T) {
 	if d = client.want(200, "POST", path+"/check", nil); domainOf(d) != "www.tokobudi.com elsewhere" {
 		t.Fatalf("got %s", domainOf(d))
 	}
+	dns.set("www.tokobudi.com", "alias.tokobudi.com") // the same through a chain
+	dns.set("alias.tokobudi.com", "tokolain.heycloud.id")
+	if d = client.want(200, "POST", path+"/check", nil); domainOf(d) != "www.tokobudi.com elsewhere" {
+		t.Fatalf("got %s", domainOf(d))
+	}
 	dns.setDown(true)
 	client.want(503, "POST", path+"/check", nil)
 	dns.setDown(false)
@@ -121,7 +126,7 @@ func TestCustomDomainOnALiveSite(t *testing.T) {
 		t.Fatalf("an unconnected domain must not reach the node: %v", hosts)
 	}
 
-	dns.set("www.tokobudi.com", "tokobudi.heycloud.id")
+	dns.set("alias.tokobudi.com", "tokobudi.heycloud.id")
 	d = client.want(200, "POST", path+"/check", nil)
 	if domainOf(d) != "www.tokobudi.com connected" || d["live_url"] != "https://www.tokobudi.com" {
 		t.Fatalf("unexpected deployment %v", d)

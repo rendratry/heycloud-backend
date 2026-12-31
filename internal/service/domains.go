@@ -140,11 +140,26 @@ func (s *Deployments) claimDomain(ctx context.Context, d domain.Deployment, name
 func (s *Deployments) isAlias(ctx context.Context, host, target string) bool {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	name, err := s.Resolver.LookupCNAME(ctx, host)
-	return err == nil && canonical(name) == target
+	name, err := s.followCNAME(ctx, host)
+	return err == nil && name == target
 }
 
-func canonical(name string) string { return strings.ToLower(strings.TrimSuffix(name, ".")) }
+// followCNAME returns the last name of a chain, or the first one of ours. The
+// resolver only reports one step at a time.
+func (s *Deployments) followCNAME(ctx context.Context, host string) (string, error) {
+	for range 8 {
+		next, err := s.Resolver.LookupCNAME(ctx, host)
+		if err != nil {
+			return "", err
+		}
+		next = strings.ToLower(strings.TrimSuffix(next, "."))
+		if next == host || strings.HasSuffix(next, "."+s.SitesDomain) {
+			return next, nil
+		}
+		host = next
+	}
+	return "", errors.New("the CNAME chain is too long")
+}
 
 // lookUpDomain tells where a custom domain leads. An error means that DNS did
 // not answer, which says nothing about the domain.
@@ -158,14 +173,14 @@ func (s *Deployments) lookUpDomain(ctx context.Context, host, target, nodeIP str
 		var dnsErr *net.DNSError
 		return errors.As(err, &dnsErr) && dnsErr.IsNotFound
 	}
-	name, err := s.Resolver.LookupCNAME(ctx, host)
+	name, err := s.followCNAME(ctx, host)
 	if missing(err) {
 		return domain.DomainMissing, nil
 	}
 	if err != nil {
 		return "", err
 	}
-	switch name = canonical(name); {
+	switch {
 	case name == target:
 		return domain.DomainConnected, nil
 	case strings.HasSuffix(name, "."+s.SitesDomain):
