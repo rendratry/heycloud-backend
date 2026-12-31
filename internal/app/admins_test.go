@@ -100,11 +100,8 @@ func TestAdminAccounts(t *testing.T) {
 func TestConsoleRoutesAreGuarded(t *testing.T) {
 	e := newEnv(t)
 	root, client := e.admin(), e.client("budi@example.com")
-	admins := map[string]*session{}
-	for _, f := range domain.Features {
-		root.want(201, "POST", "/admin/admins", staff(f+"@heycloud.id", nil, f))
-		admins[f] = e.login(f+"@heycloud.id", "kata-sandi-sari")
-	}
+	created := root.want(201, "POST", "/admin/admins", staff("sari@heycloud.id", nil, "overview"))
+	sari := e.login("sari@heycloud.id", "kata-sandi-sari")
 	// Reads that a second feature needs to show its own page.
 	shared := map[string][]string{
 		"GET /nodes":            {"deployments", "monitoring", "nodes"},
@@ -112,16 +109,34 @@ func TestConsoleRoutesAreGuarded(t *testing.T) {
 	}
 	superadminOnly := []string{"/admins"}
 	// The path does not name the feature here.
-	named := map[string]string{"invoices": "orders"}
+	named := map[string]string{"invoices": "orders", "analytics": "overview", "tickets": "support"}
 
 	const prefix = "/api/v1/admin"
-	routes := 0
+	call := func(path string) string { return "/admin" + strings.ReplaceAll(path, "{id}", "999999") }
+	type consoleRoute struct{ method, path string }
+	routes := []consoleRoute{}
 	err := chi.Walk(e.app.Handler.(chi.Routes), func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		if !strings.HasPrefix(route, prefix+"/") {
 			return nil
 		}
-		routes++
-		path := strings.TrimPrefix(route, prefix)
+		routes = append(routes, consoleRoute{method, strings.TrimPrefix(route, prefix)})
+		return nil
+	})
+	if err != nil || len(routes) < 40 {
+		t.Fatalf("walked %d routes: %v", len(routes), err)
+	}
+
+	open := map[consoleRoute][]string{}
+	for _, f := range domain.Features {
+		root.want(200, "PUT", fmt.Sprintf("/admin/admins/%d", num(created["id"])), staff("sari@heycloud.id", object{"password": ""}, f))
+		for _, route := range routes {
+			if status, _, _ := sari.do(route.method, call(route.path), nil); status != 403 {
+				open[route] = append(open[route], f)
+			}
+		}
+	}
+	for _, route := range routes {
+		method, path := route.method, route.path
 		first := strings.Split(path, "/")[1]
 		want := shared[method+" "+path]
 		if want == nil && !slices.Contains(superadminOnly, "/"+first) {
@@ -129,23 +144,13 @@ func TestConsoleRoutesAreGuarded(t *testing.T) {
 				want = []string{named[first]}
 			}
 		}
-		call := "/admin" + strings.ReplaceAll(path, "{id}", "999999")
-		if status, _, text := client.do(method, call, nil); status != 403 {
+		if status, _, text := client.do(method, call(path), nil); status != 403 {
 			t.Errorf("%s %s: a client got %d: %s", method, path, status, text)
 		}
-		got := []string{}
-		for f, s := range admins {
-			if status, _, _ := s.do(method, call, nil); status != 403 {
-				got = append(got, f)
-			}
-		}
+		got := open[route]
 		slices.Sort(got)
 		if !slices.Equal(got, want) {
 			t.Errorf("%s %s: open to %v, want %v", method, path, got, want)
 		}
-		return nil
-	})
-	if err != nil || routes < 40 {
-		t.Fatalf("walked %d routes: %v", routes, err)
 	}
 }

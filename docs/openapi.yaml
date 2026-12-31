@@ -33,6 +33,7 @@ tags:
 - name: Admin monitoring
 - name: Admin deployments
 - name: Admin billing
+- name: Admin support
 - name: System
 paths:
   /healthz:
@@ -1045,6 +1046,205 @@ paths:
           $ref: '#/components/responses/Error'
         '502':
           $ref: '#/components/responses/Error'
+  /api/v1/tickets:
+    get:
+      tags:
+      - Client
+      summary: Own support tickets, latest message first
+      operationId: getApiV1Tickets
+      parameters:
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/TicketStatus'
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Ticket'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Open a support ticket
+      operationId: postApiV1Tickets
+      description: >-
+        deployment_id must be a service of this client. Errors: too_many_open_tickets (10 that are not closed), message_required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets/summary:
+    get:
+      tags:
+      - Client
+      summary: Number of tickets with an unread answer
+      operationId: getApiV1TicketsSummary
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketSummary'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets/{id}:
+    get:
+      tags:
+      - Client
+      summary: Read a ticket with its messages
+      operationId: getApiV1TicketsByid
+      description: >-
+        Marks the ticket as read. is_client_unread is still true in that one response.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets/{id}/messages:
+    post:
+      tags:
+      - Client
+      summary: Add a message
+      operationId: postApiV1TicketsByidMessages
+      description: >-
+        The ticket becomes open, also when it was closed.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketReply'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets/{id}/close:
+    post:
+      tags:
+      - Client
+      summary: Close a ticket
+      operationId: postApiV1TicketsByidClose
+      description: >-
+        A later message from either side opens it again.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /api/v1/dev/invoices/{id}/simulate-payment:
     post:
       tags:
@@ -1274,6 +1474,132 @@ paths:
         '401':
           $ref: '#/components/responses/Error'
         '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/analytics:
+    get:
+      x-features:
+      - overview
+      tags:
+      - Admin
+      summary: Revenue, orders and customers over time
+      description: Days and months are WIB. The current period ends now, and the previous one ends at the same point of its last day or month.
+      operationId: getApiV1AdminAnalytics
+      parameters:
+      - name: range
+        in: query
+        description: 12m has a bucket per month, the others one per day.
+        schema:
+          type: string
+          enum: [7d, 30d, 90d, 12m]
+          default: 30d
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Analytics'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/customers:
+    get:
+      x-features:
+      - customers
+      tags:
+      - Admin
+      summary: Client accounts with their services and payments
+      operationId: getApiV1AdminCustomers
+      parameters:
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/CustomerStatus'
+      - name: q
+        in: query
+        description: Part of the name, email or phone.
+        schema:
+          type: string
+      - name: sort
+        in: query
+        schema:
+          type: string
+          enum: [newest, spending, last_paid]
+          default: newest
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Customer'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/customers/{id}:
+    get:
+      x-features:
+      - customers
+      tags:
+      - Admin
+      summary: One client account
+      operationId: getApiV1AdminCustomersId
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Customer'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
           $ref: '#/components/responses/Error'
   /api/v1/admin/nodes:
     get:
@@ -2537,6 +2863,191 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets:
+    get:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Tickets of all clients, longest waiting first
+      operationId: getApiV1AdminTickets
+      parameters:
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/TicketStatus'
+      - name: q
+        in: query
+        description: Part of the subject, client name, client email or service name, or a ticket number like "#12".
+        schema:
+          type: string
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Ticket'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets/summary:
+    get:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Number of tickets waiting for an answer
+      operationId: getApiV1AdminTicketsSummary
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketSummary'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets/{id}:
+    get:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Read a ticket with its messages
+      operationId: getApiV1AdminTicketsByid
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets/{id}/messages:
+    post:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Answer a client
+      operationId: postApiV1AdminTicketsByidMessages
+      description: >-
+        The ticket becomes answered.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketReply'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets/{id}/close:
+    post:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Close a ticket
+      operationId: postApiV1AdminTicketsByidClose
+      description: >-
+        A later message from either side opens it again.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/invoices:
     get:
       x-features:
@@ -2982,9 +3493,11 @@ components:
       - monitoring
       - deployments
       - orders
+      - customers
       - packages
       - vouchers
       - templates
+      - support
     AdminInput:
       type: object
       properties:
@@ -3926,6 +4439,159 @@ components:
         - user_email
         - site_name
         - deployment_status
+    TicketStatus:
+      type: string
+      description: open waits for staff, answered waits for the client.
+      enum:
+      - open
+      - answered
+      - closed
+    TicketInput:
+      type: object
+      properties:
+        subject:
+          type: string
+          maxLength: 150
+        category:
+          type: string
+          enum:
+          - technical
+          - billing
+          - other
+        deployment_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The service the ticket is about.
+        message:
+          type: string
+          maxLength: 5000
+      required:
+      - subject
+      - category
+      - message
+    TicketReply:
+      type: object
+      properties:
+        message:
+          type: string
+          maxLength: 5000
+      required:
+      - message
+    TicketSummary:
+      type: object
+      properties:
+        count:
+          type: integer
+      required:
+      - count
+    Ticket:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        user_id:
+          type: integer
+          format: int64
+        user_name:
+          type: string
+        user_email:
+          type: string
+        user_phone:
+          type: string
+        deployment_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        site_name:
+          type:
+          - string
+          - 'null'
+        subject:
+          type: string
+        category:
+          type: string
+          enum:
+          - technical
+          - billing
+          - other
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        waiting_since:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC) of the first message without an answer. Only set while open.
+        is_client_unread:
+          type: boolean
+          description: Staff has answered and the client has not looked yet.
+        last_message_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        updated_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - user_id
+      - user_name
+      - user_email
+      - user_phone
+      - deployment_id
+      - site_name
+      - subject
+      - category
+      - status
+      - waiting_since
+      - is_client_unread
+      - last_message_at
+      - created_at
+      - updated_at
+    TicketMessage:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        is_staff:
+          type: boolean
+        author_name:
+          type: string
+          description: Empty for staff messages when a client reads them.
+        body:
+          type: string
+          description: Plain text with line breaks. Never render it as HTML.
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - is_staff
+      - author_name
+      - body
+      - created_at
+    TicketDetail:
+      allOf:
+      - $ref: '#/components/schemas/Ticket'
+      - type: object
+        properties:
+          messages:
+            type: array
+            items:
+              $ref: '#/components/schemas/TicketMessage'
+        required:
+        - messages
     VoucherStatus:
       type: string
       description: >-
@@ -4296,6 +4962,265 @@ components:
       - ok
       - latency_ms
       - specs
+    CustomerStatus:
+      type: string
+      description: active has a service, former paid once and has none now, lead never paid.
+      enum: [active, former, lead]
+    Customer:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+        created_at:
+          type: integer
+          format: int64
+        services:
+          type: integer
+          description: Paid for and not cancelled.
+        paid_orders:
+          type: integer
+        paid_idr:
+          type: integer
+          format: int64
+        unpaid_idr:
+          type: integer
+          format: int64
+        last_paid_at:
+          type: [integer, 'null']
+          format: int64
+        status:
+          $ref: '#/components/schemas/CustomerStatus'
+      required:
+      - id
+      - name
+      - email
+      - phone
+      - created_at
+      - services
+      - paid_orders
+      - paid_idr
+      - unpaid_idr
+      - last_paid_at
+      - status
+    PlacedOrders:
+      type: object
+      description: What became of the orders placed in the period.
+      properties:
+        paid:
+          type: integer
+        unpaid:
+          type: integer
+        expired:
+          type: integer
+        cancelled:
+          type: integer
+      required:
+      - paid
+      - unpaid
+      - expired
+      - cancelled
+    AnalyticsTotals:
+      type: object
+      properties:
+        revenue_idr:
+          type: integer
+          format: int64
+          description: Paid invoices after discounts.
+        paid_orders:
+          type: integer
+          description: Without orders that a voucher made free.
+        free_orders:
+          type: integer
+        discount_idr:
+          type: integer
+          format: int64
+        new_customers:
+          type: integer
+        placed:
+          $ref: '#/components/schemas/PlacedOrders'
+      required:
+      - revenue_idr
+      - paid_orders
+      - free_orders
+      - discount_idr
+      - new_customers
+      - placed
+    AnalyticsBucket:
+      type: object
+      properties:
+        start:
+          type: integer
+          format: int64
+        revenue_idr:
+          type: integer
+          format: int64
+        previous_revenue_idr:
+          type: integer
+          format: int64
+          description: The same day or month of the previous period.
+        paid_orders:
+          type: integer
+        new_customers:
+          type: integer
+      required:
+      - start
+      - revenue_idr
+      - previous_revenue_idr
+      - paid_orders
+      - new_customers
+    OrderKind:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [landing_page, backend, backend_database, database, bundle, other]
+        orders:
+          type: integer
+        revenue_idr:
+          type: integer
+          format: int64
+      required:
+      - kind
+      - orders
+      - revenue_idr
+    TopCustomer:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        email:
+          type: string
+        orders:
+          type: integer
+        paid_idr:
+          type: integer
+          format: int64
+      required:
+      - id
+      - name
+      - email
+      - orders
+      - paid_idr
+    Standing:
+      type: object
+      description: The state right now, whatever the range.
+      properties:
+        customers:
+          type: integer
+        active_customers:
+          type: integer
+        monthly_value_idr:
+          type: integer
+          format: int64
+          description: Undiscounted price of everything that runs. Yearly terms are spread over 12 months.
+        unpaid_orders:
+          type: integer
+        unpaid_idr:
+          type: integer
+          format: int64
+      required:
+      - customers
+      - active_customers
+      - monthly_value_idr
+      - unpaid_orders
+      - unpaid_idr
+    ExpiringService:
+      type: object
+      properties:
+        deployment_id:
+          type: integer
+          format: int64
+        site_name:
+          type: string
+        package_name:
+          type: string
+        user_id:
+          type: integer
+          format: int64
+        user_name:
+          type: string
+        expires_at:
+          type: integer
+          format: int64
+      required:
+      - deployment_id
+      - site_name
+      - package_name
+      - user_id
+      - user_name
+      - expires_at
+    Analytics:
+      type: object
+      properties:
+        range:
+          type: string
+        unit:
+          type: string
+          enum: [day, month]
+        from:
+          type: integer
+          format: int64
+        to:
+          type: integer
+          format: int64
+        previous_from:
+          type: integer
+          format: int64
+        previous_to:
+          type: integer
+          format: int64
+        current:
+          $ref: '#/components/schemas/AnalyticsTotals'
+        previous:
+          $ref: '#/components/schemas/AnalyticsTotals'
+        series:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnalyticsBucket'
+        order_kinds:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderKind'
+          description: Highest revenue first.
+        top_customers:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopCustomer'
+          description: At most 5.
+        now:
+          $ref: '#/components/schemas/Standing'
+        expiring:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExpiringService'
+          description: At most 5 services whose term ends within 7 days or is over. Soonest first.
+        expiring_total:
+          type: integer
+      required:
+      - range
+      - unit
+      - from
+      - to
+      - previous_from
+      - previous_to
+      - current
+      - previous
+      - series
+      - order_kinds
+      - top_customers
+      - now
+      - expiring
+      - expiring_total
     Overview:
       type: object
       properties:
