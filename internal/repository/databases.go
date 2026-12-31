@@ -68,9 +68,10 @@ func (s *Store) CancelDatabase(ctx context.Context, invoiceID int64) error {
 	return err
 }
 
-// PlaceDatabase records that the data now lives on the node.
+// PlaceDatabase records that the data now lives on the node, which also
+// completes a restore.
 func (s *Store) PlaceDatabase(ctx context.Context, id, nodeID int64) error {
-	_, err := s.exec(ctx, `UPDATE client_databases SET status = 'active', vps_node_id = ?, updated_at = ? WHERE id = ?`, nodeID, Now(), id)
+	_, err := s.exec(ctx, `UPDATE client_databases SET status = 'active', vps_node_id = ?, restore_request = NULL, updated_at = ? WHERE id = ?`, nodeID, Now(), id)
 	return err
 }
 

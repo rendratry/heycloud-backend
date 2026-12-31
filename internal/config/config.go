@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rendratry/heycloud-backend/internal/backup"
 )
 
 const (
@@ -46,6 +48,10 @@ type Config struct {
 	// Both are empty when DNS records are made by hand.
 	CloudflareAPIToken string
 	CloudflareZoneID   string
+
+	// Backup is empty when no storage for database backups is set.
+	Backup              backup.S3Config
+	BackupRetentionDays int
 
 	IPaymuEnv         string
 	IPaymuVA          string
@@ -100,6 +106,8 @@ func Load() (*Config, error) {
 		ACMEEmail:          get("ACME_EMAIL", ""),
 		CloudflareAPIToken: get("CLOUDFLARE_API_TOKEN", ""),
 		CloudflareZoneID:   get("CLOUDFLARE_ZONE_ID", ""),
+		Backup: backup.S3Config{Endpoint: get("BACKUP_S3_ENDPOINT", ""), Region: get("BACKUP_S3_REGION", ""), Bucket: get("BACKUP_S3_BUCKET", ""),
+			AccessKeyID: get("BACKUP_S3_ACCESS_KEY_ID", ""), SecretAccessKey: get("BACKUP_S3_SECRET_ACCESS_KEY", "")},
 		IPaymuEnv:          get("IPAYMU_ENV", "sandbox"),
 		IPaymuVA:           get("IPAYMU_VA", ""),
 		IPaymuAPIKey:       get("IPAYMU_API_KEY", ""),
@@ -173,6 +181,25 @@ func Load() (*Config, error) {
 	// The nodes of the mock orchestrator have made-up addresses.
 	if c.CloudflareAPIToken != "" && c.OrchestratorMode != ModeLive {
 		fail("CLOUDFLARE_API_TOKEN needs ORCHESTRATOR_MODE=live")
+	}
+	if c.BackupRetentionDays, err = strconv.Atoi(get("BACKUP_RETENTION_DAYS", "14")); err != nil || c.BackupRetentionDays < 1 {
+		fail("BACKUP_RETENTION_DAYS must be a positive integer")
+	}
+	if b := c.Backup; b != (backup.S3Config{}) {
+		// The region is optional, because many providers do not use it.
+		if b.Endpoint == "" || b.Bucket == "" || b.AccessKeyID == "" || b.SecretAccessKey == "" {
+			fail("BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY must be set together")
+		}
+		u, err := url.Parse(b.Endpoint)
+		if err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" || strings.Trim(u.Path, "/") != "" {
+			fail("BACKUP_S3_ENDPOINT must be an origin such as https://s3.example.com, without the bucket")
+		} else if c.Env != "development" && u.Scheme != "https" {
+			fail("BACKUP_S3_ENDPOINT must start with https:// outside development")
+		}
+		// The databases of the mock orchestrator do not exist.
+		if c.OrchestratorMode != ModeLive {
+			fail("BACKUP_S3_ENDPOINT needs ORCHESTRATOR_MODE=live")
+		}
 	}
 	if c.IPaymuEnv != "sandbox" && c.IPaymuEnv != "production" {
 		fail("IPAYMU_ENV must be sandbox or production")

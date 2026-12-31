@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rendratry/heycloud-backend/internal/backup"
 	"github.com/rendratry/heycloud-backend/internal/dns"
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
@@ -47,16 +48,23 @@ type Deployments struct {
 	// DNS is nil when records are made by hand.
 	DNS *dns.Cloudflare
 	// Resolver is nil when custom domains are simulated: they connect at once.
-	Resolver    Resolver
-	SitesDomain string
-	Workers     int
+	Resolver Resolver
+	// Backups is nil while no storage for them is set.
+	Backups       *backup.Vault
+	RetentionDays int
+	SitesDomain   string
+	Workers       int
 	// SSLAttempts and SSLWait bound the certificate check after provisioning.
 	SSLAttempts int
 	SSLWait     time.Duration
 
 	jobs  chan job
 	locks sync.Map // deployment id -> *sync.Mutex
-	wg    sync.WaitGroup
+	// dataLocks keep a backup from reading a database during a restore.
+	dataLocks   sync.Map // deployment id -> *sync.Mutex
+	backupMu    sync.Mutex
+	backupNodes map[int64]bool // nodes with a running backup
+	wg          sync.WaitGroup
 	// foreignNames are subdomains the zone uses for something else.
 	foreignNames atomic.Pointer[map[string]bool]
 }
@@ -90,6 +98,9 @@ func (s *Deployments) Start(ctx context.Context) error {
 	s.wg.Go(func() { every(ctx, domainRecheck, s.SyncDomains) })
 	if s.DNS != nil {
 		s.wg.Go(func() { every(ctx, dnsRecheck, s.SyncDNS) })
+	}
+	if s.Backups != nil {
+		return s.startBackups(ctx)
 	}
 	return nil
 }
@@ -231,10 +242,7 @@ func (s *Deployments) process(ctx context.Context, j job) {
 		}
 		return
 	}
-	value, _ := s.locks.LoadOrStore(j.id, &sync.Mutex{})
-	mu := value.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
+	defer lock(&s.locks, j.id)()
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("deployment job panicked", "deployment_id", j.id, "action", j.action, "panic", p)
@@ -246,6 +254,14 @@ func (s *Deployments) process(ctx context.Context, j job) {
 		return
 	}
 	s.act(ctx, j)
+}
+
+// lock takes the mutex of one deployment and returns how to release it.
+func lock(locks *sync.Map, id int64) func() {
+	value, _ := locks.LoadOrStore(id, &sync.Mutex{})
+	mu := value.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 func (s *Deployments) logger(ctx context.Context, id int64, node *int64, action string) orchestrator.LogFunc {
@@ -361,7 +377,17 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 	if err != nil {
 		return d.NodeID, err
 	}
-	if site.MoveDatabaseFrom != nil {
+	if db != nil && db.Restore != nil {
+		defer lock(&s.dataLocks, id)()
+		done, err := s.restore(ctx, d, db, &site)
+		if err != nil || done {
+			return d.NodeID, err
+		}
+	}
+	switch {
+	case site.RestoreDatabase != nil:
+		timeout = restoreTimeout
+	case site.MoveDatabaseFrom != nil:
 		timeout = moveTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -377,7 +403,7 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 	}
 	if db != nil {
 		// From here on the application may write to this copy, so a retry must
-		// not take the old one again.
+		// not take the old one or the backup again.
 		if err := s.Store.PlaceDatabase(ctx, db.ID, node.ID); err != nil {
 			return d.NodeID, err
 		}

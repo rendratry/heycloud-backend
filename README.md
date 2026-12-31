@@ -184,6 +184,35 @@ A template is one HTML page in Go [`html/template`](https://pkg.go.dev/html/temp
 
 Every field may be empty, so wrap optional parts in `{{if .address}}...{{end}}`. Client values are escaped. The template's own HTML and scripts are not, so only add HTML you trust. Edits reach existing sites the next time each one is deployed.
 
+## Database backups
+
+Every night from 02:00 WIB each running client database is dumped, encrypted and stored outside the nodes. Applications keep running meanwhile. Clients restore one on their service page, staff at `/admin/backups`.
+
+Set it up once:
+
+1. Create a **private** bucket at any provider with an S3-compatible API, such as Cloudflare R2, Backblaze B2, Wasabi, AWS S3 or IDCloudHost. Use another provider than the one of your nodes.
+2. Create an access key that may read, write, list and delete in that bucket only.
+3. Set `BACKUP_S3_ENDPOINT` (such as `https://<account>.r2.cloudflarestorage.com`, without the bucket), `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` and, if your provider names one, `BACKUP_S3_REGION` in the API's environment. Restart the API.
+4. Press **Tes penyimpanan** at `/admin/backups`. It writes, reads and deletes a small file.
+
+How it works:
+
+- **Keys stay on the API server.** Dumps stream from the node through the API to the storage, encrypted with a key made from `ENCRYPTION_MASTER_KEY`. Nodes never see storage credentials, and the provider cannot read the data.
+- **Retention.** Backups are deleted after `BACKUP_RETENTION_DAYS` (14). The newest regular one of every database always stays. A suspended database is stopped, so it keeps its last backup and gets no new ones.
+- **Failures** are repeated every half hour, up to six attempts a night. `/admin/backups` lists databases without a backup from the last 26 hours first.
+- **A restore** first reads the whole backup to check it, then saves the current data as a backup of its own, and only then replaces it. If one of the first two steps fails, nothing changes. An interrupted import is repeated.
+- **A lost server.** Restore onto another node at `/admin/backups` and tick the option that skips saving the current data. The backend is installed there with the data of the backup.
+
+Only client databases are covered. Page content and accounts live in the API's own MySQL, which you must back up yourself, together with `ENCRYPTION_MASTER_KEY`, for example with a nightly cron job that copies to the same storage:
+
+```sh
+mysqldump --single-transaction --routines --triggers heycloud | gzip > heycloud-$(date +%F).sql.gz
+```
+
+If everything but the bucket and the master key is lost, `server backup-key` prints the passphrase with which [`age`](https://github.com/FiloSottile/age) opens any backup: `age -d <file> | gunzip`. The folder names carry the deployment ID and subdomain.
+
+`node.sh` holds what is specific to a database engine in `db_dump` and `db_load`. A dump must be gzipped; nothing else looks inside it.
+
 ## Real nodes
 
 Set `ORCHESTRATOR_MODE=live`. A server needs:
@@ -248,7 +277,7 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
 ## Going to production
 
 1. Have a MySQL 8 database and an empty server for the API. Do not run client sites on the same server: their Caddy needs ports 80 and 443.
-2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `DB_DSN`, the two secrets, the first superadmin the iPaymu credentials and the mail service. `deploy/docker-compose.yml` is for local use.
+2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `DB_DSN`, the two secrets, the first superadmin, the iPaymu credentials, the mail service and the backup storage. `deploy/docker-compose.yml` is for local use.
 3. Build and start the API. It migrates and seeds the database by itself:
 
    ```sh
@@ -268,7 +297,7 @@ Keep in mind:
 
 - Use `APP_ENV=production`. It refuses mock payments and the mock orchestrator, and marks the session cookie `Secure`.
 - Set `TRUST_PROXY_HEADERS=true` behind your own reverse proxy, otherwise rate limits treat all visitors as one.
-- Back up `ENCRYPTION_MASTER_KEY`. Without it every node credential must be entered again.
+- Back up `ENCRYPTION_MASTER_KEY` away from this server. Without it every node credential must be entered again, and no database backup can be opened.
 - Run one API process per database. Startup recovery assumes no other process is deploying.
 - Never give the session cookie a `Domain`. Client sites live on `*.heycloud.id` and would receive it.
 
@@ -283,7 +312,7 @@ Keep in mind:
 - **Public sources only.** Private repositories and images are not supported.
 - **Sizes cannot be changed** after ordering, and databases are not sold without a backend.
 - **No image uploads.** Photos in page templates are links to images hosted elsewhere.
-- **No backups** are taken, of databases either.
+- **Backups cover client databases only**, not the API's own MySQL (see *Database backups*).
 - **No activity log** of what each admin changed.
 - **No alerts.** Monitoring shows problems in the console but sends no messages.
 - **Disk use per site is not measured**, only per server.
@@ -313,6 +342,7 @@ internal/service        auth, orders, billing, routing, node setup, monitoring, 
 internal/handler        HTTP handlers and middleware
 internal/sitepage       page templates: checks, rendering, built-ins
 internal/orchestrator   SSHExecutor, MockExecutor
+internal/backup         encrypted database backups, S3 storage
 internal/invoicepdf     PDF invoices
 internal/mail           email layout, SMTP
 internal/format         amounts and dates in Indonesian

@@ -80,6 +80,7 @@ func (a *API) Routes() (http.Handler, error) {
 
 	r.Route("/api/v1", func(r chi.Router) {
 		get(r, "/packages", a.listPackages)
+		get(r, "/backup-policy", a.backupPolicy)
 		get(r, "/templates", a.listTemplates)
 		get(r, "/templates/{id}/preview", a.previewTemplate)
 		r.Group(func(r chi.Router) {
@@ -128,6 +129,8 @@ func (a *API) Routes() (http.Handler, error) {
 			get(r, "/deployments/{id}/database", a.getDatabase)
 			post(r, "/deployments/{id}/renewal", a.renew(a.ownDeployment, false))
 			post(r, "/deployments/{id}/database/renewal", a.renew(a.ownDeployment, true))
+			get(r, "/deployments/{id}/backups", a.listBackups)
+			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/deployments/{id}/restore", endpoint(a.restoreDatabase))
 			r.Group(func(r chi.Router) {
 				// These cause DNS lookups.
 				r.Use(limit(30, time.Minute))
@@ -162,6 +165,7 @@ func (a *API) Routes() (http.Handler, error) {
 				nodes := feature(domain.FeatureNodes)
 				monitoring := feature(domain.FeatureMonitoring)
 				deployments := feature(domain.FeatureDeployments)
+				backups := feature(domain.FeatureBackups)
 				orders := feature(domain.FeatureOrders)
 				customers := feature(domain.FeatureCustomers)
 				packages := feature(domain.FeaturePackages)
@@ -180,7 +184,7 @@ func (a *API) Routes() (http.Handler, error) {
 				get(customers, "/customers", a.adminListCustomers)
 				get(customers, "/customers/{id}", a.adminGetCustomer)
 
-				get(admin.With(allow(domain.FeatureNodes, domain.FeatureMonitoring, domain.FeatureDeployments)), "/nodes", a.adminListNodes)
+				get(admin.With(allow(domain.FeatureNodes, domain.FeatureMonitoring, domain.FeatureDeployments, domain.FeatureBackups)), "/nodes", a.adminListNodes)
 				post(nodes, "/nodes", a.adminCreateNode)
 				get(nodes, "/nodes/{id}", a.adminGetNode)
 				nodes.Method(http.MethodPut, "/nodes/{id}", endpoint(a.adminUpdateNode))
@@ -204,6 +208,13 @@ func (a *API) Routes() (http.Handler, error) {
 				for _, action := range []string{domain.ActionRestart, domain.ActionSuspend, domain.ActionUnsuspend} {
 					post(deployments, "/deployments/{id}/"+action, a.adminAction(action))
 				}
+
+				get(backups, "/backups", a.adminListDatabases)
+				get(backups, "/backups/summary", a.adminBackupSummary)
+				post(backups, "/backups/check", a.adminCheckStorage)
+				get(backups, "/backups/{id}", a.adminListBackups)
+				post(backups, "/backups/{id}/run", a.adminRunBackup)
+				post(backups, "/backups/{id}/restore", a.adminRestoreDatabase)
 
 				get(packages, "/packages", a.adminListPackages)
 				post(packages, "/packages", a.adminCreatePackage)

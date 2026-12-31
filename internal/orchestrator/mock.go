@@ -1,8 +1,10 @@
 package orchestrator
 
 import (
+	"compress/gzip"
 	"context"
 	"fmt"
+	"io"
 	"time"
 )
 
@@ -54,6 +56,9 @@ func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFu
 	if s.Database != nil {
 		steps = append(steps, mockStep{fmt.Sprintf("[mock] container hc-db-%d started, %d MB RAM", s.DeploymentID, s.Database.RAMMB), false})
 	}
+	if s.RestoreDatabase != nil {
+		steps = append(steps, mockStep{"Memulihkan database dari cadangan", true})
+	}
 	running := "Menjalankan website"
 	if s.isApp() {
 		running = "Menjalankan aplikasi"
@@ -76,6 +81,17 @@ func (m MockExecutor) CheckDatabases(_ context.Context, _ Target, limits []Datab
 		out = append(out, DatabaseUsage{DeploymentID: l.DeploymentID, UsedMB: 12, OverLimit: 12 > l.LimitMB})
 	}
 	return out, nil
+}
+
+func (m MockExecutor) ExportDatabase(_ context.Context, _ Target, deploymentID int64, w io.Writer) error {
+	z := gzip.NewWriter(w)
+	fmt.Fprintf(z, "-- simulated dump of hc-db-%d\n", deploymentID) //nolint:errcheck // Close reports it
+	return z.Close()
+}
+
+func (m MockExecutor) ImportDatabase(_ context.Context, _ Target, _ int64, r io.Reader) error {
+	_, err := io.Copy(io.Discard, r)
+	return err
 }
 
 func (m MockExecutor) Restart(ctx context.Context, _ Target, s Site, log LogFunc) error {

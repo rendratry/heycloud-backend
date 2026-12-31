@@ -1,10 +1,11 @@
 // Command server runs the Hey Cloud API.
 //
-//	server          migrate, seed and serve
-//	server migrate  apply migrations and exit
-//	server seed     apply migrations, seed and exit
+//	server             migrate, seed and serve
+//	server migrate     apply migrations and exit
+//	server seed        apply migrations, seed and exit
+//	server backup-key  print the passphrase of the database backups
 //	server test-email you@example.com
-//	                send one email with the SMTP settings and exit
+//	                   send one email with the SMTP settings and exit
 package main
 
 import (
@@ -21,6 +22,7 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/rendratry/heycloud-backend/internal/app"
+	"github.com/rendratry/heycloud-backend/internal/backup"
 	"github.com/rendratry/heycloud-backend/internal/config"
 	"github.com/rendratry/heycloud-backend/internal/crypto"
 	"github.com/rendratry/heycloud-backend/internal/mail"
@@ -53,11 +55,19 @@ func run() error {
 	if len(os.Args) > 1 {
 		command = os.Args[1]
 	}
-	if command == "test-email" {
+	switch command {
+	case "", "migrate", "seed":
+	case "test-email":
 		return testEmail(ctx, cfg, os.Args[2:])
-	}
-	if command != "" && command != "migrate" && command != "seed" {
-		return errors.New("unknown command: use migrate, seed, test-email or no argument")
+	case "backup-key":
+		// Works without the database, for when that is lost too.
+		key, err := backup.Passphrase(cfg.EncryptionKey)
+		if err == nil {
+			fmt.Println(key)
+		}
+		return err
+	default:
+		return errors.New("unknown command: use migrate, seed, test-email, backup-key or no argument")
 	}
 
 	store, err := repository.Open(ctx, cfg.DBDSN)

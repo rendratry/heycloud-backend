@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
+	"github.com/rendratry/heycloud-backend/internal/backup"
 	"github.com/rendratry/heycloud-backend/internal/config"
 	"github.com/rendratry/heycloud-backend/internal/crypto"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
@@ -30,26 +32,38 @@ import (
 // fakeExecutor is instant and can be told to fail.
 type fakeExecutor struct {
 	orchestrator.MockExecutor
-	mu    sync.Mutex
-	fail  error
-	calls []string
-	page  string // last page deployed
-	site  orchestrator.Site
-	usage int           // MB reported for every database
-	hold  chan struct{} // keeps setups from finishing
+	mu   sync.Mutex
+	fail error
+	// failOnly limits fail to one call, such as "export@203.0.113.10".
+	failOnly string
+	calls    []string
+	page     string // last page deployed
+	site     orchestrator.Site
+	usage    int               // MB reported for every database
+	hold     chan struct{}     // keeps setups from finishing
+	data     map[string]string // node IP to the content of its database
 }
 
 func (f *fakeExecutor) record(name string, t orchestrator.Target) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, name+"@"+t.IP)
+	if f.failOnly != "" && f.failOnly != name+"@"+t.IP {
+		return nil
+	}
 	return f.fail
 }
 
 func (f *fakeExecutor) setFail(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.fail = err
+	f.fail, f.failOnly = err, ""
+}
+
+func (f *fakeExecutor) setFailOnly(call string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail, f.failOnly = err, call
 }
 
 func (f *fakeExecutor) count(call string) (n int) {
@@ -69,6 +83,16 @@ func (f *fakeExecutor) Provision(ctx context.Context, t orchestrator.Target, s o
 	}
 	if err := f.record("provision", t); err != nil {
 		return err
+	}
+	if s.RestoreDatabase != nil {
+		dump, err := s.RestoreDatabase(ctx)
+		if err != nil {
+			return err
+		}
+		defer dump.Close()
+		if err := f.ImportDatabase(ctx, t, s.DeploymentID, dump); err != nil {
+			return err
+		}
 	}
 	f.mu.Lock()
 	f.page, f.site = s.Page, s
@@ -105,6 +129,49 @@ func (f *fakeExecutor) CheckDatabases(_ context.Context, _ orchestrator.Target, 
 		out = append(out, orchestrator.DatabaseUsage{DeploymentID: l.DeploymentID, UsedMB: f.usage, OverLimit: f.usage > l.LimitMB})
 	}
 	return out, nil
+}
+
+func (f *fakeExecutor) ExportDatabase(_ context.Context, t orchestrator.Target, _ int64, w io.Writer) error {
+	if err := f.record("export", t); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	z := gzip.NewWriter(w)
+	io.WriteString(z, f.data[t.IP]) //nolint:errcheck
+	return z.Close()
+}
+
+func (f *fakeExecutor) ImportDatabase(_ context.Context, t orchestrator.Target, _ int64, r io.Reader) error {
+	if err := f.record("import", t); err != nil {
+		return err
+	}
+	z, err := gzip.NewReader(r)
+	if err != nil {
+		return err
+	}
+	content, err := io.ReadAll(z)
+	f.setData(t.IP, string(content))
+	return err
+}
+
+func (f *fakeExecutor) Restart(_ context.Context, t orchestrator.Target, _ orchestrator.Site, _ orchestrator.LogFunc) error {
+	return f.record("restart", t)
+}
+
+func (f *fakeExecutor) setData(ip, content string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.data == nil {
+		f.data = map[string]string{}
+	}
+	f.data[ip] = content
+}
+
+func (f *fakeExecutor) getData(ip string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.data[ip]
 }
 
 func (f *fakeExecutor) lastSite() orchestrator.Site {
@@ -149,7 +216,7 @@ func newEnvWith(t *testing.T, configure func(*App)) *env {
 	cfg := &config.Config{Env: "development", WebURL: "http://localhost:3000", SitesDomain: "heycloud.id", AllowedOrigins: []string{"http://localhost:3000"},
 		DBDSN: dsn.FormatDSN(), JWTSecret: bytes.Repeat([]byte("k"), 32), JWTTTL: time.Hour, EncryptionKey: bytes.Repeat([]byte{1}, 32),
 		SuperadminName: "Admin", SuperadminEmail: "admin@heycloud.id", SuperadminPassword: "admin-password", OrchestratorMode: "mock", DeployWorkers: 3,
-		GoogleClientID: "test-client", GoogleClientSecret: "test-secret", GoogleRedirectURL: "http://localhost:8080" + config.GoogleCallbackPath}
+		BackupRetentionDays: 14, GoogleClientID: "test-client", GoogleClientSecret: "test-secret", GoogleRedirectURL: "http://localhost:8080" + config.GoogleCallbackPath}
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := repository.Migrate(cfg.DBDSN, migrations.FS); err != nil {
 		t.Fatal(err)
@@ -166,6 +233,7 @@ func newEnvWith(t *testing.T, configure func(*App)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.Deployments.Backups, _ = backup.NewVault(backup.Dir(t.TempDir()), cfg.EncryptionKey, "test")
 	exec := &fakeExecutor{}
 	a.Deployments.Executor, a.Nodes.Executor, a.Nodes.Monitor, a.Monitoring.Monitor = exec, exec, exec, exec
 	configure(a)

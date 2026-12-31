@@ -317,6 +317,20 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 			return fmt.Errorf("move the database: %w", err)
 		}
 	}
+	if s.RestoreDatabase != nil {
+		log("info", "Memulihkan database dari cadangan", true)
+		if err := c.script(ctx, output(log), "db-start", id(s), s.subnet()); err != nil {
+			return err
+		}
+		dump, err := s.RestoreDatabase(ctx)
+		if err != nil {
+			return err
+		}
+		defer dump.Close()
+		if err := c.pipe(ctx, dump, io.Discard, "db-restore", id(s)); err != nil {
+			return err
+		}
+	}
 	source, repo := s.source()
 	switch {
 	case source == "build":
@@ -414,6 +428,18 @@ func (SSHExecutor) CheckDatabases(ctx context.Context, t Target, limits []Databa
 		}, args...)
 	})
 	return out, err
+}
+
+func (SSHExecutor) ExportDatabase(ctx context.Context, t Target, deploymentID int64, w io.Writer) error {
+	return withNode(ctx, t, func(c *connection) error {
+		return c.pipe(ctx, nil, w, "db-backup", strconv.FormatInt(deploymentID, 10))
+	})
+}
+
+func (SSHExecutor) ImportDatabase(ctx context.Context, t Target, deploymentID int64, r io.Reader) error {
+	return withNode(ctx, t, func(c *connection) error {
+		return c.pipe(ctx, r, io.Discard, "db-restore", strconv.FormatInt(deploymentID, 10))
+	})
 }
 
 func (SSHExecutor) CheckSSL(ctx context.Context, ip, host string) error {
