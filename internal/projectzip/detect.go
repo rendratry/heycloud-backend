@@ -88,6 +88,30 @@ func (p project) match(pattern string) (names []string) {
 type recipe struct {
 	kind       string
 	dockerfile string
+	// static projects end up as finished files, which nginx serves.
+	static bool
+}
+
+func (r recipe) needsServer() bool { return !r.static && r.kind != KindDocker }
+
+// Frontend is a project whose files are not in a ZIP.
+type Frontend struct {
+	Kind string
+	// Dockerfile is empty for a project that brings its own.
+	Dockerfile  string
+	NeedsServer bool
+}
+
+// DetectFrontend looks at the files in the main folder of a project. Deeper
+// ones only matter for backends. The kind is empty for an unknown project, and
+// the error is *Rejected for one that does not say how to build it.
+func DetectFrontend(files map[string][]byte) (Frontend, error) {
+	p := project{map[string]entry{}}
+	for name, content := range files {
+		p.files[name] = entry{path: name, content: content}
+	}
+	r, err := p.detect()
+	return Frontend{r.kind, r.dockerfile, r.needsServer()}, err
 }
 
 // detect looks for the files that every tech stack has in its main folder.
@@ -108,7 +132,7 @@ func subprojects(entries []entry) (names []string) {
 	folders := map[string][]entry{}
 	for _, e := range entries {
 		if folder, rest, nested := strings.Cut(e.path, "/"); nested {
-			folders[folder] = append(folders[folder], entry{e.file, rest})
+			folders[folder] = append(folders[folder], entry{file: e.file, path: rest})
 		}
 	}
 	for name, inside := range folders {
@@ -143,7 +167,7 @@ func (p project) detect() (recipe, error) {
 	case p.has("package.json"):
 		return p.javascript()
 	case p.has("index.html"):
-		return recipe{KindStatic, staticImage(".")}, nil
+		return recipe{KindStatic, staticImage("."), true}, nil
 	}
 	return recipe{}, nil
 }
@@ -184,7 +208,7 @@ func (p project) php() recipe {
 			assets = p.install(m)
 		}
 	}
-	return recipe{kind, phpImage(phpBase(constraints), docroot, assets, p.has("composer.json"), kind)}
+	return recipe{kind: kind, dockerfile: phpImage(phpBase(constraints), docroot, assets, p.has("composer.json"), kind)}
 }
 
 // phpBase picks the Ubuntu release by the PHP version it brings.
@@ -291,7 +315,7 @@ func (p project) python() (recipe, error) {
 	if start == "" {
 		return recipe{}, reject(NoStartScript, "main.py", "")
 	}
-	return recipe{kind, pythonImage(version, install, kind, start)}, nil
+	return recipe{kind: kind, dockerfile: pythonImage(version, install, kind, start)}, nil
 }
 
 func (p project) pythonStart() (kind, start string) {
@@ -358,7 +382,7 @@ func (p project) golang() (recipe, error) {
 	for _, pattern := range []string{"*.go", "cmd/server/*.go", "cmd/api/*.go", "cmd/web/*.go", "cmd/*/*.go", "cmd/*.go"} {
 		for _, file := range p.match(pattern) {
 			if !strings.HasSuffix(file, "_test.go") && goMain.MatchString(p.text(file)) && plainName.MatchString(path.Dir(file)) {
-				return recipe{KindGo, goImage("./" + path.Dir(file))}, nil
+				return recipe{kind: KindGo, dockerfile: goImage("./" + path.Dir(file))}, nil
 			}
 		}
 	}
@@ -374,13 +398,13 @@ func (p project) java() recipe {
 		jdk = "25"
 	}
 	if p.has("pom.xml") {
-		return recipe{KindJava, javaImage("maven:3-eclipse-temurin-"+jdk, "mvn -B -q -DskipTests package", "target", jdk)}
+		return recipe{kind: KindJava, dockerfile: javaImage("maven:3-eclipse-temurin-"+jdk, "mvn -B -q -DskipTests package", "target", jdk)}
 	}
 	image := "gradle:jdk" + jdk
 	if m := gradleVersion.FindStringSubmatch(p.text("gradle/wrapper/gradle-wrapper.properties")); m != nil {
 		image = "gradle:" + m[1] + "-jdk" + jdk
 	}
-	return recipe{KindJava, javaImage(image, "gradle --no-daemon -q assemble", "build/libs", jdk)}
+	return recipe{kind: KindJava, dockerfile: javaImage(image, "gradle --no-daemon -q assemble", "build/libs", jdk)}
 }
 
 func (p project) dotnet() recipe {
@@ -389,7 +413,7 @@ func (p project) dotnet() recipe {
 	if m := dotnetVersion.FindStringSubmatch(p.text(file)); m != nil {
 		version = m[1]
 	}
-	return recipe{KindDotnet, dotnetImage(version)}
+	return recipe{kind: KindDotnet, dockerfile: dotnetImage(version)}
 }
 
 // --- JavaScript --------------------------------------------------------------------
@@ -450,10 +474,10 @@ func (p project) javascript() (recipe, error) {
 	m := p.manifest()
 	install := p.install(m)
 	server := func(kind, start string) (recipe, error) {
-		return recipe{kind, install + nodeServer(m.Scripts["build"] != "", start)}, nil
+		return recipe{kind: kind, dockerfile: install + nodeServer(m.Scripts["build"] != "", start)}, nil
 	}
 	static := func(kind, folders string) (recipe, error) {
-		return recipe{kind, install + builtSite(folders)}, nil
+		return recipe{kind, install + builtSite(folders), true}, nil
 	}
 	start := ""
 	for _, name := range []string{"start:prod", "start"} {
@@ -516,6 +540,10 @@ func (p project) javascript() (recipe, error) {
 		if file = path.Clean(file); p.has(file) && plainName.MatchString(file) {
 			return server(KindNode, "node "+file)
 		}
+	}
+	if p.has("index.html") {
+		// Finished pages, whose package.json is only for tools.
+		return recipe{KindStatic, staticImage("."), true}, nil
 	}
 	return recipe{}, reject(NoStartScript, "package.json", "")
 }

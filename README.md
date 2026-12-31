@@ -40,7 +40,7 @@ By default nothing outside your machine is touched: nodes and payments are simul
 
 | Product | What the client gets | Runs as |
 | --- | --- | --- |
-| `landing_page` | A page from a template, with room for photos | nginx container |
+| `landing_page` | A website from Git, a Docker image or a ZIP, or a page from a template with room for photos | nginx container, or one with the client's own code |
 | `backend` | Their own app, from a checked ZIP, a public Docker image or a public Git repository with a `Dockerfile` | the client's container |
 | `database` | Private MySQL, MariaDB, PostgreSQL or Valkey server, on its own or as an add-on to a backend | its own container, on the backend's network or behind a gate |
 | `bundle` | One of each, for one price | the packages it names |
@@ -207,7 +207,7 @@ The website is in Indonesian and English. `users.language` is `id` or `en` and d
 
 ## ZIP uploads
 
-A client sends a project as a ZIP to `POST /api/v1/uploads`, gets the list of problems or an upload ID, and uses the ID as the source of a backend. Nothing is stored, built or run before the checks pass (`internal/projectzip`).
+A client sends a project as a ZIP to `POST /api/v1/uploads`, gets the list of problems or an upload ID, and uses the ID as the source of a backend or a landing page. Nothing is stored, built or run before the checks pass (`internal/projectzip`).
 
 **What is checked**
 
@@ -233,6 +233,8 @@ The approved files are repacked, and only that copy is deployed. Its SHA-256 is 
 | `index.html` | nginx |
 
 The client's environment variables are available while building, so `VITE_*` and `NEXT_PUBLIC_*` work. Anything else, such as Ruby or Rust, needs a Dockerfile.
+
+**Landing pages** take the same three sources, and no files are kept for them. Their packages have little memory, so a project without a Dockerfile must end up as static files: `needs_server` on the upload is true for the others, such as Next.js without `output: "export"`, and the API then points to a backend. A Git repository needs no Dockerfile here: the node clones it, and `prepareSource` in `ssh.go` runs the same detection on its main folder. A template is the fourth way.
 
 **Settings.** `CLAMAV_ADDR` is required outside development; without it uploads are switched off. ClamAV needs about 2 GB of memory and no public port. `UPLOAD_DIR` keeps the approved projects and, in `photos`, the photos of landing pages. Later deployments and migrations need both, so include it in backups. Uploads that no service uses are deleted after a day. A reverse proxy in front of the API must allow request bodies of 50 MB.
 

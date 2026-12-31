@@ -162,7 +162,7 @@ func (u *Uploads) check(ctx context.Context, source *os.File, upload *domain.App
 	if err != nil {
 		return err
 	}
-	upload.Kind, upload.FileCount, upload.UnpackedBytes, upload.Skipped = result.Kind, result.Files, result.UnpackedSize, result.Skipped
+	upload.Kind, upload.NeedsServer, upload.FileCount, upload.UnpackedBytes, upload.Skipped = result.Kind, result.NeedsServer, result.Files, result.UnpackedSize, result.Skipped
 	if upload.Skipped == nil {
 		upload.Skipped = domain.StringList{}
 	}

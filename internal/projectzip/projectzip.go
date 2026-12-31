@@ -91,6 +91,7 @@ type Scan interface {
 // Result describes an approved project.
 type Result struct {
 	Kind         string
+	NeedsServer  bool
 	Files        int
 	UnpackedSize int64
 	// Skipped are folders that are rebuilt during deployment and system files.
@@ -104,9 +105,11 @@ var skippedNames = map[string]bool{"node_modules": true, ".git": true, ".svn": t
 	".next": true, ".nuxt": true, ".gradle": true, "__MACOSX": true, ".DS_Store": true, "Thumbs.db": true, "desktop.ini": true,
 	"gradle-wrapper.jar": true, "maven-wrapper.jar": true, "gradlew.bat": true, "mvnw.cmd": true}
 
+// entry is a file in a ZIP, or one from elsewhere with its content.
 type entry struct {
-	file *zip.File
-	path string
+	file    *zip.File
+	path    string
+	content []byte
 }
 
 // Check reads the ZIP in src and writes the approved project to out as a
@@ -141,7 +144,7 @@ func Check(ctx context.Context, src *os.File, scanner Scanner, out io.Writer) (R
 		defer scan.Close()
 	}
 
-	result := Result{Kind: project.kind, Skipped: skipped}
+	result := Result{Kind: project.kind, NeedsServer: project.needsServer(), Skipped: skipped}
 	compressed := gzip.NewWriter(out)
 	pack := tar.NewWriter(compressed)
 	var problems []Problem
@@ -238,7 +241,7 @@ func selectEntries(files []*zip.File) (entries []entry, skipped []string, err er
 		case !f.Mode().IsRegular():
 			fail(SpecialFile, name)
 		default:
-			entries = append(entries, entry{f, name})
+			entries = append(entries, entry{file: f, path: name})
 		}
 	}
 	if len(problems) > 0 {
@@ -335,6 +338,9 @@ func findClash(entries []entry) string {
 }
 
 func read(e entry) ([]byte, *Problem) {
+	if e.file == nil {
+		return e.content, nil
+	}
 	r, err := e.file.Open()
 	if err != nil {
 		return nil, &Problem{Damaged, e.path, ""}

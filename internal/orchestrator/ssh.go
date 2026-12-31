@@ -22,6 +22,7 @@ import (
 
 	"github.com/rendratry/heycloud-backend/deploy/templates"
 	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/projectzip"
 )
 
 // ErrHostKeyMismatch means the server is not the one that was first registered.
@@ -387,10 +388,10 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 	if s.isDatabase() {
 		return c.provisionDatabase(ctx, s, log)
 	}
-	if err := c.uploadProject(ctx, s); err != nil {
+	source, repo, err := c.prepareSource(ctx, s, log)
+	if err != nil {
 		return err
 	}
-	source, repo := s.source()
 	switch {
 	case source == "build":
 		log("info", s.building(), true)
@@ -458,15 +459,72 @@ func tarPhotos(w io.Writer, photos []Photo) error {
 	return archive.Close()
 }
 
-// uploadProject sends the client's ZIP, if the site is made from one.
-func (c *connection) uploadProject(ctx context.Context, s Site) error {
-	if s.Project == nil {
-		return nil
+// prepareSource sends what the node cannot fetch by itself, and returns the
+// source for node.sh. The repository is empty when the project is there already.
+func (c *connection) prepareSource(ctx context.Context, s Site, log LogFunc) (source, repo string, err error) {
+	source, repo = s.source()
+	switch {
+	case s.Project != nil:
+		err = c.pipe(ctx, s.Project, io.Discard, "unpack", id(s))
+	case s.Template == domain.TemplateGitSite:
+		log("info", "Mengunduh repositori Git", true)
+		err = c.fetchFrontend(ctx, s, repo, log)
+		repo = ""
+	default:
+		return source, repo, nil
 	}
-	if err := c.pipe(ctx, s.Project, io.Discard, "unpack", id(s)); err != nil {
+	if err == nil {
+		err = c.upload(ctx, siteDir(s)+"/build.env", s.buildEnv())
+	}
+	return source, repo, err
+}
+
+// fetchFrontend clones a landing page. Unlike a backend it needs no Dockerfile.
+func (c *connection) fetchFrontend(ctx context.Context, s Site, repo string, log LogFunc) error {
+	if err := s.explain(c.script(ctx, output(log), "fetch", id(s), repo)); err != nil {
 		return err
 	}
-	return c.upload(ctx, siteDir(s)+"/build.env", s.buildEnv())
+	var archive bytes.Buffer
+	if err := c.pipe(ctx, nil, &archive, "main-files", id(s)); err != nil {
+		return err
+	}
+	files, err := untar(&archive)
+	if err != nil {
+		return fmt.Errorf("read the repository: %w", err)
+	}
+	project, err := projectzip.DetectFrontend(files)
+	switch {
+	case err != nil:
+		return &ClientError{"Cara membangun proyek ini tidak ditemukan. Tambahkan skrip build di package.json, atau sertakan Dockerfile."}
+	case project.Kind == "":
+		return &ClientError{"Tidak ada index.html, package.json, atau Dockerfile di folder utama repositori."}
+	case project.NeedsServer:
+		return &ClientError{"Proyek ini menjalankan server sendiri, jadi perlu paket Backend. Untuk landing page, ekspor sebagai berkas statis atau sertakan Dockerfile."}
+	case project.Dockerfile == "":
+		return nil
+	}
+	return c.upload(ctx, siteDir(s)+"/src/Dockerfile", project.Dockerfile)
+}
+
+func untar(r io.Reader) (map[string][]byte, error) {
+	files := map[string][]byte{}
+	for archive := tar.NewReader(r); ; {
+		header, err := archive.Next()
+		if err == io.EOF {
+			return files, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if header.Typeflag != tar.TypeReg {
+			continue
+		}
+		content, err := io.ReadAll(archive)
+		if err != nil {
+			return nil, err
+		}
+		files[strings.TrimPrefix(header.Name, "./")] = content
+	}
 }
 
 func (e SSHExecutor) Update(ctx context.Context, t Target, s Site, log LogFunc) error {
@@ -483,10 +541,10 @@ func (e SSHExecutor) Update(ctx context.Context, t Target, s Site, log LogFunc) 
 		if err := c.uploadCaddy(ctx, s, false); err != nil {
 			return err
 		}
-		if err := c.uploadProject(ctx, s); err != nil {
+		source, repo, err := c.prepareSource(ctx, s, log)
+		if err != nil {
 			return err
 		}
-		source, repo := s.source()
 		if source == "build" {
 			log("info", s.building(), true)
 		}
