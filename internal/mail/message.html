@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width">
 <title>{{.Subject}}</title>
 </head>
-<body style="margin:0;padding:0;background:#f8fafc;color:#0f172a;font-family:'Plus Jakarta Sans','Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;line-height:1.6">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc"><tr><td align="center" style="padding:32px 16px">
+<body style="margin:0;padding:0;background:#fafaf6;color:#1a1814;font-family:'Plus Jakarta Sans','Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;line-height:1.6">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fafaf6"><tr><td align="center" style="padding:32px 16px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px">
-<tr><td style="padding:0 0 16px;font-size:18px;font-weight:bold;color:#0052ff">Hey Cloud</td></tr>
-<tr><td style="background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;padding:28px 24px">
+<tr><td style="padding:0 0 16px;font-size:18px;font-weight:bold"><span style="display:inline-block;padding:4px 12px;background:#ffcf00;border-radius:6px;color:#1a1814">Hey Cloud</span></td></tr>
+<tr><td style="background:#ffffff;border:1px solid #e6e4dc;border-radius:8px;padding:28px 24px">
 <h1 style="margin:0 0 20px;font-size:22px;line-height:1.3">{{.Heading}}</h1>
 {{- with .Greeting}}
 <p style="margin:0 0 16px">{{$.Hello}} {{.}},</p>
@@ -18,24 +18,24 @@
 <p style="margin:0 0 16px">{{.}}</p>
 {{- end}}
 {{- if .Facts}}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 20px;border-top:1px solid #e2e8f0">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 20px;border-top:1px solid #e6e4dc">
 {{- range .Facts}}
-<tr><td style="padding:10px 12px 10px 0;border-bottom:1px solid #e2e8f0;color:#475569;vertical-align:top">{{.Label}}</td><td align="right" style="padding:10px 0;border-bottom:1px solid #e2e8f0;font-weight:bold;vertical-align:top">{{.Value}}</td></tr>
+<tr><td style="padding:10px 12px 10px 0;border-bottom:1px solid #e6e4dc;color:#57534a;vertical-align:top">{{.Label}}</td><td align="right" style="padding:10px 0;border-bottom:1px solid #e6e4dc;font-weight:bold;vertical-align:top">{{.Value}}</td></tr>
 {{- end}}
 </table>
 {{- end}}
 {{- with .Quote}}
-<div style="margin:0 0 20px;padding:14px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;white-space:pre-wrap;word-break:break-word">{{.}}</div>
+<div style="margin:0 0 20px;padding:14px 16px;background:#fafaf6;border:1px solid #e6e4dc;border-radius:6px;white-space:pre-wrap;word-break:break-word">{{.}}</div>
 {{- end}}
 {{- with .Button}}
-<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 20px"><tr><td style="background:#0052ff;border-radius:6px"><a href="{{.URL}}" style="display:inline-block;padding:12px 22px;color:#ffffff;font-weight:bold;text-decoration:none">{{.Label}}</a></td></tr></table>
-<p style="margin:0 0 16px;font-size:13px;color:#475569">{{$.ButtonHelp}}<br><a href="{{.URL}}" style="color:#0052ff;word-break:break-all">{{.URL}}</a></p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 20px"><tr><td style="background:#ffcf00;border-radius:6px"><a href="{{.URL}}" style="display:inline-block;padding:12px 22px;color:#1a1814;font-weight:bold;text-decoration:none">{{.Label}}</a></td></tr></table>
+<p style="margin:0 0 16px;font-size:13px;color:#57534a">{{$.ButtonHelp}}<br><a href="{{.URL}}" style="color:#1a1814;word-break:break-all">{{.URL}}</a></p>
 {{- end}}
 {{- range .Notes}}
-<p style="margin:0 0 8px;font-size:14px;color:#475569">{{.}}</p>
+<p style="margin:0 0 8px;font-size:14px;color:#57534a">{{.}}</p>
 {{- end}}
 </td></tr>
-<tr><td style="padding:16px 0;font-size:13px;color:#475569">{{.Footer}}</td></tr>
+<tr><td style="padding:16px 0;font-size:13px;color:#57534a">{{.Footer}}</td></tr>
 </table>
 </td></tr></table>
 </body>

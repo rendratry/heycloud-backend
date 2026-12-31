@@ -41,11 +41,11 @@ type color [3]int
 
 // The colors of the website, see globals.css in the frontend.
 var (
-	ink     = color{15, 23, 42}
-	muted   = color{71, 85, 105}
-	line    = color{226, 232, 240}
-	canvas  = color{248, 250, 252}
-	brand   = color{0, 82, 255}
+	ink     = color{26, 24, 20}
+	muted   = color{87, 83, 74}
+	line    = color{230, 228, 220}
+	canvas  = color{250, 250, 246}
+	brand   = color{255, 207, 0}
 	okTone  = color{4, 120, 87}
 	warn    = color{180, 83, 9}
 	neutral = muted
@@ -142,7 +142,7 @@ func (s sheet) logo(x, y, size float64) {
 	u := size / 32
 	s.SetFillColor(brand[0], brand[1], brand[2])
 	s.RoundedRect(x, y, size, size, 7*u, "1234", "F")
-	s.SetFillColor(255, 255, 255)
+	s.SetFillColor(ink[0], ink[1], ink[2])
 	s.Circle(x+10*u, y+18*u, 5*u, "F")
 	s.Circle(x+16.3*u, y+15.6*u, 7*u, "F")
 	s.Circle(x+22.5*u, y+18.7*u, 4.3*u, "F")
