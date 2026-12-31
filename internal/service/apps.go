@@ -25,6 +25,33 @@ type AppSource struct {
 	RepoOrImage   string `json:"repo_or_image" validate:"required_unless=SourceType zip_app,max=300"`
 	UploadID      int64  `json:"upload_id,omitempty" validate:"required_if=SourceType zip_app"`
 	ContainerPort int    `json:"container_port" validate:"required,gte=1,lte=65535"`
+	// GitHub is set for a git_app from the client's GitHub account, and nil for
+	// a public repository. RepoOrImage is its address in both cases.
+	GitHub *GitHubSource `json:"github"`
+}
+
+type GitHubSource struct {
+	RepoID int64  `json:"repo_id" validate:"required"`
+	Branch string `json:"branch" validate:"required,max=255"`
+}
+
+// setRepository puts the repository on the deployment. What stays the same is
+// not checked again, so other settings can be saved while GitHub is away.
+func (s *Deployments) setRepository(ctx context.Context, d *domain.Deployment, address string, in *GitHubSource) error {
+	if in == nil {
+		d.GitHubRepoID, d.GitBranch, d.PushedCommit, d.GitCommit, d.GitCommitMessage = nil, "", nil, nil, ""
+		return nil
+	}
+	if d.GitHubRepoID != nil && *d.GitHubRepoID == in.RepoID && d.GitBranch == in.Branch {
+		return nil
+	}
+	next := *d
+	next.RepoOrImage, next.GitHubRepoID, next.GitBranch = address, &in.RepoID, in.Branch
+	if _, err := s.GitHub.newest(ctx, next); err != nil {
+		return unreachable(err)
+	}
+	d.GitHubRepoID, d.GitBranch, d.PushedCommit, d.GitCommit, d.GitCommitMessage = &in.RepoID, in.Branch, nil, nil, ""
+	return nil
 }
 
 // ownUpload returns the client's upload, if the service can run it.
@@ -56,6 +83,12 @@ func (s *Deployments) setSource(ctx context.Context, d *domain.Deployment, site 
 	}
 	if domain.NamesMiner(source) {
 		return errMining
+	}
+	if in.SourceType != domain.TemplateGitApp {
+		in.GitHub = nil
+	}
+	if err := s.setRepository(ctx, d, source, in.GitHub); err != nil {
+		return err
 	}
 	d.TemplateType, d.RepoOrImage, d.ContainerPort = in.SourceType, source, in.ContainerPort
 	if site {

@@ -480,10 +480,17 @@ files_load() { # <mb>
   in_files 'find /to -mindepth 1 -maxdepth 1 ! -name lost+found ! -name hc+reserved -exec rm -rf {} +; tar -xpzf - -C /to' >&2
 }
 
-clone() { # <git url> <target folder in $DIR>
+# git.env holds the token for a private repository, see gitEnv in render.go.
+clone() { # <git url, with #branch or without> <target folder in $DIR>
   rm -rf "$DIR/$2"
-  shown docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GIT_TERMINAL_PROMPT=0 -v "$DIR:/out" \
-    alpine/git clone --quiet --depth 1 -- "$1" "/out/$2" || exit 21
+  [ -f "$DIR/git.env" ] || (umask 077 && : >"$DIR/git.env")
+  url=${1%%#*}
+  branch=${1#"$url"}
+  s=0
+  shown docker run --rm --user "$(id -u):$(id -g)" --env-file "$DIR/git.env" -e HOME=/tmp -e GIT_TERMINAL_PROMPT=0 -v "$DIR:/out" \
+    alpine/git clone --quiet --depth 1 ${branch:+"--branch=${branch#?}"} -- "$url" "/out/$2" || s=$?
+  rm -f "$DIR/git.env"
+  [ "$s" = 0 ] || exit 21
   docker run --rm --network none --user "$(id -u):$(id -g)" -v "$DIR:/out" alpine/git -C "/out/$2" rev-parse HEAD >"$DIR/version.new"
   rm -rf "$DIR/$2/.git"
   # The same words that refuse a ZIP. guard.sh finds what this cannot see.

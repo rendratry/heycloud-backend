@@ -53,6 +53,9 @@ func (s *Deployments) CheckUpdate(ctx context.Context, d domain.Deployment) (Upd
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkUpdate)
 	defer cancel()
+	if d.GitHubRepoID != nil {
+		return s.checkRepository(ctx, d)
+	}
 	_, target, err := s.target(ctx, *d.NodeID)
 	if err != nil {
 		return out, err
@@ -66,6 +69,20 @@ func (s *Deployments) CheckUpdate(ctx context.Context, d domain.Deployment) (Upd
 		return out, domain.E(domain.KindUnavailable, "update_check_failed", "the newest version could not be looked up, try again shortly")
 	}
 	return UpdateCheck{Available: v.Current != v.Latest, Current: v.Current, Latest: v.Latest}, nil
+}
+
+// checkRepository compares the commit that runs with the newest one at GitHub.
+func (s *Deployments) checkRepository(ctx context.Context, d domain.Deployment) (out UpdateCheck, err error) {
+	next, err := s.GitHub.newest(ctx, d)
+	if err != nil {
+		return out, unreachable(err)
+	}
+	if d.GitCommit != nil {
+		out.Current = *d.GitCommit
+	}
+	out.Latest = *next.GitCommit
+	out.Available = out.Current != out.Latest
+	return out, nil
 }
 
 // Update brings an application to its newest version. uploadID is the new
@@ -110,6 +127,8 @@ func (s *Deployments) wakeUpdate(id int64) {
 
 // update runs with the lock of the deployment.
 func (s *Deployments) update(parent context.Context, id int64) {
+	// Claiming it clears the push.
+	before, _ := s.Store.DeploymentByID(parent, id)
 	// It may have been suspended, or updated, while the job waited.
 	claimed, err := s.Store.ClaimUpdate(parent, id)
 	if err != nil || !claimed {
@@ -123,6 +142,7 @@ func (s *Deployments) update(parent context.Context, id int64) {
 	d, err := s.runUpdate(parent, id)
 	if err != nil {
 		s.settleUpdate(parent, d, err)
+		s.tellPushFailed(parent, before)
 	}
 	s.deployChanges(parent, id)
 	// Whatever was asked for in the meantime had to wait.
@@ -157,6 +177,9 @@ func (s *Deployments) runUpdate(ctx context.Context, id int64) (domain.Deploymen
 	if err != nil {
 		return d, err
 	}
+	if next, err = s.attachRepository(ctx, next, &site); err != nil {
+		return d, err
+	}
 	db, err := s.attachDatabase(ctx, next, &site)
 	if err != nil {
 		return d, err
@@ -180,6 +203,7 @@ func (s *Deployments) runUpdate(ctx context.Context, id int64) (domain.Deploymen
 	run, cancel := context.WithTimeout(ctx, provisionTimeout)
 	defer cancel()
 	log(domain.LevelInfo, "Pembaruan dimulai", true)
+	logCommit(next, log)
 	if err := s.Executor.Update(run, target, site, log); err != nil {
 		return d, err
 	}
@@ -188,6 +212,7 @@ func (s *Deployments) runUpdate(ctx context.Context, id int64) (domain.Deploymen
 	if err := s.Store.FinishUpdate(ctx, next); err != nil {
 		return d, err
 	}
+	s.saveCommit(ctx, next)
 	if site.Files != nil {
 		if err := s.Store.PlaceFiles(ctx, id, *d.NodeID, site.Files.LimitMB); err != nil {
 			slog.Error("cannot save where the files are", "deployment_id", id, "error", err)

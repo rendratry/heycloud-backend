@@ -16,6 +16,7 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/config"
 	"github.com/rendratry/heycloud-backend/internal/crypto"
 	"github.com/rendratry/heycloud-backend/internal/dns"
+	"github.com/rendratry/heycloud-backend/internal/github"
 	"github.com/rendratry/heycloud-backend/internal/handler"
 	"github.com/rendratry/heycloud-backend/internal/mail"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
@@ -108,6 +109,7 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 		deployments.Resolver = &net.Resolver{PreferGo: true}
 	}
 	deployments.Mail = mailer
+	deployments.GitHub = &service.GitHub{Store: store, Cipher: cipher, Client: github.New(), Secret: cfg.JWTSecret, APIURL: cfg.APIURL, WebURL: cfg.WebURL}
 	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, Mail: mailer, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
 
 	alerts := &service.Alerts{Store: store, Checker: health, Mail: mailer, SitesDomain: cfg.SitesDomain, Recipients: cfg.AlertEmails}

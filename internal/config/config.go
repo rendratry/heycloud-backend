@@ -26,9 +26,11 @@ const (
 var zoneID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type Config struct {
-	Env               string
-	HTTPAddr          string
-	WebURL            string
+	Env      string
+	HTTPAddr string
+	WebURL   string
+	// APIURL is where browsers and GitHub reach this API.
+	APIURL            string
 	SitesDomain       string
 	AllowedOrigins    []string
 	TrustProxyHeaders bool
@@ -111,6 +113,7 @@ func Load() (*Config, error) {
 		Env:                get("APP_ENV", "development"),
 		HTTPAddr:           get("HTTP_ADDR", ":8080"),
 		WebURL:             strings.TrimRight(get("WEB_URL", "http://localhost:3000"), "/"),
+		APIURL:             strings.TrimRight(get("API_URL", "http://localhost:8080"), "/"),
 		SitesDomain:        strings.ToLower(get("SITES_DOMAIN", "heycloud.id")),
 		DBDSN:              get("DB_DSN", ""),
 		JWTSecret:          []byte(get("JWT_SECRET", "")),
@@ -150,6 +153,11 @@ func Load() (*Config, error) {
 	case "development", "staging", "production":
 	default:
 		fail("APP_ENV must be development, staging or production")
+	}
+	if u, err := url.Parse(c.APIURL); err != nil || u.Host == "" || u.Path != "" || u.Scheme != "https" && u.Scheme != "http" {
+		fail("API_URL must be an origin such as https://api.heycloud.id")
+	} else if c.Env != "development" && u.Scheme != "https" {
+		fail("API_URL must start with https:// outside development")
 	}
 	for _, o := range strings.Split(get("CORS_ALLOWED_ORIGINS", "https://heycloud.id,https://www.heycloud.id,http://localhost:3000"), ",") {
 		o = strings.TrimRight(strings.TrimSpace(o), "/")

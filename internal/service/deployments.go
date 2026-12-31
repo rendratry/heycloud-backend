@@ -50,6 +50,7 @@ type Deployments struct {
 	Uploads  *Uploads
 	Photos   *Photos
 	Mail     *Mail
+	GitHub   *GitHub
 	// DNS is nil when records are made by hand.
 	DNS *dns.Cloudflare
 	// Resolver is nil when custom domains are simulated: they connect at once.
@@ -157,7 +158,10 @@ func (s *Deployments) pickUpQueued(ctx context.Context) error {
 	for _, id := range ids {
 		s.wakeUpdate(id)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return s.DeployPushed(ctx)
 }
 
 // wake asks for a queued deployment to be processed now. Dropping the request
@@ -365,6 +369,8 @@ func clientCause(err error) bool {
 }
 
 func (s *Deployments) provision(parent context.Context, j job) {
+	// Claiming it clears the push.
+	before, _ := s.Store.DeploymentByID(parent, j.id)
 	claimed, err := s.Store.Transition(parent, j.id, domain.StatusQueued, domain.StatusProvisioning)
 	if err != nil || !claimed {
 		if err != nil {
@@ -375,6 +381,7 @@ func (s *Deployments) provision(parent context.Context, j job) {
 	node, err := s.runProvision(parent, j.id)
 	if err != nil {
 		s.settleFailure(parent, j, node, err)
+		s.tellPushFailed(parent, before)
 		return
 	}
 	s.deployChanges(parent, j.id)
@@ -433,6 +440,9 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 	if err != nil {
 		return d.NodeID, err
 	}
+	if d, err = s.attachRepository(ctx, d, &site); err != nil {
+		return d.NodeID, err
+	}
 	if d.TemplateID != nil {
 		t, err := s.Store.SiteTemplateByID(ctx, *d.TemplateID)
 		if err != nil {
@@ -476,6 +486,7 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 	defer cancel()
 	log := s.logger(ctx, id, d.NodeID, domain.ActionProvision)
 	log(domain.LevelInfo, fmt.Sprintf("deploying to node %s (%s)", node.Name, node.IPAddress), false)
+	logCommit(d, log)
 	// A new site gets its record first, so that nobody caches a missing name and
 	// the certificate can be issued at once. A migrating site keeps the old
 	// address until the new node serves it.
@@ -483,6 +494,7 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 	if err := s.Executor.Provision(ctx, target, site, log); err != nil {
 		return d.NodeID, err
 	}
+	s.saveCommit(ctx, d)
 	if db != nil {
 		// From here on the application may write to this copy, so a retry must
 		// not take the old one or the backup again.

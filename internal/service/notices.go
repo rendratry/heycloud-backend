@@ -169,6 +169,29 @@ func (m *Mail) suspendedForMining(ctx context.Context, tx *repository.Store, d d
 	}})
 }
 
+// pushFailed is sent once per commit. The reason is in the log of the service.
+func (m *Mail) pushFailed(ctx context.Context, tx *repository.Store, d domain.Deployment) error {
+	if !m.Enabled() {
+		return nil
+	}
+	u, err := tx.UserByID(ctx, d.UserID)
+	if err != nil {
+		return err
+	}
+	l := format.Language(u.Language)
+	state := l.Pick("Versi lama tetap berjalan, jadi pengunjung tidak terganggu.", "The old version keeps running, so visitors are not affected.")
+	if d.Status != domain.StatusActive {
+		state = l.Pick("Layanan ini belum berjalan dengan baik.", "This service is not running properly yet.")
+	}
+	return m.Queue(ctx, tx, Email{To: u.Email, Key: fmt.Sprintf("push-failed:%d:%s", d.ID, *d.PushedCommit), Message: mail.Message{Language: l,
+		Subject: l.Pick("Push terbaru untuk "+d.SiteName+" gagal dipasang", "Your latest push to "+d.SiteName+" could not be deployed"), Greeting: u.Name,
+		Lines: []string{l.Pick("Kami mencoba memasang versi baru dari GitHub, tetapi belum berhasil. ", "We tried to deploy the new version from GitHub, but it did not work. ") + state,
+			l.Pick("Penyebabnya ada di log layanan. Setelah diperbaiki, cukup push lagi.", "The log of the service shows the cause. Once it is fixed, simply push again.")},
+		Facts:  []mail.Fact{{Label: "Commit", Value: fmt.Sprintf("%.7s", *d.PushedCommit)}, {Label: "Branch", Value: d.GitBranch}},
+		Button: &mail.Button{Label: l.Pick("Lihat log", "View log"), URL: m.Link(fmt.Sprintf("/dashboard/services/%d", d.ID))},
+	}})
+}
+
 func (m *Mail) ticketAnswered(ctx context.Context, tx *repository.Store, t domain.Ticket, answer domain.TicketMessage) error {
 	if !m.Enabled() {
 		return nil

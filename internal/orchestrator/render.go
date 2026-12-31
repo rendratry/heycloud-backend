@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -92,7 +93,7 @@ func (s Site) source() (kind, repo string) {
 	case domain.TemplateDockerApp:
 		return "image", ""
 	case domain.TemplateGitApp:
-		return "build", s.RepoOrImage
+		return "build", s.repository()
 	case domain.TemplateZipApp:
 		return "build", "" // already unpacked
 	}
@@ -100,6 +101,23 @@ func (s Site) source() (kind, repo string) {
 		return "files", s.RepoOrImage
 	}
 	return "files", ""
+}
+
+// repository is the address to clone. node.sh reads the branch after the "#",
+// which no address contains.
+func (s Site) repository() string {
+	if s.Branch == "" {
+		return s.RepoOrImage
+	}
+	return s.RepoOrImage + "#" + s.Branch
+}
+
+// gitEnv lets git read a private repository. As configuration in environment
+// variables the token is never on a command line or in .git/config, and only
+// goes to GitHub.
+func gitEnv(token string) string {
+	login := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+	return "GIT_CONFIG_COUNT=1\nGIT_CONFIG_KEY_0=http.https://github.com/.extraHeader\nGIT_CONFIG_VALUE_0=Authorization: Basic " + login + "\n"
 }
 
 // environment lets the client's own variables replace the database ones, for

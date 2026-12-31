@@ -38,8 +38,8 @@ func (s *Store) CreateDeployment(ctx context.Context, d *domain.Deployment) (err
 	d.CreatedAt = Now()
 	d.UpdatedAt = d.CreatedAt
 	d.ID, err = s.insert(ctx, `INSERT INTO deployments
-		(user_id, package_id, invoice_id, site_name, subdomain, custom_domain, template_type, template_id, content, repo_or_image, upload_id, container_port, status, ssl_status, created_at, updated_at)
-		VALUES (:user_id, :package_id, :invoice_id, :site_name, :subdomain, :custom_domain, :template_type, :template_id, :content, :repo_or_image, :upload_id, :container_port, :status, :ssl_status, :created_at, :updated_at)`, d)
+		(user_id, package_id, invoice_id, site_name, subdomain, custom_domain, template_type, template_id, content, repo_or_image, github_repo_id, git_branch, upload_id, container_port, status, ssl_status, created_at, updated_at)
+		VALUES (:user_id, :package_id, :invoice_id, :site_name, :subdomain, :custom_domain, :template_type, :template_id, :content, :repo_or_image, :github_repo_id, :git_branch, :upload_id, :container_port, :status, :ssl_status, :created_at, :updated_at)`, d)
 	return err
 }
 
@@ -108,8 +108,9 @@ func (s *Store) DeploymentsOfOrder(ctx context.Context, invoiceID int64) (out []
 
 // SaveApp stores where a client's application comes from and its settings.
 func (s *Store) SaveApp(ctx context.Context, d domain.Deployment) error {
-	_, err := s.exec(ctx, `UPDATE deployments SET template_type = ?, repo_or_image = ?, upload_id = ?, container_port = ?, encrypted_env = ?, storage_folders = ?, updated_at = ?
-		WHERE id = ?`, d.TemplateType, d.RepoOrImage, d.UploadID, d.ContainerPort, d.EncryptedEnv, d.StorageFolders, Now(), d.ID)
+	_, err := s.exec(ctx, `UPDATE deployments SET template_type = ?, repo_or_image = ?, github_repo_id = ?, git_branch = ?,
+		pushed_commit = ?, git_commit = ?, git_commit_message = ?, upload_id = ?, container_port = ?, encrypted_env = ?, storage_folders = ?, updated_at = ?
+		WHERE id = ?`, d.TemplateType, d.RepoOrImage, d.GitHubRepoID, d.GitBranch, d.PushedCommit, d.GitCommit, d.GitCommitMessage, d.UploadID, d.ContainerPort, d.EncryptedEnv, d.StorageFolders, Now(), d.ID)
 	return err
 }
 
@@ -187,9 +188,11 @@ func (s *Store) DomainsToSync(ctx context.Context) (ids []int64, err error) {
 		ORDER BY hosts_stale DESC, domain_checked_at LIMIT 100`, now, now)
 }
 
-// Transition is a compare-and-set on status. Only one caller can win it.
+// Transition is a compare-and-set on status. Only one caller can win it. A
+// deployment that starts includes whatever was pushed before.
 func (s *Store) Transition(ctx context.Context, id int64, from, to domain.DeploymentStatus) (bool, error) {
-	n, err := s.exec(ctx, `UPDATE deployments SET status = ?, updated_at = ? WHERE id = ? AND status = ?`, to, Now(), id, from)
+	n, err := s.exec(ctx, `UPDATE deployments SET status = ?, pushed_commit = IF(? = 'provisioning', NULL, pushed_commit), updated_at = ?
+		WHERE id = ? AND status = ?`, to, to, Now(), id, from)
 	return n > 0, err
 }
 

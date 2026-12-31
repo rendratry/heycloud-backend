@@ -60,6 +60,21 @@ func TestLoadGoogle(t *testing.T) {
 	}
 }
 
+func TestLoadAPIURL(t *testing.T) {
+	setValid(t)
+	for value, valid := range map[string]bool{"": true, "https://api.heycloud.id/": true, "api.heycloud.id": false, "https://heycloud.id/api": false} {
+		t.Setenv("API_URL", value)
+		if _, err := Load(); valid != (err == nil) || err != nil && !strings.Contains(err.Error(), "API_URL") {
+			t.Errorf("API_URL %q: %v", value, err)
+		}
+	}
+	t.Setenv("API_URL", "")
+	t.Setenv("APP_ENV", "staging")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "API_URL must start with https://") {
+		t.Errorf("plain http must be refused outside development, got %v", err)
+	}
+}
+
 func TestLoadCloudflare(t *testing.T) {
 	setValid(t)
 	t.Setenv("CLOUDFLARE_API_TOKEN", "token")
