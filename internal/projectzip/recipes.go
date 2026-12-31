@@ -139,7 +139,8 @@ var phpStart = map[string]string{
 	KindLaravel: `# A .env from the client's computer must not switch on the error pages.
 export APP_ENV="${APP_ENV:-production}" APP_DEBUG="${APP_DEBUG:-false}"
 if [ -n "$DB_NAME" ]; then
-  export DB_CONNECTION="${DB_CONNECTION:-mysql}" DB_DATABASE="${DB_DATABASE:-$DB_NAME}" DB_USERNAME="${DB_USERNAME:-$DB_USER}"
+  case "$DATABASE_URL" in postgres*) driver=pgsql ;; *) driver=mysql ;; esac
+  export DB_CONNECTION="${DB_CONNECTION:-$driver}" DB_DATABASE="${DB_DATABASE:-$DB_NAME}" DB_USERNAME="${DB_USERNAME:-$DB_USER}"
 fi
 if [ -z "$APP_KEY" ] && ! grep -qs '^APP_KEY=.' .env; then
   echo "APP_KEY belum diisi. Kunci sementara dipakai, jadi pengunjung harus masuk lagi setelah setiap deploy."
@@ -150,7 +151,15 @@ php artisan storage:link --force >/dev/null 2>&1
 php artisan migrate --force || echo "Migrasi database gagal, aplikasi tetap dijalankan."
 chown -R www-data:www-data storage bootstrap/cache database 2>/dev/null
 `,
+	// CodeIgniter lets .env win over the environment, and that file holds the
+	// database of the client's computer.
 	KindCodeIgniter: `if [ -n "$DB_NAME" ] && [ -f spark ]; then
+  [ -f .env ] && sed -i -E '/^[[:space:]]*(export[[:space:]]+)?database[._]default[._](DSN|hostname|database|username|password|port|DBDriver|charset)[[:space:]]*=/d' .env
+  case "$DATABASE_URL" in postgres*) driver=Postgre charset=utf8 ;; *) driver=MySQLi charset=utf8mb4 ;; esac
+  export database_default_DBDriver="${database_default_DBDriver:-$driver}" database_default_charset="${database_default_charset:-$charset}" \
+    database_default_hostname="${database_default_hostname:-$DB_HOST}" \
+    database_default_port="${database_default_port:-$DB_PORT}" database_default_database="${database_default_database:-$DB_NAME}" \
+    database_default_username="${database_default_username:-$DB_USER}" database_default_password="${database_default_password:-$DB_PASSWORD}"
   php spark migrate --all || echo "Migrasi database gagal, aplikasi tetap dijalankan."
   chown -R www-data:www-data writable 2>/dev/null
 fi

@@ -3,6 +3,9 @@ package projectzip
 import (
 	"context"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -80,6 +83,37 @@ func TestAllowsPHP(t *testing.T) {
 	} {
 		if got := [2]bool{allowsPHP(constraint, 3), allowsPHP(constraint, 5)}; got != want {
 			t.Errorf("%q: got %v, want %v", constraint, got, want)
+		}
+	}
+}
+
+// The database add-on can be PostgreSQL, whose drivers have other names.
+func TestStartScriptsFollowTheDatabaseEngine(t *testing.T) {
+	for kind, print := range map[string]string{
+		KindLaravel:     "$DB_CONNECTION $DB_DATABASE",
+		KindCodeIgniter: "$database_default_DBDriver $database_default_database",
+	} {
+		drivers := map[string]string{"postgresql": "pgsql", "mysql": "mysql"}
+		if kind == KindCodeIgniter {
+			drivers = map[string]string{"postgresql": "Postgre", "mysql": "MySQLi"}
+		}
+		for scheme, driver := range drivers {
+			dir := t.TempDir()
+			for name, content := range map[string]string{"spark": "", ".env": "APP_KEY=x\ndatabase.default.hostname = localhost\n"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command("sh", "-c", "php() { :; }; chown() { :; }\n"+phpStart[kind]+`echo "`+print+`"; cat .env`)
+			cmd.Dir = dir
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "DB_NAME=shop", "DATABASE_URL=" + scheme + "://u:p@db/shop"}
+			out, err := cmd.Output()
+			if err != nil || !strings.HasPrefix(string(out), driver+" shop\n") {
+				t.Errorf("%s with %s: %q %v", kind, scheme, out, err)
+			}
+			if kind == KindCodeIgniter && strings.Contains(string(out), "localhost") {
+				t.Errorf("the database of the client's computer is still in .env")
+			}
 		}
 	}
 }

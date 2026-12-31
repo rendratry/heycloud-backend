@@ -94,7 +94,7 @@ The approved files are repacked, and only that copy is deployed. Its SHA-256 is 
 | --- | --- |
 | React, Vue, Svelte, Angular, Astro, Gatsby, other projects with a `build` script | built once, served by nginx |
 | Next.js, Nuxt, SvelteKit (`adapter-node`), NestJS, Express and other Node.js servers | Node.js, with npm, pnpm, yarn or bun |
-| Laravel, Symfony, CodeIgniter, plain PHP | Apache with PHP 8.3, or 8.5 when Composer asks for a newer one. Migrations run at every start |
+| Laravel, Symfony, CodeIgniter, plain PHP | Apache with PHP 8.3, or 8.5 when Composer asks for a newer one. Migrations run at every start, and the MySQL, MariaDB or PostgreSQL add-on is connected by itself in Laravel, CodeIgniter 4 and Symfony |
 | Django, FastAPI, Flask, other Python with a `main.py` or `Procfile` | gunicorn or uvicorn. Django migrations run at every start |
 | Go, Java (Maven, Gradle), ASP.NET Core | compiled, then run without the build tools |
 | `index.html` | nginx |
