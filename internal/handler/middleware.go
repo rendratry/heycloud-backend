@@ -57,17 +57,26 @@ func limit(requests int, window time.Duration) func(http.Handler) http.Handler {
 
 func (a *API) requireUser(next http.Handler) http.Handler {
 	return endpoint(func(w http.ResponseWriter, r *http.Request) error {
-		cookie, err := r.Cookie(a.cookieName())
-		if err != nil {
-			return domain.E(domain.KindUnauthorized, "unauthenticated", "sign in to continue")
-		}
-		u, err := a.Auth.Authenticate(r.Context(), cookie.Value)
+		u, err := a.Auth.Authenticate(r.Context(), a.cookieValue(r, sessionCookie))
 		if err != nil {
 			return err
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), keyUser, u)))
 		return nil
 	})
+}
+
+// allow admits superadmins, and admins who were given one of the features.
+func allow(features ...string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return endpoint(func(w http.ResponseWriter, r *http.Request) error {
+			if !currentUser(r).Can(features...) {
+				return domain.E(domain.KindForbidden, "forbidden", "you have no access to this feature")
+			}
+			next.ServeHTTP(w, r)
+			return nil
+		})
+	}
 }
 
 func requireSuperadmin(next http.Handler) http.Handler {

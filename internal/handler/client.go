@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/invoicepdf"
 	"github.com/rendratry/heycloud-backend/internal/registrar"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/service"
@@ -21,29 +22,47 @@ import (
 
 // --- Session ---------------------------------------------------------------
 
+const sessionCookie = "hc_session"
+
 // The __Host- prefix stops client sites on *.heycloud.id from planting a
-// session cookie. The cookie must also never get a Domain attribute, because
+// cookie. Cookies must also never get a Domain attribute, because
 // that would send the session to every one of those sites.
-func (a *API) cookieName() string {
+func (a *API) cookieName(name string) string {
 	if a.secureCookies() {
-		return "__Host-hc_session"
+		return "__Host-" + name
 	}
-	return "hc_session"
+	return name
 }
 
 func (a *API) secureCookies() bool { return a.Config.Env != "development" }
 
-func (a *API) setSession(w http.ResponseWriter, token string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{Name: a.cookieName(), Value: token, Path: "/", MaxAge: maxAge,
+func (a *API) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: a.cookieName(name), Value: value, Path: "/", MaxAge: maxAge,
 		HttpOnly: true, Secure: a.secureCookies(), SameSite: http.SameSiteLaxMode})
 }
 
-func (a *API) startSession(w http.ResponseWriter, status int, u domain.User) error {
+// cookieValue is empty when the cookie is missing.
+func (a *API) cookieValue(r *http.Request, name string) string {
+	cookie, err := r.Cookie(a.cookieName(name))
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
+}
+
+func (a *API) openSession(w http.ResponseWriter, u domain.User) error {
 	token, err := a.Auth.IssueToken(u)
 	if err != nil {
 		return err
 	}
-	a.setSession(w, token, int(a.Config.JWTTTL/time.Second))
+	a.setCookie(w, sessionCookie, token, int(a.Config.JWTTTL/time.Second))
+	return nil
+}
+
+func (a *API) startSession(w http.ResponseWriter, status int, u domain.User) error {
+	if err := a.openSession(w, u); err != nil {
+		return err
+	}
 	return ok(w, status, u)
 }
 
@@ -68,11 +87,14 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := a.linkGoogle(w, r, u); err != nil {
+		return err
+	}
 	return a.startSession(w, http.StatusOK, u)
 }
 
 func (a *API) logout(w http.ResponseWriter, _ *http.Request) error {
-	a.setSession(w, "", -1)
+	a.setCookie(w, sessionCookie, "", -1)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -134,9 +156,18 @@ func (a *API) checkSubdomain(w http.ResponseWriter, r *http.Request) error {
 // --- Deployments -----------------------------------------------------------
 
 type dnsRecord struct {
-	Type  string `json:"type"`
+	Type string `json:"type"`
+	// Host is the name relative to the registered domain, "@" for itself.
+	Host  string `json:"host"`
 	Name  string `json:"name"`
 	Value string `json:"value"`
+}
+
+type domainView struct {
+	Name      string `json:"name"`
+	State     string `json:"state"`
+	IsApex    bool   `json:"is_apex"`
+	CheckedAt *int64 `json:"checked_at"`
 }
 
 type deploymentView struct {
@@ -154,7 +185,8 @@ type deploymentView struct {
 	Status        domain.DeploymentStatus `json:"status"`
 	SSLStatus     string                  `json:"ssl_status"`
 	LiveURL       *string                 `json:"live_url"`
-	// DNSRecords is what the client must set for a custom domain.
+	Domain        *domainView             `json:"domain"`
+	// DNSRecords connect the custom domain. Any one of them is enough.
 	DNSRecords []dnsRecord `json:"dns_records"`
 	// Database is the summary; the login has its own endpoint.
 	Database   *databaseView `json:"database"`
@@ -208,12 +240,17 @@ func (a *API) view(d repository.DeploymentRow) deploymentView {
 		live := "https://" + hosts[0]
 		v.LiveURL = &live
 	}
-	if d.CustomDomain != nil && d.NodeIP != nil {
-		recordType := "A"
-		if strings.Contains(*d.NodeIP, ":") {
-			recordType = "AAAA"
+	if d.CustomDomain != nil && d.Subdomain != nil {
+		name, host := *d.CustomDomain, service.DNSHost(*d.CustomDomain)
+		v.Domain = &domainView{name, d.DomainState, host == "@", d.DomainCheckAt}
+		v.DNSRecords = append(v.DNSRecords, dnsRecord{"CNAME", host, name, *d.Subdomain + "." + a.Config.SitesDomain})
+		if host == "@" && d.NodeIP != nil {
+			recordType := "A"
+			if strings.Contains(*d.NodeIP, ":") {
+				recordType = "AAAA"
+			}
+			v.DNSRecords = append(v.DNSRecords, dnsRecord{recordType, host, name, *d.NodeIP})
 		}
-		v.DNSRecords = append(v.DNSRecords, dnsRecord{recordType, *d.CustomDomain, *d.NodeIP})
 	}
 	return v
 }
@@ -303,6 +340,47 @@ func (a *API) updateDeployment(w http.ResponseWriter, r *http.Request) error {
 	return a.getDeployment(w, r)
 }
 
+// setDomain adds or replaces the custom domain of a site, before or after it
+// is published.
+func (a *API) setDomain(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDeployment(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[struct {
+		CustomDomain string `json:"custom_domain" validate:"required,max=253"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	if err := a.Deployments.SetDomain(r.Context(), d.Deployment, in.CustomDomain); err != nil {
+		return err
+	}
+	return a.getDeployment(w, r)
+}
+
+func (a *API) removeDomain(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDeployment(r)
+	if err != nil {
+		return err
+	}
+	if err := a.Deployments.SetDomain(r.Context(), d.Deployment, ""); err != nil {
+		return err
+	}
+	return a.getDeployment(w, r)
+}
+
+func (a *API) checkDomainDNS(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDeployment(r)
+	if err != nil {
+		return err
+	}
+	if err := a.Deployments.CheckDomain(r.Context(), d.ID); err != nil {
+		return err
+	}
+	return a.getDeployment(w, r)
+}
+
 type clientLog struct {
 	ID        int64  `json:"id"`
 	Action    string `json:"action"`
@@ -362,8 +440,12 @@ func (a *API) invoices(w http.ResponseWriter, r *http.Request, userID int64) err
 	if err != nil {
 		return err
 	}
+	sort := r.URL.Query().Get("sort")
+	if sort != "" && sort != "paid_at" {
+		return domain.E(domain.KindInvalid, "invalid_query", "sort must be paid_at or empty")
+	}
 	rows, total, err := a.Store.InvoiceRows(r.Context(), repository.InvoiceFilter{UserID: userID, DeploymentID: deploymentID, VoucherID: voucherID,
-		Status: r.URL.Query().Get("status"), Limit: p.PerPage, Offset: p.offset()})
+		Status: r.URL.Query().Get("status"), NewestPayment: sort != "", Limit: p.PerPage, Offset: p.offset()})
 	if err != nil {
 		return err
 	}
@@ -376,6 +458,28 @@ func (a *API) getInvoice(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return ok(w, http.StatusOK, inv)
+}
+
+func (a *API) downloadInvoice(w http.ResponseWriter, r *http.Request) error {
+	inv, err := a.ownInvoice(r)
+	if err != nil {
+		return err
+	}
+	c := a.Config
+	pdf, err := invoicepdf.Render(invoicepdf.Data{
+		Seller: invoicepdf.Seller{Name: c.InvoiceSellerName, Address: c.InvoiceSellerAddress, NPWP: c.InvoiceSellerNPWP,
+			Email: c.InvoiceSellerEmail, Phone: c.InvoiceSellerPhone, Website: c.SitesDomain},
+		Buyer:    invoicepdf.Buyer{Name: inv.UserName, Email: inv.UserEmail},
+		SiteName: inv.SiteName, Invoice: inv.Invoice,
+	}, time.Now())
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `attachment; filename="Invoice-`+inv.InvoiceNumber+`.pdf"`)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(pdf) //nolint:errcheck // the client is gone
+	return nil
 }
 
 func (a *API) payInvoice(w http.ResponseWriter, r *http.Request) error {

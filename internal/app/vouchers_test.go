@@ -1,7 +1,10 @@
 package app
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -164,4 +167,49 @@ func TestVoucherAdmin(t *testing.T) {
 	path := fmt.Sprintf("/admin/vouchers/%d", num(list["data"].([]any)[0].(object)["id"]))
 	admin.want(204, "DELETE", path, nil)
 	admin.want(404, "PUT", path, voucher("MATI", nil))
+}
+
+func TestPaymentHistoryAndInvoicePDF(t *testing.T) {
+	e := newEnv(t)
+	admin, budi, sari := e.admin(), e.client("budi@example.com"), e.client("sari@example.com")
+	admin.want(201, "POST", "/admin/vouchers", voucher("GRATIS", object{"discount_value": 100}))
+	_, first := budi.order("toko-satu")
+	_, second := budi.order("toko-dua")
+	_, open := budi.order("toko-tiga")
+	budi.pay(second)
+	time.Sleep(2 * time.Millisecond)
+	budi.pay(first)
+	time.Sleep(2 * time.Millisecond)
+	_, free := budi.place(withVoucher("toko-empat", "GRATIS"))
+	_, theirs := sari.order("toko-sari")
+	sari.pay(theirs)
+
+	status, list, text := budi.do("GET", "/invoices?status=paid&sort=paid_at", nil)
+	if status != 200 {
+		t.Fatal(text)
+	}
+	var got []int
+	for _, row := range list["data"].([]any) {
+		got = append(got, num(row.(object)["id"]))
+	}
+	if !slices.Equal(got, []int{free, first, second}) {
+		t.Errorf("got payments %v, want %v", got, []int{free, first, second})
+	}
+	budi.want(422, "GET", "/invoices?sort=name", nil)
+
+	for _, id := range []int{first, open, free} {
+		number := budi.want(200, "GET", fmt.Sprintf("/invoices/%d", id), nil)["invoice_number"].(string)
+		res, err := budi.http.Get(fmt.Sprintf("%s/api/v1/invoices/%d/pdf", budi.url, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/pdf" || !bytes.HasPrefix(body, []byte("%PDF-")) ||
+			res.Header.Get("Content-Disposition") != `attachment; filename="Invoice-`+number+`.pdf"` {
+			t.Errorf("invoice %d: got %d %v", id, res.StatusCode, res.Header)
+		}
+	}
+	sari.want(404, "GET", fmt.Sprintf("/invoices/%d/pdf", first), nil)
+	e.anonymous().want(401, "GET", fmt.Sprintf("/invoices/%d/pdf", first), nil)
 }

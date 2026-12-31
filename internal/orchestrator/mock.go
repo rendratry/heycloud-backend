@@ -90,6 +90,10 @@ func (m MockExecutor) Unsuspend(ctx context.Context, _ Target, s Site, log LogFu
 	return m.play(ctx, log, mockStep{fmt.Sprintf("[mock] container hc-site-%d started", s.DeploymentID), false})
 }
 
+func (m MockExecutor) Configure(ctx context.Context, _ Target, s Site, _ bool, log LogFunc) error {
+	return m.play(ctx, log, mockStep{fmt.Sprintf("[mock] caddy reloaded for %v", s.Hosts), false})
+}
+
 func (m MockExecutor) Teardown(ctx context.Context, t Target, s Site, log LogFunc) error {
 	return m.play(ctx, log, mockStep{fmt.Sprintf("[mock] container hc-site-%d removed from %s", s.DeploymentID, t.IP), false})
 }

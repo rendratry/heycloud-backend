@@ -64,6 +64,42 @@ In development with empty iPaymu credentials, `POST /api/v1/dev/invoices/{id}/si
 
 **Unpaid orders** are closed 6 hours after the due date, which frees the hostname.
 
+## Invoices and payment history
+
+Clients see their payments, newest first, through `GET /api/v1/invoices?status=paid&sort=paid_at` and download any invoice from `GET /api/v1/invoices/{id}/pdf`. `internal/invoicepdf` draws the PDF on request, so nothing is stored.
+
+Set your business details in `INVOICE_SELLER_NAME`, `_ADDRESS`, `_NPWP`, `_EMAIL` and `_PHONE`. Empty values are left out. They apply to every download, also of older invoices.
+
+The PDF is a commercial invoice, not a tax invoice (*faktur pajak*), and shows no PPN. A payment confirmed by an admin does not show the admin's note.
+
+## Google sign-in
+
+Clients can use "Lanjutkan dengan Google" next to email and password. The button appears once the credentials below are set.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), configure the consent screen (audience: External) and create an OAuth client of type **Web application**.
+2. Add the authorized redirect URIs `https://api.heycloud.id/api/v1/auth/google/callback` and, for local work, `http://localhost:8080/api/v1/auth/google/callback`. No JavaScript origins are needed.
+3. Put the values in the API's environment as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and set `GOOGLE_REDIRECT_URL` to the URI of that environment. Restart the API.
+4. Set the app's publishing status to **In production**. While it is in testing, only the test users you list can sign in.
+
+How accounts are matched:
+
+- An account is tied to the permanent Google ID, not to the email address.
+- A new email creates a client without a password, after asking for the WhatsApp number that sites and payments need.
+- An email that already has an account needs that account's password once. Registration does not verify emails, so linking without it would let someone who registered another person's address keep access.
+- Superadmins and admins are always refused and use their password.
+
+## Admins
+
+The superadmin creates admins at `/admin/admins` and picks the console features each one may use. An admin has full use of an assigned feature and no access to the others, in the console and in the API. Only superadmins manage admins.
+
+- `internal/domain/features.go` lists the features.
+- `internal/handler/router.go` ties each `/admin` route to one. A route registered on `r` is for superadmins only, so new routes start closed.
+- `TestConsoleRoutesAreGuarded` calls every console route as each kind of admin.
+
+Changes apply to an admin's next request. Deactivating an admin or setting a new password ends their open sessions.
+
+To add a feature: add its constant to `domain.Features`, register its routes with `feature(domain.FeatureX)`, and add it to `Feature` in the OpenAPI file and to `src/lib/features.ts` in the frontend.
+
 ## Vouchers
 
 Superadmins manage discount codes at `/admin/vouchers`. A voucher takes off a percentage (optionally capped) or a fixed amount, and can be limited by minimum order, product, billing cycle, period, total uses and uses per client.
@@ -81,6 +117,15 @@ Superadmins manage discount codes at `/admin/vouchers`. A voucher takes off a pe
 - The current period ends now, so the previous one stops at the same time of its last day or month.
 - An invoice has no lines, so revenue is split by what the order contained. A backend ordered with a database is a kind of its own.
 - `monthly_value_idr` is the list price of everything that runs. It is not income: there are no renewals yet.
+
+## Support tickets
+
+Clients open tickets at `/dashboard/support`, optionally about one of their services, and staff answers at `/admin/support`.
+
+- `open` waits for staff, `answered` waits for the client. A message on a closed ticket opens it again.
+- The staff list starts with whoever has waited longest. Further messages from a client keep their place.
+- Clients see answers as coming from the team, without the name of the person who wrote them.
+- A client can have 10 tickets that are not closed (`domain.MaxActiveTickets`).
 
 ## Page templates
 
@@ -140,7 +185,44 @@ Managed records carry a comment such as `heycloud:production:42`. Records withou
 
 Records are *DNS only*, because Caddy on the node obtains the certificate. Check the [record quota](https://developers.cloudflare.com/dns/manage-dns-records/) of your Cloudflare plan: it caps the number of client sites with a free subdomain.
 
+## Custom domains
+
+A client can add, replace or remove one custom domain per site, while ordering or later, at `/api/v1/deployments/{id}/domain`. Every site has a free subdomain, and the custom domain is a CNAME to it:
+
+```
+www.tokobudi.com  CNAME  tokobudi.heycloud.id  A  <node>
+```
+
+The API keeps the last record right (see *Automatic DNS*), so a site can move to another node without the client doing anything. An order with only a custom domain gets a subdomain made from it.
+
+- **Checks.** The API looks the domain up every minute at first, then less often, up to every hour. `POST .../domain/check` does it at once. With the mock orchestrator every domain connects at once.
+- **Only connected domains are served.** Caddy asks for a certificate when it first sees a hostname and waits longer after every failure, so it must not see one before DNS is right.
+- **Bare domains** such as `tokobudi.com` cannot have a CNAME by the DNS standard. Clients can use `www`, a provider that flattens CNAMEs (Cloudflare does), or an A record. An A record does not follow a migration: the domain then stops being served and waits until the client updates it.
+- **Ownership.** A domain can be on one site only. A CNAME to a site's own subdomain proves control and takes the domain over from any other site. An A record proves less, because sites on a node share its address.
+- **Cloudflare proxy.** Clients who use Cloudflare must set the record to *DNS only*. The subdomain records must stay *DNS only* too, because Cloudflare refuses a proxied target that belongs to another account.
+
+`www.tokobudi.com` and `tokobudi.com` are two names. To have both, the client forwards one to the other at their domain provider.
+
 ## Going to production
+
+1. Have a MySQL 8 database and an empty server for the API. Do not run client sites on the same server: their Caddy needs ports 80 and 443.
+2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `DB_DSN`, the two secrets, the first superadmin and the iPaymu credentials. `deploy/docker-compose.yml` is for local use.
+3. Build and start the API. It migrates and seeds the database by itself:
+
+   ```sh
+   docker build -f deploy/Dockerfile -t heycloud-api .
+   docker run -d --name heycloud-api --restart unless-stopped --env-file .env -p 127.0.0.1:8080:8080 heycloud-api
+   curl http://127.0.0.1:8080/healthz
+   ```
+
+   Docker reads `--env-file` literally, so write values without quotes there, also those with spaces.
+4. Put a reverse proxy with HTTPS in front as `api.heycloud.id`. With Caddy: `api.heycloud.id { reverse_proxy 127.0.0.1:8080 }`.
+5. Deploy the website (see its README) with `NEXT_PUBLIC_API_URL=https://api.heycloud.id`.
+6. Sign in at `/admin`, set the real prices at `/admin/packages`, and add the first nodes with the tags `umkm-shared` and `high-cpu`.
+
+To update, back up the database, build again and replace the container. Deploy the API and the website together. `golang-migrate` skips a migration whose number is lower than one already applied, so a new migration always takes the next free number (000006 is unused on purpose).
+
+Keep in mind:
 
 - Use `APP_ENV=production`. It refuses mock payments and the mock orchestrator, and marks the session cookie `Secure`.
 - Set `TRUST_PROXY_HEADERS=true` behind your own reverse proxy, otherwise rate limits treat all visitors as one.
@@ -151,6 +233,7 @@ Records are *DNS only*, because Caddy on the node obtains the certificate. Check
 ### Known limits
 
 - **Domain sales are simulated.** `MockRegistrar` returns made-up availability.
+- **Tickets send no email or WhatsApp.** Both sides see new messages in the console only, and messages are text without attachments.
 - **No renewals.** `expires_at` is stored, but nothing bills or suspends a site when it passes.
 - **Storage is only enforced for databases.** Between two checks a database can pass its limit.
 - **Builds have no memory or CPU limit.** Git builds run on the node that serves clients.
@@ -158,6 +241,7 @@ Records are *DNS only*, because Caddy on the node obtains the certificate. Check
 - **Sizes cannot be changed** after ordering, and databases are not sold without a backend.
 - **No image uploads.** Photos in page templates are links to images hosted elsewhere.
 - **No backups** are taken, of databases either.
+- **No activity log** of what each admin changed, and admins cannot change their own password.
 - **No alerts.** Monitoring shows problems in the console but sends no messages.
 - **Disk use per site is not measured**, only per server.
 
@@ -186,6 +270,7 @@ internal/service        auth, orders, billing, routing, node setup, monitoring, 
 internal/handler        HTTP handlers and middleware
 internal/sitepage       page templates: checks, rendering, built-ins
 internal/orchestrator   SSHExecutor, MockExecutor
+internal/invoicepdf     PDF invoices
 internal/payment        iPaymu v2, mock gateway
 internal/dns            Cloudflare records of client subdomains
 internal/registrar      registrar interface, mock

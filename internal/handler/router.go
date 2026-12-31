@@ -19,16 +19,20 @@ import (
 const webhookPath = "/api/v1/webhooks/ipaymu"
 
 type API struct {
-	Config      *config.Config
-	Store       *repository.Store
-	Auth        *service.Auth
+	Config *config.Config
+	Store  *repository.Store
+	Auth   *service.Auth
+	// Google is nil when Google sign-in is not configured.
+	Google      *service.Google
 	Nodes       *service.Nodes
 	Deployments *service.Deployments
 	Billing     *service.Billing
 	Templates   *service.Templates
 	Vouchers    *service.Vouchers
+	Admins      *service.Admins
 	Monitoring  *service.Monitoring
 	Analytics   *service.Analytics
+	Tickets     *service.Tickets
 	Registrar   registrar.Registrar
 	// Mock is set only while the mock payment gateway is in use.
 	Mock *payment.MockGateway
@@ -88,6 +92,15 @@ func (a *API) Routes() (http.Handler, error) {
 			post(r, "/auth/login", a.login)
 		})
 		post(r, "/auth/logout", a.logout)
+		get(r, "/auth/providers", a.authProviders)
+		r.Group(func(r chi.Router) {
+			// One sign-in takes up to four of these.
+			r.Use(limit(60, time.Minute))
+			get(r, "/auth/google/start", a.googleStart)
+			get(r, "/auth/google/callback", a.googleCallback)
+			get(r, "/auth/google/pending", a.googlePending)
+			post(r, "/auth/google/register", a.googleRegister)
+		})
 
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireUser)
@@ -110,64 +123,107 @@ func (a *API) Routes() (http.Handler, error) {
 			r.Method(http.MethodPut, "/deployments/{id}/app", endpoint(a.updateApp))
 			post(r, "/deployments/{id}/redeploy", a.redeploy)
 			get(r, "/deployments/{id}/database", a.getDatabase)
+			r.Group(func(r chi.Router) {
+				// These cause DNS lookups.
+				r.Use(limit(30, time.Minute))
+				r.Method(http.MethodPut, "/deployments/{id}/domain", endpoint(a.setDomain))
+				r.Method(http.MethodDelete, "/deployments/{id}/domain", endpoint(a.removeDomain))
+				post(r, "/deployments/{id}/domain/check", a.checkDomainDNS)
+			})
 			get(r, "/invoices", a.listInvoices)
 			get(r, "/invoices/{id}", a.getInvoice)
+			get(r, "/invoices/{id}/pdf", a.downloadInvoice)
 			post(r, "/invoices/{id}/pay", a.payInvoice)
 			if a.Mock != nil {
 				post(r, "/dev/invoices/{id}/simulate-payment", a.simulatePayment)
 			}
 
-			r.Route("/admin", func(r chi.Router) {
-				r.Use(requireSuperadmin)
-				get(r, "/overview", a.adminOverview)
-				get(r, "/analytics", a.adminAnalytics)
+			get(r, "/tickets", a.listTickets)
+			get(r, "/tickets/summary", a.ticketSummary)
+			get(r, "/tickets/{id}", ticketAction(client, a.Tickets.Get))
+			post(r, "/tickets/{id}/close", ticketAction(client, a.Tickets.Close))
+			r.Group(func(r chi.Router) {
+				r.Use(limit(20, time.Minute))
+				post(r, "/tickets", a.createTicket)
+				post(r, "/tickets/{id}/messages", a.replyTicket(client))
+			})
 
-				get(r, "/customers", a.adminListCustomers)
-				get(r, "/customers/{id}", a.adminGetCustomer)
+			r.Route("/admin", func(admin chi.Router) {
+				// Routes on r are for superadmins only. To let a superadmin assign
+				// a route to admins, register it on the router of its feature.
+				r := admin.With(requireSuperadmin)
+				feature := func(name string) chi.Router { return admin.With(allow(name)) }
+				overview := feature(domain.FeatureOverview)
+				nodes := feature(domain.FeatureNodes)
+				monitoring := feature(domain.FeatureMonitoring)
+				deployments := feature(domain.FeatureDeployments)
+				orders := feature(domain.FeatureOrders)
+				customers := feature(domain.FeatureCustomers)
+				packages := feature(domain.FeaturePackages)
+				vouchers := feature(domain.FeatureVouchers)
+				templates := feature(domain.FeatureTemplates)
+				support := feature(domain.FeatureSupport)
 
-				get(r, "/nodes", a.adminListNodes)
-				post(r, "/nodes", a.adminCreateNode)
-				get(r, "/nodes/{id}", a.adminGetNode)
-				r.Method(http.MethodPut, "/nodes/{id}", endpoint(a.adminUpdateNode))
-				r.Method(http.MethodDelete, "/nodes/{id}", endpoint(a.adminDeleteNode))
-				post(r, "/nodes/{id}/test", a.adminTestNode)
-				post(r, "/nodes/{id}/setup", a.adminSetupNode)
-				get(r, "/nodes/{id}/logs", a.adminNodeLogs)
+				get(r, "/admins", a.adminListAdmins)
+				post(r, "/admins", a.adminCreateAdmin)
+				r.Method(http.MethodPut, "/admins/{id}", endpoint(a.adminUpdateAdmin))
+				r.Method(http.MethodDelete, "/admins/{id}", endpoint(a.adminDeleteAdmin))
 
-				get(r, "/monitoring/nodes", a.adminNodeMetrics)
-				get(r, "/monitoring/nodes/{id}", a.adminNodeSeries)
-				get(r, "/monitoring/sites", a.adminSiteUsage)
-				get(r, "/monitoring/sites/{id}", a.adminSiteSeries)
+				get(overview, "/overview", a.adminOverview)
+				get(overview, "/analytics", a.adminAnalytics)
 
-				get(r, "/deployments", a.adminListDeployments)
-				get(r, "/deployments/{id}", a.adminGetDeployment)
-				get(r, "/deployments/{id}/logs", a.adminDeploymentLogs)
-				r.Method(http.MethodPut, "/deployments/{id}/node", endpoint(a.adminAssignNode))
-				post(r, "/deployments/{id}/provision", a.adminProvision)
+				get(customers, "/customers", a.adminListCustomers)
+				get(customers, "/customers/{id}", a.adminGetCustomer)
+
+				get(admin.With(allow(domain.FeatureNodes, domain.FeatureMonitoring, domain.FeatureDeployments)), "/nodes", a.adminListNodes)
+				post(nodes, "/nodes", a.adminCreateNode)
+				get(nodes, "/nodes/{id}", a.adminGetNode)
+				nodes.Method(http.MethodPut, "/nodes/{id}", endpoint(a.adminUpdateNode))
+				nodes.Method(http.MethodDelete, "/nodes/{id}", endpoint(a.adminDeleteNode))
+				post(nodes, "/nodes/{id}/test", a.adminTestNode)
+				post(nodes, "/nodes/{id}/setup", a.adminSetupNode)
+				get(nodes, "/nodes/{id}/logs", a.adminNodeLogs)
+
+				get(monitoring, "/monitoring/nodes", a.adminNodeMetrics)
+				get(monitoring, "/monitoring/nodes/{id}", a.adminNodeSeries)
+				get(monitoring, "/monitoring/sites", a.adminSiteUsage)
+				get(monitoring, "/monitoring/sites/{id}", a.adminSiteSeries)
+
+				get(deployments, "/deployments", a.adminListDeployments)
+				get(admin.With(allow(domain.FeatureDeployments, domain.FeatureMonitoring)), "/deployments/{id}", a.adminGetDeployment)
+				get(deployments, "/deployments/{id}/logs", a.adminDeploymentLogs)
+				deployments.Method(http.MethodPut, "/deployments/{id}/node", endpoint(a.adminAssignNode))
+				post(deployments, "/deployments/{id}/provision", a.adminProvision)
 				for _, action := range []string{domain.ActionRestart, domain.ActionSuspend, domain.ActionUnsuspend} {
-					post(r, "/deployments/{id}/"+action, a.adminAction(action))
+					post(deployments, "/deployments/{id}/"+action, a.adminAction(action))
 				}
 
-				get(r, "/packages", a.adminListPackages)
-				post(r, "/packages", a.adminCreatePackage)
-				r.Method(http.MethodPut, "/packages/{id}", endpoint(a.adminUpdatePackage))
+				get(packages, "/packages", a.adminListPackages)
+				post(packages, "/packages", a.adminCreatePackage)
+				packages.Method(http.MethodPut, "/packages/{id}", endpoint(a.adminUpdatePackage))
 
-				get(r, "/templates", a.adminListTemplates)
-				post(r, "/templates", a.adminCreateTemplate)
-				post(r, "/templates/preview", a.adminPreviewTemplate)
-				get(r, "/templates/{id}", a.adminGetTemplate)
-				r.Method(http.MethodPut, "/templates/{id}", endpoint(a.adminUpdateTemplate))
-				r.Method(http.MethodDelete, "/templates/{id}", endpoint(a.adminDeleteTemplate))
+				get(templates, "/templates", a.adminListTemplates)
+				post(templates, "/templates", a.adminCreateTemplate)
+				post(templates, "/templates/preview", a.adminPreviewTemplate)
+				get(templates, "/templates/{id}", a.adminGetTemplate)
+				templates.Method(http.MethodPut, "/templates/{id}", endpoint(a.adminUpdateTemplate))
+				templates.Method(http.MethodDelete, "/templates/{id}", endpoint(a.adminDeleteTemplate))
 
-				get(r, "/vouchers", a.adminListVouchers)
-				post(r, "/vouchers", a.adminCreateVoucher)
-				get(r, "/vouchers/{id}", a.adminGetVoucher)
-				r.Method(http.MethodPut, "/vouchers/{id}", endpoint(a.adminUpdateVoucher))
-				r.Method(http.MethodDelete, "/vouchers/{id}", endpoint(a.adminDeleteVoucher))
+				get(vouchers, "/vouchers", a.adminListVouchers)
+				post(vouchers, "/vouchers", a.adminCreateVoucher)
+				get(vouchers, "/vouchers/{id}", a.adminGetVoucher)
+				vouchers.Method(http.MethodPut, "/vouchers/{id}", endpoint(a.adminUpdateVoucher))
+				vouchers.Method(http.MethodDelete, "/vouchers/{id}", endpoint(a.adminDeleteVoucher))
 
-				get(r, "/invoices", a.adminListInvoices)
-				post(r, "/invoices/{id}/mark-paid", a.adminMarkPaid)
-				post(r, "/invoices/{id}/cancel", a.adminCancelInvoice)
+				get(support, "/tickets", a.adminListTickets)
+				get(support, "/tickets/summary", a.adminTicketSummary)
+				get(support, "/tickets/{id}", ticketAction(staff, a.Tickets.Get))
+				post(support, "/tickets/{id}/messages", a.replyTicket(staff))
+				post(support, "/tickets/{id}/close", ticketAction(staff, a.Tickets.Close))
+
+				get(orders, "/invoices", a.adminListInvoices)
+				post(orders, "/invoices/{id}/mark-paid", a.adminMarkPaid)
+				post(orders, "/invoices/{id}/cancel", a.adminCancelInvoice)
 			})
 		})
 	})

@@ -110,13 +110,18 @@ func (b *Billing) newDeployment(ctx context.Context, userID, packageID int64, in
 		d.Subdomain = &name
 	}
 	if in.CustomDomain != "" {
-		name := strings.ToLower(strings.TrimSpace(in.CustomDomain))
-		// Our own zone is only reachable through the subdomain field, which
-		// enforces the reserved names.
-		if !domainPattern.MatchString(name) || name == b.SitesDomain || strings.HasSuffix(name, "."+b.SitesDomain) {
-			return nil, domain.E(domain.KindInvalid, "invalid_custom_domain", "custom_domain is not a valid domain name")
+		name, err := CleanDomain(in.CustomDomain, b.SitesDomain)
+		if err != nil {
+			return nil, err
 		}
 		d.CustomDomain = &name
+		if d.Subdomain == nil {
+			target, err := b.subdomainFor(ctx, name)
+			if err != nil {
+				return nil, err
+			}
+			d.Subdomain = &target
+		}
 	}
 	return d, nil
 }

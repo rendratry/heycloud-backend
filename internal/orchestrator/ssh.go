@@ -382,6 +382,15 @@ func (e SSHExecutor) Unsuspend(ctx context.Context, t Target, s Site, log LogFun
 	})
 }
 
+func (e SSHExecutor) Configure(ctx context.Context, t Target, s Site, suspended bool, log LogFunc) error {
+	return withNode(ctx, t, func(c *connection) error {
+		if err := c.uploadCaddy(ctx, s, suspended); err != nil {
+			return err
+		}
+		return c.script(ctx, output(log), "configure", id(s))
+	})
+}
+
 func (e SSHExecutor) Teardown(ctx context.Context, t Target, s Site, log LogFunc) error {
 	return withNode(ctx, t, func(c *connection) error {
 		return c.script(ctx, output(log), "teardown", id(s))

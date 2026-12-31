@@ -56,6 +56,7 @@ func (s *Store) InvoiceRowByID(ctx context.Context, id int64) (i InvoiceRow, err
 type InvoiceFilter struct {
 	UserID, DeploymentID, VoucherID int64
 	Status                          string
+	NewestPayment                   bool // instead of newest invoice
 	Limit, Offset                   int
 }
 
@@ -79,8 +80,12 @@ func (s *Store) InvoiceRows(ctx context.Context, f InvoiceFilter) ([]InvoiceRow,
 	if err := s.get(ctx, &total, `SELECT COUNT(*) FROM invoices i`+where, args...); err != nil {
 		return nil, 0, err
 	}
+	order := ` ORDER BY i.id DESC`
+	if f.NewestPayment {
+		order = ` ORDER BY i.paid_at DESC, i.id DESC`
+	}
 	out := []InvoiceRow{}
-	err := s.list(ctx, &out, invoiceRows+where+` ORDER BY i.id DESC LIMIT ? OFFSET ?`, append(args, f.Limit, f.Offset)...)
+	err := s.list(ctx, &out, invoiceRows+where+order+` LIMIT ? OFFSET ?`, append(args, f.Limit, f.Offset)...)
 	return out, total, err
 }
 

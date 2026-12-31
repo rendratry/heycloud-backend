@@ -14,6 +14,8 @@ type Role string
 const (
 	RoleClient     Role = "client"
 	RoleSuperadmin Role = "superadmin"
+	// RoleAdmin is staff limited to the features in User.Permissions.
+	RoleAdmin Role = "admin"
 )
 
 type User struct {
@@ -23,8 +25,12 @@ type User struct {
 	Phone        string `db:"phone" json:"phone"`
 	PasswordHash string `db:"password_hash" json:"-"`
 	Role         Role   `db:"role" json:"role"`
-	CreatedAt    int64  `db:"created_at" json:"created_at"`
-	UpdatedAt    int64  `db:"updated_at" json:"updated_at"`
+	// Permissions only matter for admins, see Can.
+	Permissions StringList `db:"permissions" json:"permissions"`
+	// IsActive is false for accounts that may not sign in.
+	IsActive  bool  `db:"is_active" json:"is_active"`
+	CreatedAt int64 `db:"created_at" json:"created_at"`
+	UpdatedAt int64 `db:"updated_at" json:"updated_at"`
 }
 
 const (
@@ -178,28 +184,40 @@ const (
 )
 
 type Deployment struct {
-	ID             int64            `db:"id"`
-	UserID         int64            `db:"user_id"`
-	PackageID      int64            `db:"package_id"`
-	InvoiceID      *int64           `db:"invoice_id"` // the order that pays for it
-	NodeID         *int64           `db:"vps_node_id"`
-	PreviousNodeID *int64           `db:"previous_node_id"`
-	SiteName       string           `db:"site_name"`
-	Subdomain      *string          `db:"subdomain"`
-	CustomDomain   *string          `db:"custom_domain"`
-	TemplateType   string           `db:"template_type"`
-	TemplateID     *int64           `db:"template_id"` // set for TemplatePage
-	Content        Content          `db:"content"`
-	RepoOrImage    string           `db:"repo_or_image"`
-	ContainerPort  int              `db:"container_port"`
-	EncryptedEnv   *string          `db:"encrypted_env"`
-	Status         DeploymentStatus `db:"status"`
-	SSLStatus      string           `db:"ssl_status"`
-	DeployedAt     *int64           `db:"deployed_at"`
-	ExpiresAt      *int64           `db:"expires_at"`
-	CreatedAt      int64            `db:"created_at"`
-	UpdatedAt      int64            `db:"updated_at"`
+	ID             int64   `db:"id"`
+	UserID         int64   `db:"user_id"`
+	PackageID      int64   `db:"package_id"`
+	InvoiceID      *int64  `db:"invoice_id"` // the order that pays for it
+	NodeID         *int64  `db:"vps_node_id"`
+	PreviousNodeID *int64  `db:"previous_node_id"`
+	SiteName       string  `db:"site_name"`
+	Subdomain      *string `db:"subdomain"`
+	CustomDomain   *string `db:"custom_domain"` // only next to a Subdomain
+	DomainState    string  `db:"domain_state"`
+	DomainCheckAt  *int64  `db:"domain_checked_at"`
+	// HostsStale means the node still serves the previous hostnames.
+	HostsStale    bool             `db:"hosts_stale"`
+	TemplateType  string           `db:"template_type"`
+	TemplateID    *int64           `db:"template_id"` // set for TemplatePage
+	Content       Content          `db:"content"`
+	RepoOrImage   string           `db:"repo_or_image"`
+	ContainerPort int              `db:"container_port"`
+	EncryptedEnv  *string          `db:"encrypted_env"`
+	Status        DeploymentStatus `db:"status"`
+	SSLStatus     string           `db:"ssl_status"`
+	DeployedAt    *int64           `db:"deployed_at"`
+	ExpiresAt     *int64           `db:"expires_at"`
+	CreatedAt     int64            `db:"created_at"`
+	UpdatedAt     int64            `db:"updated_at"`
 }
+
+// Where the DNS of a custom domain leads. Only a connected one is served.
+const (
+	DomainUnchecked = "unchecked"
+	DomainMissing   = "missing"
+	DomainElsewhere = "elsewhere"
+	DomainConnected = "connected"
+)
 
 // IsApp tells a client's own application from a website.
 func (d Deployment) IsApp() bool {

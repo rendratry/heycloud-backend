@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 
 type App struct {
 	Handler     http.Handler
+	Google      *service.Google
 	Billing     *service.Billing
 	Nodes       *service.Nodes
 	Monitoring  *service.Monitoring
@@ -64,13 +66,23 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	monitoring := &service.Monitoring{Store: store, Nodes: nodes, Monitor: executor, SitesDomain: cfg.SitesDomain}
 	deployments := &service.Deployments{Store: store, Nodes: nodes, Executor: executor, DNS: records,
 		SitesDomain: cfg.SitesDomain, Workers: cfg.DeployWorkers, SSLAttempts: 6, SSLWait: 5 * time.Second}
+	if live {
+		// Not the resolver of the C library, which hides the CNAME of a name.
+		deployments.Resolver = &net.Resolver{PreferGo: true}
+	}
 	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
 
-	api := &handler.API{Config: cfg, Store: store, Auth: auth, Nodes: nodes, Deployments: deployments, Billing: billing,
+	var google *service.Google
+	if cfg.GoogleClientID != "" {
+		google = service.NewGoogle(auth, cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
+	}
+
+	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Nodes: nodes, Deployments: deployments, Billing: billing,
 		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring,
-		Analytics: &service.Analytics{Store: store}, Registrar: domains, Mock: mock}
+		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store},
+		Registrar: domains, Mock: mock}
 	routes, err := api.Routes()
-	return &App{Handler: routes, Billing: billing, Nodes: nodes, Monitoring: monitoring, Deployments: deployments}, err
+	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Deployments: deployments}, err
 }
 
 // Start runs the background work until ctx is cancelled.

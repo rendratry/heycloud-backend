@@ -27,6 +27,9 @@ const (
 	databaseRecheck = 5 * time.Minute
 )
 
+// actionDomain only exists in the job queue; its logs are health checks.
+const actionDomain = "domain"
+
 type job struct {
 	id     int64
 	action string
@@ -40,7 +43,9 @@ type Deployments struct {
 	Nodes    *Nodes
 	Executor orchestrator.NodeExecutor
 	// DNS is nil when records are made by hand.
-	DNS         *dns.Cloudflare
+	DNS *dns.Cloudflare
+	// Resolver is nil when custom domains are simulated: they connect at once.
+	Resolver    Resolver
 	SitesDomain string
 	Workers     int
 	// SSLAttempts and SSLWait bound the certificate check after provisioning.
@@ -80,6 +85,7 @@ func (s *Deployments) Start(ctx context.Context) error {
 	s.wg.Go(func() { every(ctx, pickupInterval, s.pickUpQueued) })
 	s.wg.Go(func() { every(ctx, sslRecheck, s.recheckSSL) })
 	s.wg.Go(func() { every(ctx, databaseRecheck, s.CheckDatabases) })
+	s.wg.Go(func() { every(ctx, domainRecheck, s.SyncDomains) })
 	if s.DNS != nil {
 		s.wg.Go(func() { every(ctx, dnsRecheck, s.SyncDNS) })
 	}
@@ -205,6 +211,12 @@ func (s *Deployments) SaveContent(ctx context.Context, d domain.Deployment, in d
 }
 
 func (s *Deployments) process(ctx context.Context, j job) {
+	if j.action == actionDomain {
+		if err := s.syncDomain(ctx, j.id); err != nil && ctx.Err() == nil {
+			slog.Error("cannot update the custom domain", "deployment_id", j.id, "error", err)
+		}
+		return
+	}
 	value, _ := s.locks.LoadOrStore(j.id, &sync.Mutex{})
 	mu := value.(*sync.Mutex)
 	mu.Lock()
@@ -368,14 +380,21 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 	if ssl == domain.SSLActive {
 		log(domain.LevelInfo, "Sertifikat SSL aktif", true)
 	} else {
-		log(domain.LevelWarn, "Sertifikat SSL menunggu DNS domain mengarah ke server", true)
+		log(domain.LevelWarn, "Sertifikat SSL masih diproses", true)
 	}
 	if err := s.Store.MarkDeployed(ctx, id, ssl); err != nil {
 		return d.NodeID, err
 	}
+	if err := s.Store.HostsPublished(ctx, d); err != nil {
+		slog.Error("cannot save the published hostnames", "deployment_id", id, "error", err)
+	}
 	log(domain.LevelInfo, noun(d)+" aktif", true)
 	if d.PreviousNodeID != nil {
 		s.leavePreviousNode(ctx, d, site)
+		s.recheckMovedDomain(ctx, d)
+	}
+	if d.CustomDomain != nil {
+		s.wakeDomain(id)
 	}
 	return d.NodeID, nil
 }
@@ -444,9 +463,6 @@ func (s *Deployments) leavePreviousNode(ctx context.Context, d domain.Deployment
 		return
 	}
 	log(domain.LevelInfo, "migration finished", false)
-	if d.CustomDomain != nil {
-		log(domain.LevelWarn, noun(d)+" pindah server. Perbarui A record domain Anda ke alamat IP baru.", true)
-	}
 }
 
 func (s *Deployments) act(parent context.Context, j job) {
@@ -538,10 +554,12 @@ func noun(d domain.Deployment) string {
 	return "Website"
 }
 
-// Hosts lists the site's hostnames, the preferred one first.
+// Hosts lists the hostnames to serve, the preferred one first. Asking for a
+// certificate before DNS is right would make Caddy wait longer and longer
+// between attempts, so a custom domain only counts once it is connected.
 func Hosts(d domain.Deployment, sitesDomain string) []string {
 	hosts := []string{}
-	if d.CustomDomain != nil {
+	if d.CustomDomain != nil && d.DomainState == domain.DomainConnected {
 		hosts = append(hosts, *d.CustomDomain)
 	}
 	if d.Subdomain != nil {

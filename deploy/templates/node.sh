@@ -353,6 +353,7 @@ case $CMD in
     compose restart --no-deps web
     wait_ready "$3"
     ;;
+  configure) activate_config ;; # <id>
   suspend)
     activate_config
     compose stop

@@ -11,7 +11,11 @@ info:
 
     Authentication is an HttpOnly cookie, so send every request with credentials: ''include''. The cookie belongs
     to the API host only: frontend servers and middleware on heycloud.id never see it, so guard pages by calling
-    /api/v1/auth/me from the browser. Unknown request fields are rejected.'
+    /api/v1/auth/me from the browser. Unknown request fields are rejected.
+
+
+    Everything below /api/v1/admin is open to superadmins. An admin only reaches the operations whose x-features
+    name one of their permissions, and gets 403 elsewhere. Operations without x-features are for superadmins only.'
 servers:
 - url: http://localhost:8080
   description: Local
@@ -24,10 +28,12 @@ tags:
 - name: Catalogue
 - name: Client
 - name: Admin
+- name: Admin accounts
 - name: Admin nodes
 - name: Admin monitoring
 - name: Admin deployments
 - name: Admin billing
+- name: Admin support
 - name: System
 paths:
   /healthz:
@@ -94,7 +100,7 @@ paths:
       - Auth
       summary: Sign in
       operationId: postApiV1AuthLogin
-      description: 'Sets the session cookie. Errors: invalid_credentials.'
+      description: 'Sets the session cookie. Errors: invalid_credentials, account_disabled (403).'
       requestBody:
         required: true
         content:
@@ -129,6 +135,149 @@ paths:
       responses:
         '204':
           description: OK
+      security: []
+  /api/v1/auth/providers:
+    get:
+      tags:
+      - Auth
+      summary: Which other sign-in methods are configured
+      operationId: getApiV1AuthProviders
+      description: 'Hide the Google button while google is false.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      google:
+                        type: boolean
+                    required:
+                    - google
+                required:
+                - data
+      security: []
+  /api/v1/auth/google/start:
+    get:
+      tags:
+      - Auth
+      summary: Send the browser to Google
+      operationId: getApiV1AuthGoogleStart
+      description: 'Open as a page, not with fetch. next is handed back to the website at the end. 404 when Google sign-in is not configured.'
+      parameters:
+      - name: next
+        in: query
+        schema:
+          type: string
+      responses:
+        '303':
+          description: Redirect
+        '404':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/google/callback:
+    get:
+      tags:
+      - Auth
+      summary: Return address for Google
+      operationId: getApiV1AuthGoogleCallback
+      description: 'Called by the browser on the way back from Google. Redirects to the website with next and an outcome in google. /login without google: signed in. /register?google=new: ask for name and phone, then POST /auth/google/register. /login?google=link: the email has an account, and signing in with its password in the next 10 minutes links the two. /login?google=staff, disabled, cancelled or failed: not signed in.'
+      parameters:
+      - name: code
+        in: query
+        schema:
+          type: string
+      - name: state
+        in: query
+        schema:
+          type: string
+      - name: error
+        in: query
+        schema:
+          type: string
+      responses:
+        '303':
+          description: Redirect
+        '404':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/google/pending:
+    get:
+      tags:
+      - Auth
+      summary: The Google account waiting to be registered or linked
+      operationId: getApiV1AuthGooglePending
+      description: 'Errors: google_expired (401).'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      email:
+                        type: string
+                    required:
+                    - name
+                    - email
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/google/register:
+    post:
+      tags:
+      - Auth
+      summary: Create a client account for the pending Google account and sign in
+      operationId: postApiV1AuthGoogleRegister
+      description: 'Sets the session cookie. The email comes from Google. Errors: google_expired (401), email_taken, invalid_phone.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoogleRegisterInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
       security: []
   /api/v1/auth/me:
     get:
@@ -710,6 +859,125 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/domain:
+    put:
+      tags:
+      - Client
+      summary: Add or replace the custom domain
+      operationId: putApiV1DeploymentsByidDomain
+      description: >-
+        While status is pending_payment, active or failed. The site keeps running on its subdomain. Errors: invalid_custom_domain,
+        invalid_state, and domain_taken when another deployment has the domain. A CNAME from the domain to this
+        deployment's subdomain proves ownership and takes the domain over.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                custom_domain:
+                  type: string
+                  maxLength: 253
+                  examples:
+                  - www.tokobudi.com
+              required:
+              - custom_domain
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Deployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Client
+      summary: Remove the custom domain
+      operationId: deleteApiV1DeploymentsByidDomain
+      description: >-
+        In the same states as PUT.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Deployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/domain/check:
+    post:
+      tags:
+      - Client
+      summary: Check the DNS of the custom domain now
+      operationId: postApiV1DeploymentsByidDomainCheck
+      description: >-
+        While status is active. The API also checks by itself, every minute at first and every hour for domains that wait
+        long. Read the outcome from domain.state. Errors: invalid_state, dns_unavailable.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Deployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/database:
     get:
       tags:
@@ -785,7 +1053,7 @@ paths:
     get:
       tags:
       - Client
-      summary: My invoices, newest first
+      summary: My invoices
       operationId: getApiV1Invoices
       parameters:
       - name: status
@@ -802,6 +1070,14 @@ paths:
         schema:
           type: integer
           format: int64
+      - name: sort
+        in: query
+        description: paid_at lists the newest payment first, for a payment history together with status=paid. The
+          default is the newest invoice first.
+        schema:
+          type: string
+          enum:
+          - paid_at
       - name: page
         in: query
         schema:
@@ -861,6 +1137,33 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /api/v1/invoices/{id}/pdf:
+    get:
+      tags:
+      - Client
+      summary: Download one invoice as PDF
+      operationId: getApiV1InvoicesByidPdf
+      description: Works for every status, which the document shows. In Indonesian, with dates in WIB. The seller's
+        details come from the INVOICE_SELLER_* variables.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: The invoice, as Invoice-{invoice_number}.pdf
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /api/v1/invoices/{id}/pay:
     post:
       tags:
@@ -896,6 +1199,205 @@ paths:
         '409':
           $ref: '#/components/responses/Error'
         '502':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets:
+    get:
+      tags:
+      - Client
+      summary: Own support tickets, latest message first
+      operationId: getApiV1Tickets
+      parameters:
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/TicketStatus'
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Ticket'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Open a support ticket
+      operationId: postApiV1Tickets
+      description: >-
+        deployment_id must be a service of this client. Errors: too_many_open_tickets (10 that are not closed), message_required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets/summary:
+    get:
+      tags:
+      - Client
+      summary: Number of tickets with an unread answer
+      operationId: getApiV1TicketsSummary
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketSummary'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets/{id}:
+    get:
+      tags:
+      - Client
+      summary: Read a ticket with its messages
+      operationId: getApiV1TicketsByid
+      description: >-
+        Marks the ticket as read. is_client_unread is still true in that one response.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets/{id}/messages:
+    post:
+      tags:
+      - Client
+      summary: Add a message
+      operationId: postApiV1TicketsByidMessages
+      description: >-
+        The ticket becomes open, also when it was closed.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketReply'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/tickets/{id}/close:
+    post:
+      tags:
+      - Client
+      summary: Close a ticket
+      operationId: postApiV1TicketsByidClose
+      description: >-
+        A later message from either side opens it again.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
           $ref: '#/components/responses/Error'
   /api/v1/dev/invoices/{id}/simulate-payment:
     post:
@@ -981,8 +1483,132 @@ paths:
           $ref: '#/components/responses/Error'
         '502':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/admins:
+    get:
+      tags:
+      - Admin accounts
+      summary: All admins, newest first
+      operationId: getApiV1AdminAdmins
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Admin accounts
+      summary: Create an admin
+      operationId: postApiV1AdminAdmins
+      description: 'Errors: email_taken, password_required, invalid_password, invalid_permission.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/admins/{id}:
+    put:
+      tags:
+      - Admin accounts
+      summary: Replace an admin
+      operationId: putApiV1AdminAdminsId
+      description: 'Applies to the next request of the admin. Errors: email_taken, invalid_password, invalid_permission.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Admin accounts
+      summary: Delete an admin
+      operationId: deleteApiV1AdminAdminsId
+      description: 'Errors: admin_in_use.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/overview:
     get:
+      x-features:
+      - overview
       tags:
       - Admin
       summary: Counts for the console home
@@ -1005,6 +1631,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/analytics:
     get:
+      x-features:
+      - overview
       tags:
       - Admin
       summary: Revenue, orders and customers over time
@@ -1038,6 +1666,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/customers:
     get:
+      x-features:
+      - customers
       tags:
       - Admin
       summary: Client accounts with their services and payments
@@ -1094,6 +1724,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/customers/{id}:
     get:
+      x-features:
+      - customers
       tags:
       - Admin
       summary: One client account
@@ -1125,6 +1757,10 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/nodes:
     get:
+      x-features:
+      - nodes
+      - monitoring
+      - deployments
       tags:
       - Admin nodes
       summary: All nodes
@@ -1148,6 +1784,8 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
     post:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: Add a node
@@ -1181,6 +1819,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/nodes/{id}:
     get:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: One node
@@ -1211,6 +1851,8 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
     put:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: Replace a node's settings
@@ -1251,6 +1893,8 @@ paths:
         '422':
           $ref: '#/components/responses/Error'
     delete:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: Delete an unused node
@@ -1276,6 +1920,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/nodes/{id}/test:
     post:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: Test connection and sync specs
@@ -1308,6 +1954,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/nodes/{id}/setup:
     post:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: Set a node up again in the background, to repair or update it
@@ -1339,6 +1987,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/nodes/{id}/logs:
     get:
+      x-features:
+      - nodes
       tags:
       - Admin nodes
       summary: Setup log, oldest first, at most 500 entries
@@ -1373,6 +2023,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/monitoring/nodes:
     get:
+      x-features:
+      - monitoring
       tags:
       - Admin monitoring
       summary: Latest state of every node, measured each 30 seconds
@@ -1395,6 +2047,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/monitoring/nodes/{id}:
     get:
+      x-features:
+      - monitoring
       tags:
       - Admin monitoring
       summary: History of one node
@@ -1440,6 +2094,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/monitoring/sites:
     get:
+      x-features:
+      - monitoring
       tags:
       - Admin monitoring
       summary: Traffic and load of every deployed service over a period
@@ -1478,6 +2134,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/monitoring/sites/{id}:
     get:
+      x-features:
+      - monitoring
       tags:
       - Admin monitoring
       summary: History of one deployment on its current node
@@ -1523,6 +2181,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments:
     get:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: All websites
@@ -1589,6 +2249,9 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}:
     get:
+      x-features:
+      - deployments
+      - monitoring
       tags:
       - Admin deployments
       summary: One website
@@ -1620,6 +2283,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/logs:
     get:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: Full log with command output
@@ -1660,6 +2325,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/node:
     put:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: Choose the node, or migrate
@@ -1709,6 +2376,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/provision:
     post:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: Retry a failed site or redeploy an active one
@@ -1742,6 +2411,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/restart:
     post:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: Restart an active site
@@ -1779,6 +2450,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/suspend:
     post:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: Suspend an active site
@@ -1816,6 +2489,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/unsuspend:
     post:
+      x-features:
+      - deployments
       tags:
       - Admin deployments
       summary: Bring a suspended site back
@@ -1853,6 +2528,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/packages:
     get:
+      x-features:
+      - packages
       tags:
       - Admin billing
       summary: All packages, including inactive ones
@@ -1876,6 +2553,8 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
     post:
+      x-features:
+      - packages
       tags:
       - Admin billing
       summary: Add a package
@@ -1909,6 +2588,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/packages/{id}:
     put:
+      x-features:
+      - packages
       tags:
       - Admin billing
       summary: Replace a package
@@ -1951,6 +2632,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/templates:
     get:
+      x-features:
+      - templates
       tags:
       - Admin billing
       summary: List all templates, without their HTML
@@ -1974,6 +2657,8 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
     post:
+      x-features:
+      - templates
       tags:
       - Admin billing
       summary: Add a template
@@ -2006,6 +2691,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/templates/preview:
     post:
+      x-features:
+      - templates
       tags:
       - Admin billing
       summary: Render an unsaved template with its sample
@@ -2041,6 +2728,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/templates/{id}:
     get:
+      x-features:
+      - templates
       tags:
       - Admin billing
       summary: Read a template with its HTML
@@ -2071,6 +2760,8 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
     put:
+      x-features:
+      - templates
       tags:
       - Admin billing
       summary: Replace a template
@@ -2111,6 +2802,8 @@ paths:
         '422':
           $ref: '#/components/responses/Error'
     delete:
+      x-features:
+      - templates
       tags:
       - Admin billing
       summary: Delete an unused template
@@ -2137,6 +2830,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/vouchers:
     get:
+      x-features:
+      - vouchers
       tags:
       - Admin billing
       summary: Vouchers with their usage, newest first
@@ -2184,6 +2879,8 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
     post:
+      x-features:
+      - vouchers
       tags:
       - Admin billing
       summary: Create a voucher
@@ -2218,6 +2915,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/vouchers/{id}:
     get:
+      x-features:
+      - vouchers
       tags:
       - Admin billing
       summary: Read a voucher
@@ -2248,6 +2947,8 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
     put:
+      x-features:
+      - vouchers
       tags:
       - Admin billing
       summary: Replace a voucher
@@ -2290,6 +2991,8 @@ paths:
         '422':
           $ref: '#/components/responses/Error'
     delete:
+      x-features:
+      - vouchers
       tags:
       - Admin billing
       summary: Delete an unused voucher
@@ -2314,8 +3017,195 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets:
+    get:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Tickets of all clients, longest waiting first
+      operationId: getApiV1AdminTickets
+      parameters:
+      - name: status
+        in: query
+        schema:
+          $ref: '#/components/schemas/TicketStatus'
+      - name: q
+        in: query
+        description: Part of the subject, client name, client email or service name, or a ticket number like "#12".
+        schema:
+          type: string
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Ticket'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets/summary:
+    get:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Number of tickets waiting for an answer
+      operationId: getApiV1AdminTicketsSummary
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketSummary'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets/{id}:
+    get:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Read a ticket with its messages
+      operationId: getApiV1AdminTicketsByid
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets/{id}/messages:
+    post:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Answer a client
+      operationId: postApiV1AdminTicketsByidMessages
+      description: >-
+        The ticket becomes answered.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketReply'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/tickets/{id}/close:
+    post:
+      x-features:
+      - support
+      tags:
+      - Admin support
+      summary: Close a ticket
+      operationId: postApiV1AdminTicketsByidClose
+      description: >-
+        A later message from either side opens it again.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TicketDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/invoices:
     get:
+      x-features:
+      - orders
       tags:
       - Admin billing
       summary: All invoices
@@ -2345,6 +3235,14 @@ paths:
         schema:
           type: integer
           format: int64
+      - name: sort
+        in: query
+        description: paid_at lists the newest payment first, for a payment history together with status=paid. The
+          default is the newest invoice first.
+        schema:
+          type: string
+          enum:
+          - paid_at
       - name: page
         in: query
         schema:
@@ -2379,6 +3277,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/invoices/{id}/mark-paid:
     post:
+      x-features:
+      - orders
       tags:
       - Admin billing
       summary: Confirm a payment by hand and deploy
@@ -2427,6 +3327,8 @@ paths:
           $ref: '#/components/responses/Error'
   /api/v1/admin/invoices/{id}/cancel:
     post:
+      x-features:
+      - orders
       tags:
       - Admin billing
       summary: Cancel an unpaid order and free its hostname
@@ -2717,7 +3619,16 @@ components:
           type: string
           enum:
           - client
+          - admin
           - superadmin
+        permissions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Feature'
+          description: What an admin may use. Ignored for other roles.
+        is_active:
+          type: boolean
+          description: Deactivated accounts cannot sign in.
         created_at:
           type: integer
           format: int64
@@ -2732,8 +3643,51 @@ components:
       - email
       - phone
       - role
+      - permissions
+      - is_active
       - created_at
       - updated_at
+    Feature:
+      type: string
+      enum:
+      - overview
+      - nodes
+      - monitoring
+      - deployments
+      - orders
+      - customers
+      - packages
+      - vouchers
+      - templates
+      - support
+    AdminInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 12
+          maxLength: 72
+          description: Required for a new admin. Leave out to keep the current one. A new password ends open sessions.
+        permissions:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Feature'
+        is_active:
+          type: boolean
+      required:
+      - name
+      - email
+      - permissions
+      - is_active
     RegisterInput:
       type: object
       properties:
@@ -2756,6 +3710,19 @@ components:
       - email
       - phone
       - password
+    GoogleRegisterInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        phone:
+          type: string
+          description: 'Indonesian mobile number: 08…, 628… or +628…'
+      required:
+      - name
+      - phone
     LoginInput:
       type: object
       properties:
@@ -3111,7 +4078,9 @@ components:
           maxLength: 253
       required:
       - site_name
-      description: At least one of subdomain and custom_domain is required.
+      description: >-
+        At least one of subdomain and custom_domain is required. Without a subdomain the site gets one made from the
+        custom domain, because that is what the CNAME points to.
     AppSource:
       type: object
       properties:
@@ -3285,20 +4254,55 @@ components:
             - url
         required:
         - login
+    CustomDomain:
+      type: object
+      properties:
+        name:
+          type: string
+        state:
+          type: string
+          enum:
+          - unchecked
+          - missing
+          - elsewhere
+          - connected
+          description: >-
+            missing means the name does not resolve, elsewhere that it leads to something other than this deployment.
+            Only a connected domain is served and gets a certificate.
+        is_apex:
+          type: boolean
+          description: A bare domain such as toko.co.id, where most DNS providers do not allow a CNAME.
+        checked_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - name
+      - state
+      - is_apex
+      - checked_at
     DNSRecord:
       type: object
       properties:
         type:
           type: string
           enum:
+          - CNAME
           - A
           - AAAA
+        host:
+          type: string
+          description: The name relative to the registered domain, such as www, or @ for the domain itself.
         name:
           type: string
+          description: The full name.
         value:
           type: string
       required:
       - type
+      - host
       - name
       - value
     Deployment:
@@ -3369,7 +4373,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DNSRecord'
-          description: Records the client must create for a custom domain. Empty until a node is assigned.
+          description: >-
+            Records that connect the custom domain. Any one of them is enough. The CNAME is always there. A bare domain
+            also gets an A or AAAA record once a node is assigned, for DNS providers without CNAME on the bare domain.
+        domain:
+          description: State of custom_domain. Null without one.
+          anyOf:
+          - $ref: '#/components/schemas/CustomDomain'
+          - type: 'null'
         database:
           description: Backends only. Null without one.
           anyOf:
@@ -3410,6 +4421,7 @@ components:
       - status
       - ssl_status
       - live_url
+      - domain
       - dns_records
       - database
       - deployed_at
@@ -3634,6 +4646,159 @@ components:
         - user_email
         - site_name
         - deployment_status
+    TicketStatus:
+      type: string
+      description: open waits for staff, answered waits for the client.
+      enum:
+      - open
+      - answered
+      - closed
+    TicketInput:
+      type: object
+      properties:
+        subject:
+          type: string
+          maxLength: 150
+        category:
+          type: string
+          enum:
+          - technical
+          - billing
+          - other
+        deployment_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The service the ticket is about.
+        message:
+          type: string
+          maxLength: 5000
+      required:
+      - subject
+      - category
+      - message
+    TicketReply:
+      type: object
+      properties:
+        message:
+          type: string
+          maxLength: 5000
+      required:
+      - message
+    TicketSummary:
+      type: object
+      properties:
+        count:
+          type: integer
+      required:
+      - count
+    Ticket:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        user_id:
+          type: integer
+          format: int64
+        user_name:
+          type: string
+        user_email:
+          type: string
+        user_phone:
+          type: string
+        deployment_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        site_name:
+          type:
+          - string
+          - 'null'
+        subject:
+          type: string
+        category:
+          type: string
+          enum:
+          - technical
+          - billing
+          - other
+        status:
+          $ref: '#/components/schemas/TicketStatus'
+        waiting_since:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC) of the first message without an answer. Only set while open.
+        is_client_unread:
+          type: boolean
+          description: Staff has answered and the client has not looked yet.
+        last_message_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        updated_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - user_id
+      - user_name
+      - user_email
+      - user_phone
+      - deployment_id
+      - site_name
+      - subject
+      - category
+      - status
+      - waiting_since
+      - is_client_unread
+      - last_message_at
+      - created_at
+      - updated_at
+    TicketMessage:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        is_staff:
+          type: boolean
+        author_name:
+          type: string
+          description: Empty for staff messages when a client reads them.
+        body:
+          type: string
+          description: Plain text with line breaks. Never render it as HTML.
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - is_staff
+      - author_name
+      - body
+      - created_at
+    TicketDetail:
+      allOf:
+      - $ref: '#/components/schemas/Ticket'
+      - type: object
+        properties:
+          messages:
+            type: array
+            items:
+              $ref: '#/components/schemas/TicketMessage'
+        required:
+        - messages
     VoucherStatus:
       type: string
       description: >-
