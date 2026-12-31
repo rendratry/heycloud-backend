@@ -27,6 +27,7 @@ tags:
 - name: Auth
 - name: Catalogue
 - name: Client
+- name: Account
 - name: Admin
 - name: Admin accounts
 - name: Admin nodes
@@ -654,6 +655,432 @@ paths:
                 required:
                 - data
         '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/email/confirm:
+    post:
+      tags:
+      - Auth
+      summary: Switch to a new email address
+      operationId: postApiV1AuthEmailConfirm
+      description: >-
+        Uses the token of the emailed link once and ends every session. Errors: email_link_invalid (401), email_taken.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmEmailInput'
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/avatars/{key}:
+    get:
+      tags:
+      - Auth
+      summary: A profile photo, 256 by 256 pixels
+      operationId: getApiV1AvatarsKey
+      description: >-
+        The key is avatar_key of a user. It changes with every new photo.
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/account:
+    get:
+      tags:
+      - Account
+      summary: Everything on the settings page
+      operationId: getApiV1Account
+      description: >-
+        Clients only, like every operation below /account.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/profile:
+    put:
+      tags:
+      - Account
+      summary: Change the name and WhatsApp number
+      operationId: putApiV1AccountProfile
+      description: >-
+        A new number publishes the client's active landing pages again. Errors: invalid_name, invalid_phone.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/avatar:
+    put:
+      tags:
+      - Account
+      summary: Replace the profile photo
+      operationId: putApiV1AccountAvatar
+      description: >-
+        Takes the image as the body, at most 5 MB and 4 megapixels, and keeps the middle as a new JPEG. Errors: invalid_avatar, avatar_too_large, upload_interrupted.
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Account
+      summary: Remove the profile photo
+      operationId: deleteApiV1AccountAvatar
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/billing:
+    put:
+      tags:
+      - Account
+      summary: Change what invoices say about the client
+      operationId: putApiV1AccountBilling
+      description: >-
+        Applies to invoices that are not paid yet. Errors: invalid_tax_id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillingInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/emails:
+    put:
+      tags:
+      - Account
+      summary: Choose which optional emails to get
+      operationId: putApiV1AccountEmails
+      description: >-
+        Invoices, overdue notices and security messages are always sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailChoicesInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/email:
+    post:
+      tags:
+      - Account
+      summary: Ask for another email address
+      operationId: postApiV1AccountEmail
+      description: >-
+        Sends a link to the new address. Nothing changes until it is used. Errors: wrong_password, same_email, email_taken, no_password, email_change_too_soon, email_unavailable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeEmailInput'
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/password:
+    put:
+      tags:
+      - Account
+      summary: Change the password
+      operationId: putApiV1AccountPassword
+      description: >-
+        Ends every other session. A client without a password gets one through /auth/password/forgot. Errors: wrong_password, no_password.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordInput'
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/sessions/end-others:
+    post:
+      tags:
+      - Account
+      summary: Sign out everywhere else
+      operationId: postApiV1AccountSessionsEndOthers
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/google:
+    post:
+      tags:
+      - Account
+      summary: Connect the pending Google account
+      operationId: postApiV1AccountGoogle
+      description: >-
+        First send the browser to /auth/google/start?connect=1. It comes back to /dashboard/settings with ?google=connect, cancelled or failed. Errors: google_expired (409), google_taken, wrong_password, no_password.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/google/disconnect:
+    post:
+      tags:
+      - Account
+      summary: Stop signing in with Google
+      operationId: postApiV1AccountGoogleDisconnect
+      description: >-
+        Errors: wrong_password, no_password.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/export:
+    get:
+      tags:
+      - Account
+      summary: A copy of the client's data
+      operationId: getApiV1AccountExport
+      description: >-
+        Account, services, invoices and tickets as a JSON file. Without secrets and without the content of databases.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/delete:
+    post:
+      tags:
+      - Account
+      summary: Delete the account
+      operationId: postApiV1AccountDelete
+      description: >-
+        Refused with account_in_use while there are services or unpaid invoices. Orders and invoices are kept, everything else about the client is erased. Errors: wrong_password, no_password.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordInput'
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
           $ref: '#/components/responses/Error'
   /api/v1/packages:
     get:
@@ -5313,6 +5740,129 @@ components:
       - page
       - per_page
       - total
+    BillingProfile:
+      type: object
+      properties:
+        company:
+          type: string
+          maxLength: 120
+        address:
+          type: string
+          maxLength: 300
+        tax_id:
+          type: string
+          description: NPWP or NIK, 15 or 16 digits, or empty.
+      required:
+      - company
+      - address
+      - tax_id
+    Account:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        has_password:
+          type: boolean
+          description: False for clients who only ever used Google.
+        google_linked:
+          type: boolean
+        billing:
+          $ref: '#/components/schemas/BillingProfile'
+        deletion_blockers:
+          type: object
+          description: The account can be deleted once both are 0.
+          properties:
+            services:
+              type: integer
+            unpaid_invoices:
+              type: integer
+          required:
+          - services
+          - unpaid_invoices
+      required:
+      - user
+      - has_password
+      - google_linked
+      - billing
+      - deletion_blockers
+    ProfileInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        phone:
+          type: string
+          maxLength: 20
+      required:
+      - name
+      - phone
+    BillingInput:
+      type: object
+      properties:
+        company:
+          type: string
+          maxLength: 120
+        address:
+          type: string
+          maxLength: 300
+        tax_id:
+          type: string
+          maxLength: 30
+          description: Dots, dashes and spaces are ignored.
+    EmailChoicesInput:
+      type: object
+      properties:
+        email_reminders:
+          type: boolean
+          description: Reminders before a renewal is due.
+        email_tickets:
+          type: boolean
+          description: Answers to support tickets.
+      required:
+      - email_reminders
+      - email_tickets
+    ChangeEmailInput:
+      type: object
+      properties:
+        email:
+          type: string
+          maxLength: 190
+        password:
+          type: string
+          maxLength: 72
+      required:
+      - email
+      - password
+    ConfirmEmailInput:
+      type: object
+      properties:
+        token:
+          type: string
+      required:
+      - token
+    ChangePasswordInput:
+      type: object
+      properties:
+        current_password:
+          type: string
+          maxLength: 72
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+      required:
+      - current_password
+      - password
+    PasswordInput:
+      type: object
+      properties:
+        password:
+          type: string
+          maxLength: 72
+      required:
+      - password
     User:
       type: object
       properties:
@@ -5340,6 +5890,15 @@ components:
         is_active:
           type: boolean
           description: Deactivated accounts cannot sign in.
+        avatar_key:
+          type:
+          - string
+          - 'null'
+          description: Address of the profile photo, see /avatars/{key}.
+        email_reminders:
+          type: boolean
+        email_tickets:
+          type: boolean
         created_at:
           type: integer
           format: int64
@@ -5356,6 +5915,9 @@ components:
       - role
       - permissions
       - is_active
+      - avatar_key
+      - email_reminders
+      - email_tickets
       - created_at
       - updated_at
     Feature:
@@ -7279,6 +7841,10 @@ components:
           type: string
         phone:
           type: string
+        avatar_key:
+          type:
+          - string
+          - 'null'
         created_at:
           type: integer
           format: int64
@@ -7306,6 +7872,7 @@ components:
       - name
       - email
       - phone
+      - avatar_key
       - created_at
       - services
       - paid_orders

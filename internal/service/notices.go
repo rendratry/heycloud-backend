@@ -112,6 +112,9 @@ func (m *Mail) renewalDue(ctx context.Context, tx *repository.Store, inv reposit
 		message.Subject = l.Pick("Perpanjangan "+inv.SiteName+" jatuh tempo "+l.Date(inv.DueAt), "The renewal of "+inv.SiteName+" was due on "+l.Date(inv.DueAt))
 		message.Lines = []string{l.Pick(service+" masih berjalan, tetapi tagihan perpanjangannya sudah jatuh tempo. Kalau belum dibayar sampai "+end+", "+consequence+".", service+" is still running, but its renewal invoice is overdue. If it is not paid by "+end+", "+consequence+".")}
 	default:
+		if u, err := tx.UserByID(ctx, inv.UserID); err != nil || !u.EmailReminders {
+			return err
+		}
 		message.Subject = l.Pick("Perpanjang "+inv.SiteName+" sebelum "+l.Date(inv.DueAt), "Renew "+inv.SiteName+" before "+l.Date(inv.DueAt))
 		message.Lines = []string{l.Pick("Masa aktif "+strings.ToLower(service[:1])+service[1:]+" segera berakhir. Bayar tagihan perpanjangannya supaya tetap berjalan.", "The term of "+strings.ToLower(service[:1])+service[1:]+" ends soon. Pay the renewal invoice to keep it running.")}
 		message.Notes = []string{l.Pick("Kalau belum dibayar sampai "+end+", "+consequence+". Data Anda tidak dihapus.", "If it is not paid by "+end+", "+consequence+". Your data is not deleted.")}
@@ -127,12 +130,16 @@ func (m *Mail) suspendedForMining(ctx context.Context, tx *repository.Store, d d
 	if err != nil {
 		return err
 	}
-	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{
-		Subject: "Layanan " + d.SiteName + " ditangguhkan", Greeting: u.Name,
-		Lines: []string{"Kami menangguhkan layanan ini karena terdeteksi menambang kripto (mining). Menambang kripto dilarang di Hey Cloud, karena memperlambat layanan pelanggan lain di server yang sama.",
-			"Data Anda tetap tersimpan. Aplikasi yang diretas juga bisa dipakai menambang tanpa sepengetahuan pemiliknya. Kalau itu yang terjadi, atau menurut Anda ini keliru, balas lewat tiket bantuan supaya kami periksa bersama."},
-		Button: &mail.Button{Label: "Buat tiket bantuan", URL: m.Link("/dashboard/support/new")},
-		Notes:  []string{"Membayar tagihan tidak mengaktifkan layanan ini lagi. Tim kami yang mengaktifkannya setelah masalahnya selesai."},
+	l := format.Language(u.Language)
+	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{Language: l,
+		Subject: l.Pick("Layanan "+d.SiteName+" ditangguhkan", d.SiteName+" has been suspended"), Greeting: u.Name,
+		Lines: []string{l.Pick("Kami menangguhkan layanan ini karena terdeteksi menambang kripto (mining). Menambang kripto dilarang di Hey Cloud, karena memperlambat layanan pelanggan lain di server yang sama.",
+			"We have suspended this service because it was found mining cryptocurrency. Mining is not allowed on Hey Cloud, because it slows down other customers on the same server."),
+			l.Pick("Data Anda tetap tersimpan. Aplikasi yang diretas juga bisa dipakai menambang tanpa sepengetahuan pemiliknya. Kalau itu yang terjadi, atau menurut Anda ini keliru, balas lewat tiket bantuan supaya kami periksa bersama.",
+				"Your data is kept. A hacked app can also mine without its owner knowing. If that happened, or if you think this is a mistake, open a support ticket so that we can look into it together.")},
+		Button: &mail.Button{Label: l.Pick("Buat tiket bantuan", "Open a support ticket"), URL: m.Link("/dashboard/support/new")},
+		Notes: []string{l.Pick("Membayar tagihan tidak mengaktifkan layanan ini lagi. Tim kami yang mengaktifkannya setelah masalahnya selesai.",
+			"Paying an invoice does not bring this service back. Our team does that once the problem is solved.")},
 	}})
 }
 
@@ -141,7 +148,7 @@ func (m *Mail) ticketAnswered(ctx context.Context, tx *repository.Store, t domai
 		return nil
 	}
 	u, err := tx.UserByID(ctx, t.UserID)
-	if err != nil {
+	if err != nil || !u.EmailTickets {
 		return err
 	}
 	l := format.Language(u.Language)
@@ -228,5 +235,41 @@ func (m *Mail) twoStepUnlock(ctx context.Context, tx *repository.Store, u domain
 		Button: &mail.Button{Label: l.Pick("Matikan login dua langkah", "Turn off two-step login"), URL: m.Link("/two-step/unlock#token=" + token)},
 		Notes: []string{l.Pick("Tautan ini berlaku 24 jam dan hanya bisa dipakai sekali.", "This link is valid for 24 hours and works only once."),
 			l.Pick("Tidak meminta bantuan ini? Jangan buka tautannya. Ganti kata sandi Anda dan beri tahu kami.", "Did you not ask for this? Do not open the link. Change your password and let us know.")},
+	}})
+}
+
+// emailChange goes to the new address, to prove that it belongs to the client.
+// The token is in the fragment, as in passwordReset.
+func (m *Mail) emailChange(ctx context.Context, tx *repository.Store, u domain.User, to, token, key string) error {
+	l := format.Language(u.Language)
+	return m.Queue(ctx, tx, Email{To: to, Key: key, ValidFor: resetTTL, Message: mail.Message{Language: l,
+		Subject: l.Pick("Konfirmasi email baru Hey Cloud Anda", "Confirm your new Hey Cloud email address"), Greeting: u.Name,
+		Lines: []string{l.Pick("Kami menerima permintaan untuk memakai alamat ini di akun Hey Cloud Anda. Tekan tombol di bawah untuk mengonfirmasinya.",
+			"We received a request to use this address for your Hey Cloud account. Press the button below to confirm it.")},
+		Button: &mail.Button{Label: l.Pick("Konfirmasi email", "Confirm email"), URL: m.Link("/confirm-email#token=" + token)},
+		Notes: []string{l.Pick("Tautan ini berlaku 1 jam dan hanya bisa dipakai sekali.", "This link is valid for 1 hour and works only once."),
+			l.Pick("Tidak merasa memintanya? Abaikan email ini.", "Did you not ask for this? Ignore this email.")},
+	}})
+}
+
+// emailChanged goes to the old address, whose owner may not have asked for it.
+func (m *Mail) emailChanged(ctx context.Context, tx *repository.Store, u domain.User, to string, at time.Time) error {
+	l := format.Language(u.Language)
+	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{Language: l,
+		Subject: l.Pick("Email akun Hey Cloud Anda sudah diganti", "The email address of your Hey Cloud account was changed"), Greeting: u.Name,
+		Lines: []string{l.Pick("Email akun Anda diganti menjadi "+to+" pada "+l.DateTime(at.UnixMilli())+". Pemberitahuan berikutnya kami kirim ke alamat itu.",
+			"The email address of your account was changed to "+to+" on "+l.DateTime(at.UnixMilli())+". We send further messages to that address.")},
+		Notes: []string{l.Pick("Bukan Anda yang menggantinya? Segera hubungi kami dari alamat email ini.", "Was this not you? Contact us right away from this email address.")},
+	}})
+}
+
+func (m *Mail) accountDeleted(ctx context.Context, tx *repository.Store, u domain.User, at time.Time) error {
+	l := format.Language(u.Language)
+	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{Language: l,
+		Subject: l.Pick("Akun Hey Cloud Anda sudah dihapus", "Your Hey Cloud account was deleted"), Greeting: u.Name,
+		Lines: []string{l.Pick("Akun Anda dihapus pada "+l.DateTime(at.UnixMilli())+", beserta foto, nomor WhatsApp, dan tiket bantuannya.",
+			"Your account was deleted on "+l.DateTime(at.UnixMilli())+", along with its photo, WhatsApp number and support tickets."),
+			l.Pick("Tagihan yang sudah dibayar tetap kami simpan karena diwajibkan oleh hukum.", "We keep the paid invoices because the law requires it.")},
+		Notes: []string{l.Pick("Terima kasih sudah memakai Hey Cloud.", "Thank you for using Hey Cloud.")},
 	}})
 }

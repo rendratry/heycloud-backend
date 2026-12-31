@@ -9,6 +9,7 @@ import (
 func (s *Store) CreateUser(ctx context.Context, u *domain.User) (err error) {
 	u.CreatedAt = Now()
 	u.UpdatedAt = u.CreatedAt
+	u.EmailReminders, u.EmailTickets = true, true // the column defaults
 	if u.Language == "" {
 		u.Language = "id"
 	}

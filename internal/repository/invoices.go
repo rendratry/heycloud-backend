@@ -16,7 +16,8 @@ type InvoiceRow struct {
 	DeploymentStatus string `db:"deployment_status" json:"deployment_status"`
 }
 
-const invoiceRows = `SELECT i.*, u.name AS user_name, u.email AS user_email, u.language AS user_language, d.site_name, d.status AS deployment_status
+const invoiceRows = `SELECT i.*, IF(u.deleted_at IS NULL, u.name, COALESCE(i.buyer->>'$.name', u.name)) AS user_name,
+	IF(u.deleted_at IS NULL, u.email, COALESCE(i.buyer->>'$.email', u.email)) AS user_email, u.language AS user_language, d.site_name, d.status AS deployment_status
 	FROM invoices i
 	JOIN users u ON u.id = i.user_id
 	JOIN deployments d ON d.id = i.deployment_id`
@@ -103,7 +104,10 @@ func (s *Store) SavePaymentSession(ctx context.Context, id int64, reference, url
 func (s *Store) MarkInvoicePaid(ctx context.Context, id int64, provider, reference string, paidAt int64) (bool, error) {
 	n, err := s.exec(ctx, `UPDATE invoices SET status = 'paid', payment_provider = ?, payment_reference = ?, paid_at = ?
 		WHERE id = ? AND status <> 'paid'`, provider, reference, paidAt, id)
-	return n > 0, err
+	if err != nil || n == 0 {
+		return false, err
+	}
+	return true, s.keepBuyer(ctx, id)
 }
 
 // CloseInvoice moves an unpaid invoice to expired or cancelled.

@@ -117,7 +117,8 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	}
 
 	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Passwords: &service.Passwords{Auth: auth, Mail: mailer},
-		TwoStep: &service.TwoStep{Auth: auth, Cipher: cipher, Mail: mailer}, Nodes: nodes, Deployments: deployments, Billing: billing,
+		TwoStep:  &service.TwoStep{Auth: auth, Cipher: cipher, Mail: mailer},
+		Accounts: &service.Accounts{Auth: auth, Mail: mailer, Deployments: deployments, Uploads: uploads}, Nodes: nodes, Deployments: deployments, Billing: billing,
 		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring, Alerts: alerts, Mining: mining, Uploads: uploads,
 		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store, Mail: mailer},
 		Registrar: domains, Mock: mock}

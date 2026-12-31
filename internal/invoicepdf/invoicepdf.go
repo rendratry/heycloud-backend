@@ -27,7 +27,7 @@ type Seller struct {
 	Website                           string
 }
 
-type Buyer struct{ Name, Email string }
+type Buyer = domain.Buyer
 
 type Data struct {
 	Seller   Seller
@@ -179,7 +179,7 @@ func Render(d Data, now time.Time) ([]byte, error) {
 	s.rule(40)
 
 	bottom := max(s.party(left, 48, l.Pick("Diterbitkan oleh", "Issued by"), sellerName(d.Seller), sellerLines(d.Seller)),
-		s.party(columnB, 48, l.Pick("Ditagihkan kepada", "Billed to"), buyerName(l, d.Buyer), []string{printable(d.Buyer.Email)}))
+		s.party(columnB, 48, l.Pick("Ditagihkan kepada", "Billed to"), buyerName(l, d.Buyer), buyerLines(d.Buyer)))
 
 	y := s.facts(bottom+8, inv, now)
 	y = s.items(y+10, d)
@@ -214,10 +214,24 @@ func sellerLines(s Seller) []string {
 }
 
 func buyerName(l format.Language, b Buyer) string {
-	if name := printable(b.Name); name != "" {
-		return name
+	for _, name := range []string{b.Company, b.Name} {
+		if name = printable(name); name != "" {
+			return name
+		}
 	}
 	return l.Pick("Pelanggan Hey Cloud", "Hey Cloud customer")
+}
+
+func buyerLines(b Buyer) []string {
+	out := []string{}
+	if printable(b.Company) != "" {
+		out = append(out, printable(b.Name))
+	}
+	out = append(out, printable(b.Address))
+	if b.TaxID != "" {
+		out = append(out, "NPWP/NIK "+b.TaxID)
+	}
+	return append(out, printable(b.Email))
 }
 
 func (s sheet) party(x, y float64, title, name string, lines []string) float64 {

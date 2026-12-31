@@ -56,6 +56,8 @@ type googleFlow struct {
 	Nonce    string `json:"nonce"`
 	Verifier string `json:"verifier"`
 	Next     string `json:"next"`
+	// Connect is set when a signed-in client adds Google to their account.
+	Connect bool `json:"connect,omitempty"`
 }
 
 // GoogleProfile is a Google account that proved its identity but has no Hey
@@ -69,6 +71,8 @@ type GoogleProfile struct {
 type GoogleRegisterInput struct {
 	Name  string `json:"name" validate:"required,min=2,max=120"`
 	Phone string `json:"phone" validate:"required,max=20"`
+	// Language is that of the page. Empty means Indonesian.
+	Language string `json:"language" validate:"omitempty,oneof=id en"`
 }
 
 func stepClaims(issuer, subject string) jwt.RegisteredClaims {
@@ -87,12 +91,12 @@ func (g *Google) open(token, issuer string, claims jwt.Claims) error {
 }
 
 // Begin returns the Google address to visit and the flow token to keep.
-func (g *Google) Begin(next string) (address, flow string, err error) {
+func (g *Google) Begin(next string, connect bool) (address, flow string, err error) {
 	if len(next) > 1000 {
 		next = ""
 	}
 	f := googleFlow{RegisteredClaims: stepClaims(googleFlowIssuer, ""), State: rand.Text(), Nonce: rand.Text(),
-		Verifier: rand.Text() + rand.Text(), Next: next}
+		Verifier: rand.Text() + rand.Text(), Next: next, Connect: connect}
 	challenge := sha256.Sum256([]byte(f.Verifier))
 	query := url.Values{
 		"client_id": {g.ClientID}, "redirect_uri": {g.RedirectURL}, "response_type": {"code"},
@@ -103,13 +107,14 @@ func (g *Google) Begin(next string) (address, flow string, err error) {
 	return g.AuthURL + "?" + query.Encode(), flow, err
 }
 
-// Next is the page the client wanted before going to Google.
-func (g *Google) Next(flow string) string {
+// Next is the page the client wanted before going to Google, and whether they
+// went there to connect their account.
+func (g *Google) Next(flow string) (next string, connect bool) {
 	var f googleFlow
 	if g.open(flow, googleFlowIssuer, &f) != nil {
-		return ""
+		return "", false
 	}
-	return f.Next
+	return f.Next, f.Connect
 }
 
 // Finish trades the code from the callback for the client's Google profile.
@@ -243,7 +248,7 @@ func (g *Google) Register(ctx context.Context, p GoogleProfile, in GoogleRegiste
 	if !ok {
 		return domain.User{}, domain.E(domain.KindInvalid, "invalid_phone", "phone must be an Indonesian mobile number")
 	}
-	u := domain.User{Name: cleanName(in.Name), Email: p.Email, Phone: phone, Role: domain.RoleClient, IsActive: true}
+	u := domain.User{Name: cleanName(in.Name), Email: p.Email, Phone: phone, Role: domain.RoleClient, Language: in.Language, IsActive: true}
 	err := g.Auth.Store.InTx(ctx, func(tx *repository.Store) error {
 		if err := tx.CreateUser(ctx, &u); err != nil {
 			return err

@@ -129,6 +129,8 @@ Clients see their payments, newest first, through `GET /api/v1/invoices?status=p
 
 Set your business details in `INVOICE_SELLER_NAME`, `_ADDRESS`, `_NPWP`, `_EMAIL` and `_PHONE`. Empty values are left out. They apply to every download, also of older invoices.
 
+Clients add their own company, address and NPWP or NIK in their account settings, see [Account settings](#account-settings).
+
 The PDF is a commercial invoice, not a tax invoice (*faktur pajak*), and shows no PPN. A payment confirmed by an admin does not show the admin's note.
 
 ## Emails
@@ -200,6 +202,21 @@ How accounts are matched:
 - A new email creates a client without a password, after asking for the WhatsApp number that sites and payments need.
 - An email that already has an account needs that account's password once. Registration does not verify emails, so linking without it would let someone who registered another person's address keep access.
 - Superadmins and admins are always refused and use their password.
+
+## Account settings
+
+Clients manage their own account below `/api/v1/account` (`internal/service/accounts.go`). Staff accounts are refused there.
+
+- **Photo.** Every upload is decoded, cropped and written again as a 256 pixel JPEG (`internal/avatar`), so no metadata and no foreign bytes are kept. Photos live in the database. Their address is random and changes with every new photo.
+- **WhatsApp number.** Landing pages show it, so a new number publishes the client's active pages again. A suspended page keeps the old one until its next deployment.
+- **Email.** The new address has to confirm through a link that works once, for an hour. The old address is told. This needs SMTP.
+- **Sessions.** Changing the email or password, or "sign out other devices", ends all other sessions. The last two keep the browser in use signed in. `users.session_version` is part of every session.
+- **Password.** Changing the email or password, connecting or disconnecting Google and deleting the account ask for the password. A client who only uses Google chooses one first, through the reset email.
+- **Billing details.** Company, address and NPWP or NIK appear on invoices. An unpaid invoice follows the account. Payment fixes the details in `invoices.buyer`, and they never change after that.
+- **Export.** A JSON file with the account, services, invoices and tickets.
+- **Deletion.** Refused while the client has a service that is not cancelled, or an unpaid invoice. It erases the photo, contact details, billing details, tickets, logs, uploads and site content. Orders and invoices stay, paid ones with their buyer, because tax law asks for 10 years. The user row stays as "Akun dihapus".
+
+A service cannot be ended by the client or in the console yet, so a client who ever had one that was paid for cannot delete the account alone.
 
 ## Admins
 

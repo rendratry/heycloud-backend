@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/crypto"
@@ -56,7 +57,7 @@ func (m *Mail) Link(path string) string {
 // Queue stores the email for delivery. Pass the transaction of the change that
 // the email is about: then it is sent if, and only if, the change is saved.
 func (m *Mail) Queue(ctx context.Context, tx *repository.Store, e Email) error {
-	if !m.Enabled() {
+	if !m.Enabled() || strings.HasSuffix(e.To, "@"+domain.NoMailDomain) {
 		return nil
 	}
 	if e.ValidFor == 0 {

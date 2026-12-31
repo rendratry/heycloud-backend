@@ -42,6 +42,8 @@ type RegisterInput struct {
 	Email    string `json:"email" validate:"required,email,max=190"`
 	Phone    string `json:"phone" validate:"required,max=20"`
 	Password string `json:"password" validate:"required,min=8,max=72"`
+	// Language is that of the page. Empty means Indonesian.
+	Language string `json:"language" validate:"omitempty,oneof=id en"`
 }
 
 type LoginInput struct {
@@ -82,7 +84,7 @@ func (a *Auth) Register(ctx context.Context, in RegisterInput) (domain.User, err
 		return domain.User{}, err
 	}
 	u := domain.User{Name: cleanName(in.Name), Email: normalizeEmail(in.Email), Phone: phone,
-		PasswordHash: hash, Role: domain.RoleClient, IsActive: true}
+		PasswordHash: hash, Role: domain.RoleClient, Language: in.Language, IsActive: true}
 	err = a.Store.CreateUser(ctx, &u)
 	if repository.IsDuplicate(err) {
 		return u, domain.E(domain.KindConflict, "email_taken", "email is already registered")
@@ -118,8 +120,13 @@ type sessionClaims struct {
 	TwoStep  string `json:"two_step,omitempty"`
 }
 
+// passwordMark changes with the password, and when the user ends their sessions.
 func passwordMark(u domain.User) string {
-	sum := sha256.Sum256([]byte(u.PasswordHash))
+	mark := u.PasswordHash
+	if u.SessionVersion > 0 {
+		mark += ":" + strconv.Itoa(u.SessionVersion)
+	}
+	sum := sha256.Sum256([]byte(mark))
 	return hex.EncodeToString(sum[:8])
 }
 

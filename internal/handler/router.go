@@ -26,6 +26,7 @@ type API struct {
 	Google      *service.Google
 	Passwords   *service.Passwords
 	TwoStep     *service.TwoStep
+	Accounts    *service.Accounts
 	Nodes       *service.Nodes
 	Deployments *service.Deployments
 	Uploads     *service.Uploads
@@ -85,6 +86,7 @@ func (a *API) Routes() (http.Handler, error) {
 	r.Route("/api/v1", func(r chi.Router) {
 		get(r, "/packages", a.listPackages)
 		get(r, "/backup-policy", a.backupPolicy)
+		get(r, "/avatars/{key}", a.getAvatar)
 		get(r, "/templates", a.listTemplates)
 		get(r, "/templates/{id}/preview", a.previewTemplate)
 		r.Group(func(r chi.Router) {
@@ -98,6 +100,7 @@ func (a *API) Routes() (http.Handler, error) {
 			post(r, "/auth/login", a.login)
 			post(r, "/auth/password/forgot", a.forgotPassword)
 			post(r, "/auth/password/reset", a.resetPassword)
+			post(r, "/auth/email/confirm", a.confirmEmail)
 		})
 		r.Group(func(r chi.Router) {
 			// TwoStep limits the wrong codes of an account by itself.
@@ -130,6 +133,34 @@ func (a *API) Routes() (http.Handler, error) {
 			r.Use(a.requireUser)
 			get(r, "/auth/me", a.me)
 			r.Method(http.MethodPut, "/auth/me/language", endpoint(a.setLanguage))
+			r.Route("/account", func(r chi.Router) {
+				r.Use(requireClient)
+				get(r, "/", a.getAccount)
+				r.Method(http.MethodDelete, "/avatar", endpoint(a.deleteAvatar))
+				r.Method(http.MethodPut, "/billing", accountChange(a, func(r *http.Request, u domain.User, in service.BillingInput) error {
+					return a.Accounts.SaveBilling(r.Context(), u.ID, in)
+				}))
+				r.Method(http.MethodPut, "/emails", accountChange(a, func(r *http.Request, u domain.User, in service.EmailChoicesInput) error {
+					return a.Accounts.SaveEmailChoices(r.Context(), u.ID, in)
+				}))
+				r.Group(func(r chi.Router) {
+					// These check the password, or cost much work.
+					r.Use(limit(10, time.Minute))
+					r.Method(http.MethodPut, "/profile", accountChange(a, func(r *http.Request, u domain.User, in service.ProfileInput) error {
+						return a.Accounts.SaveProfile(r.Context(), u, in)
+					}))
+					r.Method(http.MethodPut, "/avatar", endpoint(a.saveAvatar))
+					r.Method(http.MethodPut, "/password", endpoint(a.changePassword))
+					post(r, "/email", a.requestEmail)
+					post(r, "/sessions/end-others", a.endOtherSessions)
+					post(r, "/google", a.connectGoogle)
+					post(r, "/google/disconnect", accountChange(a, func(r *http.Request, u domain.User, in service.PasswordInput) error {
+						return a.Accounts.DisconnectGoogle(r.Context(), u, in)
+					}))
+					get(r, "/export", a.exportAccount)
+					post(r, "/delete", a.deleteAccount)
+				})
+			})
 			// One budget for everything that accepts a voucher code, so that
 			// codes cannot be guessed.
 			r.Group(func(r chi.Router) {
