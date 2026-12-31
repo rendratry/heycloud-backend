@@ -91,7 +91,7 @@ func (s *Store) BackupByID(ctx context.Context, id int64) (b domain.Backup, err 
 func (s *Store) Backups(ctx context.Context, databaseID int64, readyOnly bool) ([]domain.Backup, error) {
 	out := []domain.Backup{}
 	return out, s.list(ctx, &out, `SELECT * FROM database_backups WHERE client_database_id = ? AND (status = 'ready' OR NOT ?)
-		ORDER BY id DESC LIMIT 200`, databaseID, readyOnly)
+		ORDER BY COALESCE(started_at, created_at) DESC, id DESC LIMIT 200`, databaseID, readyOnly)
 }
 
 // OldBackups lists what can be deleted. The newest regular backup of every
@@ -155,7 +155,7 @@ const protectedDatabases = `SELECT b.deployment_id, d.site_name, d.subdomain, d.
 	LEFT JOIN database_backups r ON r.id = (SELECT MAX(k.id) FROM database_backups k WHERE k.client_database_id = b.id
 		AND k.status = 'ready' AND k.kind <> 'before_restore')
 	LEFT JOIN database_backups f ON f.id = (SELECT MAX(k.id) FROM database_backups k WHERE k.client_database_id = b.id
-		AND k.status = 'failed' AND k.id > COALESCE(r.id, 0))
+		AND k.status = 'failed' AND k.kind <> 'before_restore' AND k.finished_at > COALESCE(r.started_at, 0))
 	WHERE b.status = 'active'`
 
 // ProtectedDatabases puts the databases that need attention first.

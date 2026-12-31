@@ -32,6 +32,7 @@ tags:
 - name: Admin nodes
 - name: Admin monitoring
 - name: Admin deployments
+- name: Admin backups
 - name: Admin billing
 - name: Admin support
 - name: System
@@ -317,6 +318,27 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Package'
+                required:
+                - data
+      security: []
+  /api/v1/backup-policy:
+    get:
+      tags:
+      - Catalogue
+      summary: Whether client databases are backed up
+      operationId: getApiV1BackupPolicy
+      description: >-
+        Do not promise backups while enabled is false.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/BackupPolicy'
                 required:
                 - data
       security: []
@@ -825,6 +847,80 @@ paths:
         '409':
           $ref: '#/components/responses/Error'
         '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/backups:
+    get:
+      tags:
+      - Client
+      summary: Backups of a backend's database, newest first
+      operationId: getApiV1DeploymentsByidBackups
+      description: >-
+        Only backups that can be restored. 404 while there is no database.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ClientBackups'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/restore:
+    post:
+      tags:
+      - Client
+      summary: Replace the database with a backup
+      operationId: postApiV1DeploymentsByidRestore
+      description: >-
+        Runs in the background; the deployment is queued and provisioning meanwhile. The current data is saved first as a backup of kind before_restore. If that fails, nothing changes. The backend must be active or failed. Errors: backups_disabled, invalid_state.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientRestoreInput'
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Deployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
           $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/redeploy:
     post:
@@ -1761,6 +1857,7 @@ paths:
       - nodes
       - monitoring
       - deployments
+      - backups
       tags:
       - Admin nodes
       summary: All nodes
@@ -2525,6 +2622,228 @@ paths:
         '409':
           $ref: '#/components/responses/Error'
         '503':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/backups:
+    get:
+      x-features:
+      - backups
+      tags:
+      - Admin backups
+      summary: Client databases with their latest backup
+      operationId: getApiV1AdminBackups
+      description: >-
+        Databases without a recent backup come first.
+      parameters:
+      - name: q
+        in: query
+        description: Part of the service, client or node.
+        schema:
+          type: string
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProtectedDatabase'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/backups/summary:
+    get:
+      x-features:
+      - backups
+      tags:
+      - Admin backups
+      summary: Settings and totals
+      operationId: getApiV1AdminBackupsSummary
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/BackupSummary'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/backups/check:
+    post:
+      x-features:
+      - backups
+      tags:
+      - Admin backups
+      summary: Test the storage
+      operationId: postApiV1AdminBackupsCheck
+      description: >-
+        Writes, reads and deletes a small file. A refusal by the storage is a normal result with ok false. Errors: backups_disabled.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/StorageCheck'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/backups/{id}:
+    get:
+      x-features:
+      - backups
+      tags:
+      - Admin backups
+      summary: All backups of a deployment, newest first
+      operationId: getApiV1AdminBackupsByid
+      description: >-
+        The id is that of the deployment.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Backup'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/backups/{id}/run:
+    post:
+      x-features:
+      - backups
+      tags:
+      - Admin backups
+      summary: Back up now
+      operationId: postApiV1AdminBackupsByidRun
+      description: >-
+        Errors: backups_disabled, invalid_state, backup_running.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Backup'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/backups/{id}/restore:
+    post:
+      x-features:
+      - backups
+      tags:
+      - Admin backups
+      summary: Replace the database with a backup
+      operationId: postApiV1AdminBackupsByidRestore
+      description: >-
+        Like the restore of clients, optionally on another node and without saving the current data. Errors also: node_unavailable, migration_pending.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestoreInput'
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Backup'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
           $ref: '#/components/responses/Error'
   /api/v1/admin/packages:
     get:
@@ -3375,6 +3694,211 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    BackupPolicy:
+      type: object
+      properties:
+        enabled:
+          description: False while no storage is configured.
+          type: boolean
+        retention_days:
+          type: integer
+      required:
+      - enabled
+      - retention_days
+    ClientBackup:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        kind:
+          description: before_restore keeps what a restore replaced.
+          type: string
+          enum:
+          - scheduled
+          - manual
+          - before_restore
+        size_bytes:
+          description: Compressed and encrypted.
+          type: integer
+          format: int64
+        started_at:
+          description: The state of the data that the backup holds.
+          type: integer
+          format: int64
+      required:
+      - id
+      - kind
+      - size_bytes
+      - started_at
+    ClientBackups:
+      allOf:
+      - $ref: '#/components/schemas/BackupPolicy'
+      - type: object
+        properties:
+          backups:
+            type: array
+            items:
+              $ref: '#/components/schemas/ClientBackup'
+        required:
+        - backups
+    ClientRestoreInput:
+      type: object
+      properties:
+        backup_id:
+          type: integer
+          format: int64
+      required:
+      - backup_id
+    Backup:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        kind:
+          description: before_restore keeps what a restore replaced.
+          type: string
+          enum:
+          - scheduled
+          - manual
+          - before_restore
+        status:
+          type: string
+          enum:
+          - queued
+          - running
+          - ready
+          - failed
+        size_bytes:
+          type: integer
+          format: int64
+        error:
+          type: string
+        started_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        finished_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        created_at:
+          type: integer
+          format: int64
+      required:
+      - id
+      - kind
+      - status
+      - size_bytes
+      - error
+      - started_at
+      - finished_at
+      - created_at
+    RestoreInput:
+      type: object
+      properties:
+        backup_id:
+          type: integer
+          format: int64
+        node_id:
+          description: Install the backend on this node, for when its own is lost.
+          type:
+          - integer
+          - 'null'
+          format: int64
+        without_copy:
+          description: Do not save the current data first, for when it cannot be read.
+          type: boolean
+      required:
+      - backup_id
+    ProtectedDatabase:
+      type: object
+      properties:
+        deployment_id:
+          type: integer
+          format: int64
+        site_name:
+          type: string
+        status:
+          type: string
+        user_name:
+          type: string
+        user_email:
+          type: string
+        vps_node_id:
+          type: integer
+          format: int64
+        node_name:
+          type: string
+        last_backup_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        last_size_bytes:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        last_error:
+          description: Set when the attempt after the last backup failed.
+          type: string
+        is_busy:
+          description: A backup waits or runs.
+          type: boolean
+        is_late:
+          description: Running, without a backup from the last 26 hours.
+          type: boolean
+      required:
+      - deployment_id
+      - site_name
+      - status
+      - user_name
+      - user_email
+      - vps_node_id
+      - node_name
+      - last_backup_at
+      - last_size_bytes
+      - last_error
+      - is_busy
+      - is_late
+    BackupSummary:
+      allOf:
+      - $ref: '#/components/schemas/BackupPolicy'
+      - type: object
+        properties:
+          databases:
+            type: integer
+          late:
+            type: integer
+          size_bytes:
+            description: All stored backups.
+            type: integer
+            format: int64
+          simulated:
+            description: True with the mock orchestrator, whose backups hold no data.
+            type: boolean
+          location:
+            type: string
+        required:
+        - databases
+        - late
+        - size_bytes
+        - simulated
+        - location
+    StorageCheck:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        error:
+          type: string
+      required:
+      - ok
+      - error
     Points:
       type: array
       items:
@@ -3654,6 +4178,7 @@ components:
       - nodes
       - monitoring
       - deployments
+      - backups
       - orders
       - customers
       - packages
@@ -4482,6 +5007,8 @@ components:
           - unsuspend
           - migrate
           - health_check
+          - backup
+          - restore
         level:
           type: string
           enum:
