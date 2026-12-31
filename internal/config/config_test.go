@@ -107,7 +107,7 @@ func TestLoadBackup(t *testing.T) {
 	for k, v := range map[string]string{"ENDPOINT": "https://s3.example.com", "BUCKET": "b", "ACCESS_KEY_ID": "id", "SECRET_ACCESS_KEY": "secret"} {
 		t.Setenv("BACKUP_S3_"+k, v)
 	}
-	if c, err := Load(); err != nil || c.BackupRetentionDays != 14 {
+	if c, err := Load(); err != nil || c.BackupRetentionDays != 1 {
 		t.Errorf("got %v", err)
 	}
 	t.Setenv("ORCHESTRATOR_MODE", "mock")

@@ -1,13 +1,18 @@
 package orchestrator
 
 import (
+	"archive/tar"
 	"bufio"
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -209,16 +214,17 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// copyDatabase streams a dump from one node to the other through this process.
-func copyDatabase(ctx context.Context, from, to *connection, deployment string) error {
+// copyData streams the output of a node.sh command on one node into another
+// command on the other node, through this process.
+func copyData(ctx context.Context, from *connection, export []string, to *connection, load []string) error {
 	reader, writer := io.Pipe()
 	exported := make(chan error, 1)
 	go func() {
-		err := from.pipe(ctx, nil, writer, "db-export", deployment)
+		err := from.pipe(ctx, nil, writer, export...)
 		writer.CloseWithError(err)
 		exported <- err
 	}()
-	importErr := to.pipe(ctx, reader, io.Discard, "db-import", deployment)
+	importErr := to.pipe(ctx, reader, io.Discard, load...)
 	reader.CloseWithError(errors.New("the import stopped"))
 	exportErr := <-exported
 	return errors.Join(importErr, exportErr)
@@ -230,7 +236,7 @@ func (c *connection) upload(ctx context.Context, path, content string) error {
 	// These files hold passwords. Everything else is read by containers that
 	// run as other users.
 	mode := "644"
-	if strings.HasSuffix(path, "/compose.yml") || strings.HasSuffix(path, "/build.env") {
+	if strings.HasSuffix(path, "/compose.yml") || strings.HasSuffix(path, "/compose.new.yml") || strings.HasSuffix(path, "/build.env") || strings.HasSuffix(path, ".key") {
 		mode = "600"
 	}
 	// $$ keeps parallel uploads of the shared Caddyfile apart.
@@ -286,7 +292,26 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 	log("info", s.preparing(), true)
 	dir := siteDir(s)
 	files := [][2]string{{nodeRoot + "/caddy/Caddyfile", caddyfile}, {dir + "/compose.yml", compose}}
+	var unused []string
+	if s.isDatabase() {
+		// No website, so nothing for Caddy.
+		gate, err := renderGate(s)
+		if err != nil {
+			return err
+		}
+		start, err := templates.FS.ReadFile("db-start.sh")
+		if err != nil {
+			return err
+		}
+		files = [][2]string{{dir + "/compose.yml", compose}, {dir + "/gate/nginx.conf", gate}, {dir + "/tls/db-start.sh", string(start)},
+			{dir + "/tls/server.crt", s.Database.Public.Certificate}, {dir + "/tls/server.key", s.Database.Public.Key}}
+	}
 	if s.Page != "" {
+		// A running site shows the new page at once, so its photos come first
+		// and those of the old page go last.
+		if unused, err = c.uploadPhotos(ctx, s); err != nil {
+			return err
+		}
 		files = append(files, [2]string{dir + "/public/index.html", s.Page})
 	}
 	for _, f := range files {
@@ -294,27 +319,44 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 			return err
 		}
 	}
-	if err := c.uploadCaddy(ctx, s, false); err != nil {
-		return err
+	if len(unused) > 0 {
+		if err := c.pipe(ctx, nil, io.Discard, append([]string{"photos-drop", id(s)}, unused...)...); err != nil {
+			return err
+		}
 	}
-	if s.MoveDatabaseFrom != nil {
-		log("info", "Memindahkan database", true)
-		old, dialErr := dial(ctx, *s.MoveDatabaseFrom)
+	if !s.isDatabase() {
+		if err := c.uploadCaddy(ctx, s, false); err != nil {
+			return err
+		}
+	}
+	if from := cmp.Or(s.MoveDatabaseFrom, s.MoveFilesFrom); from != nil {
+		old, dialErr := dial(ctx, *from)
 		if dialErr != nil {
-			return fmt.Errorf("reach the node that holds the database: %w", dialErr)
+			return fmt.Errorf("reach the node that holds the data: %w", dialErr)
 		}
 		defer old.Close()
-		if err := c.script(ctx, output(log), "db-start", id(s), s.subnet()); err != nil {
-			return err
+		if s.MoveDatabaseFrom != nil {
+			log("info", "Memindahkan database", true)
+			if err := c.script(ctx, output(log), "db-start", id(s), s.subnet()); err != nil {
+				return err
+			}
 		}
 		// The export stops the application, so bring it back if anything fails.
 		defer func() {
 			if err != nil {
-				resumeOld(ctx, *s.MoveDatabaseFrom, s, log)
+				resumeOld(ctx, *from, s, log)
 			}
 		}()
-		if err := copyDatabase(ctx, old, c, id(s)); err != nil {
-			return fmt.Errorf("move the database: %w", err)
+		if s.MoveDatabaseFrom != nil {
+			if err := copyData(ctx, old, []string{"db-export", id(s)}, c, []string{"db-import", id(s)}); err != nil {
+				return fmt.Errorf("move the database: %w", err)
+			}
+		}
+		if s.MoveFilesFrom != nil {
+			log("info", "Memindahkan berkas aplikasi", true)
+			if err := copyData(ctx, old, []string{"files-export", id(s)}, c, []string{"files-import", id(s), strconv.Itoa(s.Files.LimitMB)}); err != nil {
+				return fmt.Errorf("move the files: %w", err)
+			}
 		}
 	}
 	if s.RestoreDatabase != nil {
@@ -331,13 +373,22 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 			return err
 		}
 	}
-	if s.Project != nil {
-		if err := c.pipe(ctx, s.Project, io.Discard, "unpack", id(s)); err != nil {
+	if s.RestoreFiles != nil {
+		log("info", "Memulihkan berkas dari cadangan", true)
+		files, err := s.RestoreFiles(ctx)
+		if err != nil {
 			return err
 		}
-		if err := c.upload(ctx, dir+"/build.env", s.buildEnv()); err != nil {
+		defer files.Close()
+		if err := c.pipe(ctx, files, io.Discard, "files-import", id(s), strconv.Itoa(s.Files.LimitMB)); err != nil {
 			return err
 		}
+	}
+	if s.isDatabase() {
+		return c.provisionDatabase(ctx, s, log)
+	}
+	if err := c.uploadProject(ctx, s); err != nil {
+		return err
 	}
 	source, repo := s.source()
 	switch {
@@ -348,7 +399,138 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 	default:
 		log("info", "Menjalankan website", true)
 	}
-	return s.explain(c.script(ctx, output(log), "provision", id(s), s.subnet(), strconv.Itoa(s.port()), source, repo))
+	args := []string{"provision", id(s), s.subnet(), strconv.Itoa(s.port()), source, repo}
+	if s.Files != nil {
+		args = append(append(args, strconv.Itoa(s.Files.LimitMB)), s.Files.Folders...)
+	}
+	return s.explain(c.script(ctx, output(log), args...))
+}
+
+// uploadPhotos sends the photos that the node does not have yet, and returns
+// those that the page no longer shows.
+func (c *connection) uploadPhotos(ctx context.Context, s Site) (unused []string, err error) {
+	var listed bytes.Buffer
+	if err := c.pipe(ctx, nil, &listed, "photos", id(s)); err != nil {
+		return nil, err
+	}
+	there := map[string]string{}
+	for line := range strings.Lines(listed.String()) {
+		name, size, _ := strings.Cut(strings.TrimSpace(line), " ")
+		there[name] = size
+	}
+	var missing []Photo
+	for _, p := range s.Photos {
+		if there[p.Name] != strconv.FormatInt(p.Size, 10) {
+			missing = append(missing, p)
+		}
+		delete(there, p.Name)
+	}
+	unused = slices.Sorted(maps.Keys(there))
+	if len(missing) == 0 {
+		return unused, nil
+	}
+	reader, writer := io.Pipe()
+	go func() { writer.CloseWithError(tarPhotos(writer, missing)) }()
+	err = c.pipe(ctx, reader, io.Discard, "photos-add", id(s))
+	reader.CloseWithError(errors.New("the upload stopped"))
+	return unused, err
+}
+
+func tarPhotos(w io.Writer, photos []Photo) error {
+	archive := tar.NewWriter(w)
+	for _, p := range photos {
+		err := func() error {
+			f, err := p.Open()
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			if err := archive.WriteHeader(&tar.Header{Name: p.Name, Size: p.Size, Mode: 0o644}); err != nil {
+				return err
+			}
+			_, err = io.Copy(archive, f)
+			return err
+		}()
+		if err != nil {
+			return fmt.Errorf("send photo %s: %w", p.Name, err)
+		}
+	}
+	return archive.Close()
+}
+
+// uploadProject sends the client's ZIP, if the site is made from one.
+func (c *connection) uploadProject(ctx context.Context, s Site) error {
+	if s.Project == nil {
+		return nil
+	}
+	if err := c.pipe(ctx, s.Project, io.Discard, "unpack", id(s)); err != nil {
+		return err
+	}
+	return c.upload(ctx, siteDir(s)+"/build.env", s.buildEnv())
+}
+
+func (e SSHExecutor) Update(ctx context.Context, t Target, s Site, log LogFunc) error {
+	compose, err := renderCompose(s)
+	if err != nil {
+		return err
+	}
+	return withNode(ctx, t, func(c *connection) error {
+		log("info", "Menyiapkan versi baru", true)
+		// The running version keeps its own compose.yml until the switch.
+		if err := c.upload(ctx, siteDir(s)+"/compose.new.yml", compose); err != nil {
+			return err
+		}
+		if err := c.uploadCaddy(ctx, s, false); err != nil {
+			return err
+		}
+		if err := c.uploadProject(ctx, s); err != nil {
+			return err
+		}
+		source, repo := s.source()
+		if source == "build" {
+			log("info", s.building(), true)
+		}
+		args := []string{"update", id(s), strconv.Itoa(s.port()), source, repo, s.Hosts[0]}
+		if s.Files != nil {
+			args = append(append(args, strconv.Itoa(s.Files.LimitMB)), s.Files.Folders...)
+		}
+		lines := output(log)
+		return s.explain(c.script(ctx, func(line string) {
+			if message, known := updateSteps[line]; known {
+				log("info", message, true)
+				return
+			}
+			lines(line)
+		}, args...))
+	})
+}
+
+var updateSteps = map[string]string{
+	"@step check":  stepCheck,
+	"@step switch": stepSwitch,
+}
+
+const (
+	stepCheck  = "Memeriksa versi baru, versi lama tetap melayani pengunjung"
+	stepSwitch = "Mengalihkan pengunjung ke versi baru"
+)
+
+func (e SSHExecutor) CheckUpdate(ctx context.Context, t Target, s Site) (v Versions, err error) {
+	source, _ := s.source()
+	err = withNode(ctx, t, func(c *connection) error {
+		return s.explain(c.script(ctx, func(line string) {
+			if value, ok := strings.CutPrefix(line, "current="); ok {
+				v.Current = value
+			}
+			if value, ok := strings.CutPrefix(line, "latest="); ok {
+				v.Latest = value
+			}
+		}, "update-check", id(s), source, s.RepoOrImage))
+	})
+	if err == nil && v.Latest == "" {
+		err = errors.New("the node did not report the newest version")
+	}
+	return v, err
 }
 
 func resumeOld(ctx context.Context, t Target, s Site, log LogFunc) {
@@ -365,7 +547,12 @@ var clientErrors = map[int]string{
 	21: "Repositori Git tidak bisa diunduh. Periksa alamatnya dan pastikan repositorinya publik.",
 	22: "Aplikasi gagal dibangun. Periksa log di atas.",
 	23: "Aplikasi tidak membuka port yang diatur. Periksa port dan log aplikasi di atas.",
+	26: "Penyimpanan berkas penuh. Hapus berkas lewat aplikasi Anda, lalu deploy ulang.",
+	28: "Folder yang disimpan tidak bisa dipakai. Periksa daftar folder di pengaturan aplikasi.",
 	24: "Image Docker tidak bisa diunduh. Periksa namanya dan pastikan image-nya publik.",
+	25: "Kode ini berisi penambang kripto (mining), yang dilarang di Hey Cloud. Kalau ini keliru, hubungi kami lewat tiket bantuan.",
+	29: "Versi baru menjawab dengan error, sedangkan versi lama tidak. Periksa log aplikasi di atas.",
+	27: "Versi baru berhenti sendiri tak lama setelah dijalankan. Periksa log aplikasi di atas.",
 }
 
 // explain turns the exit codes of node.sh into advice for clients who bring
@@ -388,8 +575,10 @@ func (e SSHExecutor) Restart(ctx context.Context, t Target, s Site, log LogFunc)
 
 func (e SSHExecutor) Suspend(ctx context.Context, t Target, s Site, log LogFunc) error {
 	return withNode(ctx, t, func(c *connection) error {
-		if err := c.uploadCaddy(ctx, s, true); err != nil {
-			return err
+		if !s.isDatabase() {
+			if err := c.uploadCaddy(ctx, s, true); err != nil {
+				return err
+			}
 		}
 		return c.script(ctx, output(log), "suspend", id(s))
 	})
@@ -397,8 +586,10 @@ func (e SSHExecutor) Suspend(ctx context.Context, t Target, s Site, log LogFunc)
 
 func (e SSHExecutor) Unsuspend(ctx context.Context, t Target, s Site, log LogFunc) error {
 	return withNode(ctx, t, func(c *connection) error {
-		if err := c.uploadCaddy(ctx, s, false); err != nil {
-			return err
+		if !s.isDatabase() {
+			if err := c.uploadCaddy(ctx, s, false); err != nil {
+				return err
+			}
 		}
 		return s.explain(c.script(ctx, output(log), "unsuspend", id(s), strconv.Itoa(s.port())))
 	})
@@ -447,6 +638,51 @@ func (SSHExecutor) ExportDatabase(ctx context.Context, t Target, deploymentID in
 func (SSHExecutor) ImportDatabase(ctx context.Context, t Target, deploymentID int64, r io.Reader) error {
 	return withNode(ctx, t, func(c *connection) error {
 		return c.pipe(ctx, r, io.Discard, "db-restore", strconv.FormatInt(deploymentID, 10))
+	})
+}
+
+func (SSHExecutor) CheckFiles(ctx context.Context, t Target, deploymentIDs []int64) ([]FilesUsage, error) {
+	args := []string{"files-check"}
+	for _, n := range deploymentIDs {
+		args = append(args, strconv.FormatInt(n, 10))
+	}
+	out := []FilesUsage{}
+	err := withNode(ctx, t, func(c *connection) error {
+		return c.script(ctx, func(line string) {
+			var u FilesUsage
+			if n, _ := fmt.Sscanf(line, "files %d %d", &u.DeploymentID, &u.UsedMB); n == 2 {
+				u.Folders = strings.Fields(line)[3:]
+				out = append(out, u)
+			}
+		}, args...)
+	})
+	return out, err
+}
+
+func (SSHExecutor) LimitFiles(ctx context.Context, t Target, deploymentID int64, limitMB int) error {
+	return withNode(ctx, t, func(c *connection) error {
+		return c.pipe(ctx, nil, io.Discard, "files-limit", strconv.FormatInt(deploymentID, 10), strconv.Itoa(limitMB))
+	})
+}
+
+func (SSHExecutor) FilesState(ctx context.Context, t Target, deploymentID int64) (string, error) {
+	var out bytes.Buffer
+	err := withNode(ctx, t, func(c *connection) error {
+		return c.pipe(ctx, nil, &out, "files-state", strconv.FormatInt(deploymentID, 10))
+	})
+	state, _, _ := strings.Cut(out.String(), " ")
+	return state, err
+}
+
+func (SSHExecutor) ExportFiles(ctx context.Context, t Target, deploymentID int64, w io.Writer) error {
+	return withNode(ctx, t, func(c *connection) error {
+		return c.pipe(ctx, nil, w, "files-backup", strconv.FormatInt(deploymentID, 10))
+	})
+}
+
+func (SSHExecutor) ImportFiles(ctx context.Context, t Target, deploymentID int64, limitMB int, r io.Reader) error {
+	return withNode(ctx, t, func(c *connection) error {
+		return c.pipe(ctx, r, io.Discard, "files-import", strconv.FormatInt(deploymentID, 10), strconv.Itoa(limitMB))
 	})
 }
 

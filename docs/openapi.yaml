@@ -27,6 +27,7 @@ tags:
 - name: Auth
 - name: Catalogue
 - name: Client
+- name: Account
 - name: Admin
 - name: Admin accounts
 - name: Admin nodes
@@ -101,7 +102,7 @@ paths:
       - Auth
       summary: Sign in
       operationId: postApiV1AuthLogin
-      description: 'Sets the session cookie. Errors: invalid_credentials, account_disabled (403).'
+      description: 'Sets the session cookie. Superadmins, admins and clients with two-step login get 202 instead, and a cookie for the second step, which is valid for 10 minutes and opens nothing else: verify asks for a code, setup connects an authenticator app first. Errors: invalid_credentials, account_disabled (403).'
       requestBody:
         required: true
         content:
@@ -118,6 +119,25 @@ paths:
                 properties:
                   data:
                     $ref: '#/components/schemas/User'
+                required:
+                - data
+        '202':
+          description: The password is right, the second step follows
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      two_step:
+                        type: string
+                        enum:
+                        - verify
+                        - setup
+                    required:
+                    - two_step
                 required:
                 - data
         '401':
@@ -349,6 +369,273 @@ paths:
         '429':
           $ref: '#/components/responses/Error'
       security: []
+  /api/v1/auth/two-step/verify:
+    post:
+      tags:
+      - Auth
+      summary: Finish a login with a code
+      operationId: postApiV1AuthTwoStepVerify
+      description: 'Takes the code of the authenticator app or a recovery code, each of which works once. Sets the session cookie. Five wrong codes in a row pause the account for 15 minutes. Errors: two_step_expired (401), two_step_locked (403), two_step_code_invalid.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoStepCodeInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/two-step/setup:
+    get:
+      tags:
+      - Auth
+      summary: The key to add to an authenticator app
+      operationId: getApiV1AuthTwoStepSetup
+      description: 'After a login with the answer setup, or after /auth/two-step/start or /replace. Errors: two_step_expired (401).'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TwoStepSetup'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/two-step/enable:
+    post:
+      tags:
+      - Auth
+      summary: Finish the setup with the first code
+      operationId: postApiV1AuthTwoStepEnable
+      description: 'Sets the session cookie and ends all other sessions of the account. The recovery codes are not shown again. Errors: two_step_expired (401), two_step_code_invalid.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoStepCodeInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+                      recovery_codes:
+                        type: array
+                        items:
+                          type: string
+                    required:
+                    - user
+                    - recovery_codes
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/two-step:
+    get:
+      tags:
+      - Auth
+      summary: Two-step login of the signed-in account
+      operationId: getApiV1AuthTwoStep
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TwoStepStatus'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/two-step/recovery-codes:
+    post:
+      tags:
+      - Auth
+      summary: Replace the recovery codes
+      operationId: postApiV1AuthTwoStepRecoveryCodes
+      description: 'Errors: two_step_locked (403), two_step_code_invalid.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoStepCodeInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      recovery_codes:
+                        type: array
+                        items:
+                          type: string
+                    required:
+                    - recovery_codes
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/two-step/replace:
+    post:
+      tags:
+      - Auth
+      summary: Start connecting another phone
+      operationId: postApiV1AuthTwoStepReplace
+      description: 'Continue with /auth/two-step/setup and /auth/two-step/enable. The current phone works until then. Errors: two_step_locked (403), two_step_code_invalid.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoStepCodeInput'
+      responses:
+        '204':
+          description: The setup can start
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/two-step/start:
+    post:
+      tags:
+      - Auth
+      summary: Start turning two-step login on
+      operationId: postApiV1AuthTwoStepStart
+      description: 'Continue with /auth/two-step/setup and /auth/two-step/enable. Errors: wrong_password, two_step_enabled (409).'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password:
+                  type: string
+                  description: Needed when needs_password is true
+      responses:
+        '204':
+          description: The setup can start
+        '401':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/two-step/disable:
+    post:
+      tags:
+      - Auth
+      summary: Turn two-step login off
+      operationId: postApiV1AuthTwoStepDisable
+      description: 'Clients only. Ends all other sessions and renews the cookie of this one. Errors: two_step_mandatory (403), two_step_locked (403), two_step_code_invalid.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoStepCodeInput'
+      responses:
+        '204':
+          description: Off
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/two-step/unlock:
+    post:
+      tags:
+      - Auth
+      summary: Turn two-step login off with the link that staff sent
+      operationId: postApiV1AuthTwoStepUnlock
+      description: 'The link leads to /two-step/unlock#token=... on the website, works once and for 24 hours. Ends all sessions and opens none. Errors: unlock_link_invalid (401).'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+                  description: From the link
+              required:
+              - token
+      responses:
+        '204':
+          description: Off
+        '401':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
   /api/v1/auth/me:
     get:
       tags:
@@ -368,6 +655,506 @@ paths:
                 required:
                 - data
         '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/email/confirm:
+    post:
+      tags:
+      - Auth
+      summary: Switch to a new email address
+      operationId: postApiV1AuthEmailConfirm
+      description: >-
+        Uses the token of the emailed link once and ends every session. Errors: email_link_invalid (401), email_taken.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmEmailInput'
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/avatars/{key}:
+    get:
+      tags:
+      - Auth
+      summary: A profile photo, 256 by 256 pixels
+      operationId: getApiV1AvatarsKey
+      description: >-
+        The key is avatar_key of a user. It changes with every new photo.
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/photos/{name}:
+    get:
+      tags:
+      - Public
+      summary: A photo on a landing page
+      operationId: getApiV1PhotosName
+      description: >-
+        Values of image fields such as /photos/abc.jpg are paths below /api/v1. The published page serves its own copies. Needs no session, because the names cannot be guessed.
+      parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/addons:
+    get:
+      tags:
+      - Public
+      summary: What can be bought on top of a package
+      operationId: getApiV1Addons
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Addon'
+                required:
+                - data
+      security: []
+  /api/v1/account:
+    get:
+      tags:
+      - Account
+      summary: Everything on the settings page
+      operationId: getApiV1Account
+      description: >-
+        Clients only, like every operation below /account.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/profile:
+    put:
+      tags:
+      - Account
+      summary: Change the name and WhatsApp number
+      operationId: putApiV1AccountProfile
+      description: >-
+        A new number publishes the client's active landing pages again. Errors: invalid_name, invalid_phone.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/avatar:
+    put:
+      tags:
+      - Account
+      summary: Replace the profile photo
+      operationId: putApiV1AccountAvatar
+      description: >-
+        Takes the image as the body, at most 5 MB and 4 megapixels, and keeps the middle as a new JPEG. Errors: invalid_avatar, avatar_too_large, upload_interrupted.
+      requestBody:
+        required: true
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Account
+      summary: Remove the profile photo
+      operationId: deleteApiV1AccountAvatar
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/billing:
+    put:
+      tags:
+      - Account
+      summary: Change what invoices say about the client
+      operationId: putApiV1AccountBilling
+      description: >-
+        Applies to invoices that are not paid yet. Errors: invalid_tax_id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillingInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/emails:
+    put:
+      tags:
+      - Account
+      summary: Choose which optional emails to get
+      operationId: putApiV1AccountEmails
+      description: >-
+        Invoices, overdue notices and security messages are always sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailChoicesInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/email:
+    post:
+      tags:
+      - Account
+      summary: Ask for another email address
+      operationId: postApiV1AccountEmail
+      description: >-
+        Sends a link to the new address. Nothing changes until it is used. Errors: wrong_password, same_email, email_taken, no_password, email_change_too_soon, email_unavailable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeEmailInput'
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/password:
+    put:
+      tags:
+      - Account
+      summary: Change the password
+      operationId: putApiV1AccountPassword
+      description: >-
+        Ends every other session. A client without a password gets one through /auth/password/forgot. Errors: wrong_password, no_password.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordInput'
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/sessions/end-others:
+    post:
+      tags:
+      - Account
+      summary: Sign out everywhere else
+      operationId: postApiV1AccountSessionsEndOthers
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/google:
+    post:
+      tags:
+      - Account
+      summary: Connect the pending Google account
+      operationId: postApiV1AccountGoogle
+      description: >-
+        First send the browser to /auth/google/start?connect=1. It comes back to /dashboard/settings with ?google=connect, cancelled or failed. Errors: google_expired (409), google_taken, wrong_password, no_password.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/google/disconnect:
+    post:
+      tags:
+      - Account
+      summary: Stop signing in with Google
+      operationId: postApiV1AccountGoogleDisconnect
+      description: >-
+        Errors: wrong_password, no_password.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Account'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/export:
+    get:
+      tags:
+      - Account
+      summary: A copy of the client's data
+      operationId: getApiV1AccountExport
+      description: >-
+        Account, services, invoices and tickets as a JSON file. Without secrets and without the content of databases.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/account/delete:
+    post:
+      tags:
+      - Account
+      summary: Delete the account
+      operationId: postApiV1AccountDelete
+      description: >-
+        Refused with account_in_use while there are services or unpaid invoices. Orders and invoices are kept, everything else about the client is erased. Errors: wrong_password, no_password.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordInput'
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/me/language:
+    put:
+      tags:
+      - Auth
+      summary: Choose the language of emails and invoices
+      operationId: putApiV1AuthMeLanguage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                language:
+                  $ref: '#/components/schemas/Language'
+              required:
+              - language
+      responses:
+        '204':
+          description: Saved
+        '401':
+          $ref: '#/components/responses/Error'
+        '422':
           $ref: '#/components/responses/Error'
   /api/v1/packages:
     get:
@@ -394,7 +1181,7 @@ paths:
     get:
       tags:
       - Catalogue
-      summary: Whether client databases are backed up
+      summary: Whether databases and files of clients are backed up
       operationId: getApiV1BackupPolicy
       description: >-
         Do not promise backups while enabled is false.
@@ -849,6 +1636,102 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/visits:
+    get:
+      tags:
+      - Client
+      summary: Visitors and page views per day
+      operationId: getDeploymentVisits
+      description: >-
+        One entry per day in Jakarta, the last one is today. Counts are null for days before the service was installed.
+        A visitor who comes back on another day counts again, so do not add up visitors of several days. Updated about
+        every 2 minutes.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: days
+        in: query
+        schema:
+          type: integer
+          enum:
+          - 7
+          - 30
+          - 90
+          default: 30
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VisitDay'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/usage:
+    get:
+      tags:
+      - Client
+      summary: Load and traffic of one service
+      operationId: getDeploymentUsage
+      description: >-
+        CPU and memory are only given as a share of what the package allows. Readings are up to 30 seconds old.
+        Errors: service_not_installed (409), usage_unavailable (502).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: range
+        in: query
+        schema:
+          type: string
+          enum:
+          - 1h
+          - 6h
+          - 24h
+          - 7d
+          default: 24h
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ClientUsage'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/content:
     get:
       tags:
@@ -962,7 +1845,7 @@ paths:
       summary: Replace a backend's source and environment variables
       operationId: putApiV1DeploymentsByidApp
       description: >-
-        Allowed while status is pending_payment, active or failed. A paid backend is redeployed. Errors: invalid_image, invalid_repo, invalid_env, invalid_state.
+        Allowed while status is pending_payment, active or failed. A paid backend is redeployed. Errors: invalid_image, invalid_repo, invalid_env, invalid_folder, invalid_state.
       parameters:
       - name: id
         in: path
@@ -975,7 +1858,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/App'
+              $ref: '#/components/schemas/AppSettingsInput'
       responses:
         '200':
           description: OK
@@ -1000,10 +1883,10 @@ paths:
     get:
       tags:
       - Client
-      summary: Backups of a backend's database, newest first
+      summary: Backups of a backend's database and files, newest first
       operationId: getApiV1DeploymentsByidBackups
       description: >-
-        Only backups that can be restored. 404 while there is no database.
+        Only backups that can be restored. Those of the database need the backup add-on, see database_days. 404 while there is neither a database nor kept files.
       parameters:
       - name: id
         in: path
@@ -1027,14 +1910,177 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/backups/{backup}/download:
+    get:
+      tags:
+      - Client
+      summary: Download a backup of the database
+      operationId: getApiV1DeploymentsByidBackupsBybackupDownload
+      description: >-
+        A gzipped SQL dump, or an RDB file for Valkey. Needs the backup add-on. The answer has no length and breaks off when the stored file is damaged. Errors: backup_addon_required, backups_disabled.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: backup
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/gzip:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/backups/addon:
+    get:
+      tags:
+      - Client
+      summary: The backup add-on of a database, and the days on sale
+      operationId: getApiV1DeploymentsByidBackupsAddon
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/BackupPlan'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Buy the backup add-on, or more days
+      operationId: postApiV1DeploymentsByidBackupsAddon
+      description: >-
+        Returns the invoice to pay, or the open one for the same add-on. The days are active once it is paid. Errors: addon_unavailable, and the values of blocked in BackupPlan.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                addon_id:
+                  type: integer
+              required:
+              - addon_id
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/backups/addon/renewal:
+    put:
+      tags:
+      - Client
+      summary: Keep the backup add-on after this term, or stop it then
+      operationId: putApiV1DeploymentsByidBackupsAddonRenewal
+      description: >-
+        An open renewal is replaced by one with the right amount. Errors: no_backup_addon.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                renew:
+                  type: boolean
+              required:
+              - renew
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/BackupPlan'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/restore:
     post:
       tags:
       - Client
-      summary: Replace the database with a backup
+      summary: Replace the database or the files with a backup
       operationId: postApiV1DeploymentsByidRestore
       description: >-
-        Runs in the background; the deployment is queued and provisioning meanwhile. The current data is saved first as a backup of kind before_restore. If that fails, nothing changes. The backend must be active or failed. Errors: backups_disabled, invalid_state.
+        Replaces what the backup holds, see its content. Runs in the background; the deployment is queued and provisioning meanwhile. The current data is saved first as a backup of kind before_restore. If that fails, nothing changes. The backend must be active or failed. Errors: backups_disabled, invalid_state, backup_addon_required.
       parameters:
       - name: id
         in: path
@@ -1103,6 +2149,424 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/update:
+    get:
+      tags:
+      - Client
+      summary: Look for a newer version of an application
+      operationId: getApiV1DeploymentsByidUpdate
+      description: >-
+        Backends from a Docker image or Git repository, while status is active. Compares what runs with the image tag in its registry, or
+        the default branch of the repository. Takes a few seconds. At most 20 per minute. Errors: invalid_state, update_running,
+        no_update_check (a ZIP has nothing to compare with), source_unavailable, and 503 update_check_failed.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UpdateCheck'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Update an application without interrupting it
+      operationId: postApiV1DeploymentsByidUpdate
+      description: >-
+        Backends only, while status is active. The new version starts next to the old one, and visitors move over once it works. When it does
+        not, the old version stays and update.state becomes failed. The status stays active all the time, so follow update.state.
+        Errors: invalid_state, update_running, upload_required, upload_missing.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                upload_id:
+                  type: integer
+                  format: int64
+                  description: The new project, required when the application is made from a ZIP.
+      responses:
+        '202':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Deployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/upgrade:
+    get:
+      tags:
+      - Client
+      summary: List the bigger packages for a service
+      operationId: getApiV1DeploymentsByidUpgrade
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Upgrades'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Get or create the invoice that upgrades a service
+      operationId: postApiV1DeploymentsByidUpgrade
+      description: >-
+        Charges the price difference for the rest of the term. The package changes once the invoice is paid. Asking for
+        another package closes the open invoice. Errors: invalid_state, renewal_first, part_of_bundle,
+        upgrade_unavailable, not_an_upgrade, upgrade_no_room.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                package_id:
+                  type: integer
+                  format: int64
+              required:
+              - package_id
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/photos:
+    post:
+      tags:
+      - Client
+      summary: Upload a photo for a landing page
+      operationId: postApiV1DeploymentsByidPhotos
+      description: >-
+        Takes the image as the body, at most 15 MB, and stores a smaller copy. Put the returned value in an image field and save the content. A photo that the page does not show is deleted after a day. Errors: invalid_photo, photo_too_large, upload_interrupted, no_content, invalid_state, storage_full, photos_after_payment.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          image/*:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      value:
+                        type: string
+                    required:
+                    - value
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/storage:
+    get:
+      tags:
+      - Client
+      summary: The storage of a service and what can be added
+      operationId: getApiV1DeploymentsByidStorage
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/StoragePlan'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Get or create the invoice for extra storage
+      operationId: postApiV1DeploymentsByidStorage
+      description: >-
+        Charges the price for the rest of the term, and the whole price with every renewal. The storage grows once the invoice is paid, without a restart. Errors: invalid_state, renewal_first, upgrade_unavailable, storage_unused, storage_ending, addon_unavailable, storage_no_room.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                addon_id:
+                  type: integer
+                  format: int64
+              required:
+              - addon_id
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/storage/renewal:
+    put:
+      tags:
+      - Client
+      summary: Keep the extra storage, or stop it at the end of the term
+      operationId: putApiV1DeploymentsByidStorageRenewal
+      description: >-
+        Replaces a renewal invoice that is still open. Errors: no_extra_storage.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                renew:
+                  type: boolean
+              required:
+              - renew
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/StoragePlan'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/database/upgrade:
+    get:
+      tags:
+      - Client
+      summary: List the bigger packages for a database
+      operationId: getApiV1DeploymentsByidDatabaseUpgrade
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Upgrades'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Get or create the invoice that upgrades a database
+      operationId: postApiV1DeploymentsByidDatabaseUpgrade
+      description: >-
+        Charges the price difference for the rest of the term. The package changes once the invoice is paid. Asking for
+        another package closes the open invoice. Errors: invalid_state, renewal_first, part_of_bundle,
+        upgrade_unavailable, not_an_upgrade, upgrade_no_room.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                package_id:
+                  type: integer
+                  format: int64
+              required:
+              - package_id
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/renewal:
     post:
       tags:
@@ -1111,7 +2575,7 @@ paths:
       operationId: postApiV1DeploymentsByidRenewal
       description: >-
         Returns the open renewal, or creates one for the term after the current one. Renewals also appear by themselves,
-        7 days before the end of a monthly term and 30 days before the end of a yearly one. Errors: not_renewable.
+        10 days before the end of the term. Errors: not_renewable.
       parameters:
       - name: id
         in: path
@@ -1137,6 +2601,60 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/database/access:
+    put:
+      tags:
+      - Client
+      summary: Choose who may connect to a database without a backend
+      operationId: putApiV1DeploymentsByidDatabaseAccess
+      description: >-
+        Replaces the whole list. The server gets it in the background; connection.applied tells when. Errors:
+        not_a_public_database, invalid_network, private_network.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                open:
+                  type: boolean
+                  description: Lets every address connect, and ignores networks.
+                networks:
+                  type: array
+                  maxItems: 50
+                  description: Empty keeps everyone out.
+                  items:
+                    $ref: '#/components/schemas/Network'
+              required:
+              - open
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DatabaseDetail'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/database/renewal:
     post:
       tags:
@@ -1145,7 +2663,7 @@ paths:
       operationId: postApiV1DeploymentsByidDatabaseRenewal
       description: >-
         Returns the open renewal, or creates one for the term after the current one. Renewals also appear by themselves,
-        7 days before the end of a monthly term and 30 days before the end of a yearly one. Errors: not_renewable.
+        10 days before the end of the term. Errors: not_renewable.
       parameters:
       - name: id
         in: path
@@ -1294,10 +2812,11 @@ paths:
     get:
       tags:
       - Client
-      summary: Read a backend's database and its login
+      summary: Read a database and its login
       operationId: getApiV1DeploymentsByidDatabase
       description: >-
-        404 while the backend has none. The host only resolves for the backend itself.
+        404 while there is none. The host of a backend's database only resolves for that backend. A database without a
+        backend can be reached from anywhere its access list allows, with encryption.
       parameters:
       - name: id
         in: path
@@ -1812,7 +3331,7 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: '#/components/schemas/User'
+                      $ref: '#/components/schemas/Admin'
                 required:
                 - data
         '401':
@@ -1840,7 +3359,7 @@ paths:
                 type: object
                 properties:
                   data:
-                    $ref: '#/components/schemas/User'
+                    $ref: '#/components/schemas/Admin'
                 required:
                 - data
         '401':
@@ -1880,7 +3399,7 @@ paths:
                 type: object
                 properties:
                   data:
-                    $ref: '#/components/schemas/User'
+                    $ref: '#/components/schemas/Admin'
                 required:
                 - data
         '401':
@@ -1916,6 +3435,29 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
         '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/admins/{id}/two-step:
+    delete:
+      tags:
+      - Admin accounts
+      summary: Reset the two-step login of an admin
+      operationId: deleteApiV1AdminAdminsIdTwoStep
+      description: For an admin who lost the phone and the recovery codes. Ends their sessions. The next login sets it up again.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '204':
+          description: Reset
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
           $ref: '#/components/responses/Error'
   /api/v1/admin/overview:
     get:
@@ -2066,6 +3608,35 @@ paths:
         '403':
           $ref: '#/components/responses/Error'
         '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/customers/{id}/two-step-unlock:
+    post:
+      x-features:
+      - customers
+      tags:
+      - Admin
+      summary: Email a client a link that turns two-step login off
+      operationId: postApiV1AdminCustomersIdTwoStepUnlock
+      description: 'For a client who lost the phone and the recovery codes. Check who is asking first. At most one email every 5 minutes. Errors: two_step_off (409), email_unavailable (503).'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '204':
+          description: Sent, unless one was sent minutes ago
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '503':
           $ref: '#/components/responses/Error'
   /api/v1/admin/nodes:
     get:
@@ -2404,6 +3975,155 @@ paths:
         '422':
           $ref: '#/components/responses/Error'
         '502':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/security/mining:
+    get:
+      x-features:
+      - security
+      tags:
+      - Admin security
+      summary: Services that seem to mine cryptocurrency, the latest 50 decisions, and whether each node is guarded
+      operationId: getAdminSecurityMining
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MiningReport'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/security/mining/summary:
+    get:
+      x-features:
+      - security
+      tags:
+      - Admin security
+      summary: How many cases wait for a decision
+      operationId: getAdminSecurityMiningSummary
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      count:
+                        type: integer
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/security/mining/{id}/suspend:
+    post:
+      x-features:
+      - security
+      tags:
+      - Admin security
+      summary: Suspend the service of a case
+      description: 'Runs in the background. The case closes once the service is stopped. Errors: already_decided, invalid_state (409).'
+      operationId: postAdminSecurityMiningSuspend
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: The case as it is now
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MiningCase'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/security/mining/{id}/safe:
+    post:
+      x-features:
+      - security
+      tags:
+      - Admin security
+      summary: Close a case as harmless
+      description: 'The same signals open no new case for 30 days. Errors: already_decided (409).'
+      operationId: postAdminSecurityMiningSafe
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: The case as it is now
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MiningCase'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/security/mining/{id}/restore:
+    post:
+      x-features:
+      - security
+      tags:
+      - Admin security
+      summary: Bring back a service that was suspended for mining
+      description: 'Runs in the background. Errors: invalid_state, renewal_unpaid (409).'
+      operationId: postAdminSecurityMiningRestore
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: The case as it is now
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MiningCase'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
           $ref: '#/components/responses/Error'
   /api/v1/admin/monitoring/incidents:
     get:
@@ -2823,7 +4543,7 @@ paths:
       operationId: postApiV1AdminDeploymentsByidRenewal
       description: >-
         Returns the open renewal, or creates one for the term after the current one. Renewals also appear by themselves,
-        7 days before the end of a monthly term and 30 days before the end of a yearly one. Errors: not_renewable.
+        10 days before the end of the term. Errors: not_renewable.
       parameters:
       - name: id
         in: path
@@ -2861,7 +4581,7 @@ paths:
       operationId: postApiV1AdminDeploymentsByidDatabaseRenewal
       description: >-
         Returns the open renewal, or creates one for the term after the current one. Renewals also appear by themselves,
-        7 days before the end of a monthly term and 30 days before the end of a yearly one. Errors: not_renewable.
+        10 days before the end of the term. Errors: not_renewable.
       parameters:
       - name: id
         in: path
@@ -2973,10 +4693,10 @@ paths:
       - backups
       tags:
       - Admin backups
-      summary: Client databases with their latest backup
+      summary: Databases and files of clients with their latest backup
       operationId: getApiV1AdminBackups
       description: >-
-        Databases without a recent backup come first.
+        One row for the database and one for the files of a backend. Those without a recent backup come first.
       parameters:
       - name: q
         in: query
@@ -3005,7 +4725,7 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: '#/components/schemas/ProtectedDatabase'
+                      $ref: '#/components/schemas/ProtectedData'
                   meta:
                     $ref: '#/components/schemas/PageMeta'
                 required:
@@ -3112,7 +4832,7 @@ paths:
       summary: Back up now
       operationId: postApiV1AdminBackupsByidRun
       description: >-
-        Errors: backups_disabled, invalid_state, backup_running.
+        Saves the database and the files, whichever the backend has. Errors: backups_disabled, invalid_state, backup_running.
       parameters:
       - name: id
         in: path
@@ -3148,10 +4868,10 @@ paths:
       - backups
       tags:
       - Admin backups
-      summary: Replace the database with a backup
+      summary: Replace the database or the files with a backup
       operationId: postApiV1AdminBackupsByidRestore
       description: >-
-        Like the restore of clients, optionally on another node and without saving the current data. Errors also: node_unavailable, migration_pending.
+        Like the restore of clients, optionally on another node and without saving the current data. On another node the backend also gets its other data, from the latest backup when without_copy is true. Errors also: node_unavailable, migration_pending, no_backup.
       parameters:
       - name: id
         in: path
@@ -3186,6 +4906,106 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
         '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/addons:
+    get:
+      x-features:
+      - packages
+      tags:
+      - Admin billing
+      summary: All add-ons, including inactive ones
+      operationId: getApiV1AdminAddons
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Addon'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      x-features:
+      - packages
+      tags:
+      - Admin billing
+      summary: Add an add-on
+      operationId: postApiV1AdminAddons
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddonInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Addon'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/addons/{id}:
+    put:
+      x-features:
+      - packages
+      tags:
+      - Admin billing
+      summary: Change an add-on
+      operationId: putApiV1AdminAddonsByid
+      description: >-
+        What clients already bought keeps its size and price. The kind never changes.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddonInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Addon'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
           $ref: '#/components/responses/Error'
         '422':
           $ref: '#/components/responses/Error'
@@ -4045,16 +5865,26 @@ components:
           description: False while no storage is configured.
           type: boolean
         retention_days:
+          description: Of databases without the backup add-on. Only staff can use those.
+          type: integer
+        files_retention_days:
           type: integer
       required:
       - enabled
       - retention_days
+      - files_retention_days
     ClientBackup:
       type: object
       properties:
         id:
           type: integer
           format: int64
+        content:
+          description: What the backup holds. files are the kept folders of a backend.
+          type: string
+          enum:
+          - database
+          - files
         kind:
           description: before_restore keeps what a restore replaced.
           type: string
@@ -4070,22 +5900,127 @@ components:
           description: The state of the data that the backup holds.
           type: integer
           format: int64
+        unchanged_at:
+          description: Files only. When they were last found to be the same as in this backup.
+          type:
+          - integer
+          - 'null'
+          format: int64
       required:
       - id
+      - content
       - kind
       - size_bytes
+      - unchanged_at
       - started_at
     ClientBackups:
       allOf:
       - $ref: '#/components/schemas/BackupPolicy'
       - type: object
         properties:
+          database_days:
+            description: How long the backup add-on keeps backups of the database. 0 without it, null without a database.
+            type:
+            - integer
+            - 'null'
           backups:
             type: array
             items:
               $ref: '#/components/schemas/ClientBackup'
         required:
+        - database_days
         - backups
+    BackupPlan:
+      type: object
+      properties:
+        days:
+          type: integer
+          description: 0 without the add-on.
+        price_idr:
+          type: integer
+          format: int64
+          description: What the add-on costs per term.
+        ends:
+          type: boolean
+          description: The client stops it at the end of the term.
+        ends_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When an add-on stops that was not renewed. Unix epoch milliseconds (UTC)
+        renewal_idr:
+          type: integer
+          format: int64
+          description: What the whole order costs per term from the next one on.
+        billing_cycle:
+          type: string
+          enum:
+          - monthly
+          - yearly
+        expires_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        days_left:
+          type: integer
+        blocked:
+          type: string
+          description: Why nothing can be bought now. Empty when it can.
+          enum:
+          - ''
+          - invalid_state
+          - renewal_first
+          - backups_ending
+          - backups_disabled
+        options:
+          type: array
+          description: Only those with more days than now.
+          items:
+            type: object
+            properties:
+              addon_id:
+                type: integer
+                format: int64
+              days:
+                type: integer
+              price_idr:
+                type: integer
+                format: int64
+                description: What every later term costs.
+              amount_idr:
+                type: integer
+                format: int64
+                description: To pay now, for the rest of the term.
+              credit_idr:
+                type: integer
+                format: int64
+                description: The part of amount_idr above the price, because of the least amount that can be paid. The next renewal is that much cheaper.
+            required:
+            - addon_id
+            - days
+            - price_idr
+            - amount_idr
+            - credit_idr
+        invoice:
+          description: The unpaid purchase, if there is one.
+          anyOf:
+          - $ref: '#/components/schemas/Invoice'
+          - type: 'null'
+      required:
+      - days
+      - price_idr
+      - ends
+      - ends_at
+      - renewal_idr
+      - billing_cycle
+      - expires_at
+      - days_left
+      - blocked
+      - options
+      - invoice
     ClientRestoreInput:
       type: object
       properties:
@@ -4100,6 +6035,12 @@ components:
         id:
           type: integer
           format: int64
+        content:
+          description: What the backup holds. files are the kept folders of a backend.
+          type: string
+          enum:
+          - database
+          - files
         kind:
           description: before_restore keeps what a restore replaced.
           type: string
@@ -4132,12 +6073,20 @@ components:
         created_at:
           type: integer
           format: int64
+        unchanged_at:
+          description: Files only. When they were last found to be the same as in this backup.
+          type:
+          - integer
+          - 'null'
+          format: int64
       required:
       - id
+      - content
       - kind
       - status
       - size_bytes
       - error
+      - unchanged_at
       - started_at
       - finished_at
       - created_at
@@ -4158,12 +6107,18 @@ components:
           type: boolean
       required:
       - backup_id
-    ProtectedDatabase:
+    ProtectedData:
       type: object
       properties:
         deployment_id:
           type: integer
           format: int64
+        content:
+          description: What the backup holds. files are the kept folders of a backend.
+          type: string
+          enum:
+          - database
+          - files
         site_name:
           type: string
         status:
@@ -4177,6 +6132,9 @@ components:
           format: int64
         node_name:
           type: string
+        backup_days:
+          description: Of the client's backup add-on. 0 without it, and for files.
+          type: integer
         last_backup_at:
           type:
           - integer
@@ -4198,12 +6156,14 @@ components:
           type: boolean
       required:
       - deployment_id
+      - content
       - site_name
       - status
       - user_name
       - user_email
       - vps_node_id
       - node_name
+      - backup_days
       - last_backup_at
       - last_size_bytes
       - last_error
@@ -4215,6 +6175,9 @@ components:
       - type: object
         properties:
           databases:
+            type: integer
+          files:
+            description: Backends that keep files.
             type: integer
           late:
             type: integer
@@ -4229,6 +6192,7 @@ components:
             type: string
         required:
         - databases
+        - files
         - late
         - size_bytes
         - simulated
@@ -4339,6 +6303,103 @@ components:
         ram_limit_mb:
           type: number
           description: 0 while the service is stopped.
+    MiningCase:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        deployment_id:
+          type: integer
+          format: int64
+        level:
+          type: string
+          enum: [suspected, certain]
+          description: certain when a known miner or pool was seen, suspected when the service only behaves like one.
+        signals:
+          type: array
+          items:
+            type: object
+            properties:
+              kind:
+                type: string
+                enum: [process, command, setting, program, pool, port, cpu]
+              detail:
+                type: string
+                description: What was seen. It can hold text the client chose.
+              count:
+                type: integer
+                description: Refused connections of a pool or port, percentage of a cpu signal, otherwise 0.
+        status:
+          type: string
+          enum: [open, suspended, safe]
+        detected_at:
+          type: integer
+          format: int64
+        last_seen_at:
+          type: integer
+          format: int64
+        resolved_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        resolved_by_name:
+          type:
+          - string
+          - 'null'
+        site_name:
+          type: string
+        template_type:
+          type: string
+        repo_or_image:
+          type: string
+        deployment_status:
+          type: string
+        still_suspended:
+          type: boolean
+          description: false once staff brought the service back.
+        user_id:
+          type: integer
+          format: int64
+        user_name:
+          type: string
+        user_email:
+          type: string
+        node_name:
+          type:
+          - string
+          - 'null'
+    MiningReport:
+      type: object
+      properties:
+        open:
+          type: array
+          items:
+            $ref: '#/components/schemas/MiningCase'
+        resolved:
+          type: array
+          items:
+            $ref: '#/components/schemas/MiningCase'
+        nodes:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+                format: int64
+              name:
+                type: string
+              scanned_at:
+                type:
+                - integer
+                - 'null'
+                format: int64
+                description: The last complete scan since the API started.
+              problem:
+                type: string
+                description: Why the last scan was not complete, otherwise empty.
     Incident:
       type: object
       properties:
@@ -4411,6 +6472,9 @@ components:
                 type: string
               package_name:
                 type: string
+              package_name_en:
+                type: string
+                description: English name. Empty when there is none.
               user_name:
                 type: string
               status:
@@ -4461,6 +6525,69 @@ components:
               $ref: '#/components/schemas/Points'
             requests_per_minute:
               $ref: '#/components/schemas/Points'
+    VisitDay:
+      type: object
+      properties:
+        day:
+          type: integer
+          format: int64
+          description: Midnight in Jakarta, epoch milliseconds.
+        visitors:
+          type:
+          - integer
+          - 'null'
+        page_views:
+          type:
+          - integer
+          - 'null'
+    ClientUsage:
+      type: object
+      description: Values at from, from + step_ms and so on. null means not measured.
+      properties:
+        from:
+          type: integer
+          format: int64
+        step_ms:
+          type: integer
+          format: int64
+        values:
+          type: object
+          description: The database values are missing without a database.
+          properties:
+            cpu_percent:
+              $ref: '#/components/schemas/Points'
+            ram_percent:
+              $ref: '#/components/schemas/Points'
+            database_cpu_percent:
+              $ref: '#/components/schemas/Points'
+            database_ram_percent:
+              $ref: '#/components/schemas/Points'
+            requests_ok:
+              $ref: '#/components/schemas/Points'
+            requests_client_error:
+              $ref: '#/components/schemas/Points'
+            requests_server_error:
+              $ref: '#/components/schemas/Points'
+            bytes_out_per_second:
+              $ref: '#/components/schemas/Points'
+            p95_ms:
+              $ref: '#/components/schemas/Points'
+        totals:
+          type: object
+          description: Over the whole period.
+          properties:
+            requests:
+              type: number
+            errors:
+              type: number
+              description: Responses with a 5xx status.
+            bytes_out:
+              type: number
+            p95_ms:
+              type:
+              - number
+              - 'null'
+              description: 95% of the requests were answered within this time.
     SiteSeries:
       type: object
       description: Values at from, from + step_ms and so on. null means not measured.
@@ -4528,9 +6655,152 @@ components:
       - page
       - per_page
       - total
+    BillingProfile:
+      type: object
+      properties:
+        company:
+          type: string
+          maxLength: 120
+        address:
+          type: string
+          maxLength: 300
+        tax_id:
+          type: string
+          description: NPWP or NIK, 15 or 16 digits, or empty.
+      required:
+      - company
+      - address
+      - tax_id
+    Account:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/User'
+        has_password:
+          type: boolean
+          description: False for clients who only ever used Google.
+        google_linked:
+          type: boolean
+        billing:
+          $ref: '#/components/schemas/BillingProfile'
+        deletion_blockers:
+          type: object
+          description: The account can be deleted once both are 0.
+          properties:
+            services:
+              type: integer
+            unpaid_invoices:
+              type: integer
+          required:
+          - services
+          - unpaid_invoices
+      required:
+      - user
+      - has_password
+      - google_linked
+      - billing
+      - deletion_blockers
+    ProfileInput:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 120
+        phone:
+          type: string
+          maxLength: 20
+      required:
+      - name
+      - phone
+    BillingInput:
+      type: object
+      properties:
+        company:
+          type: string
+          maxLength: 120
+        address:
+          type: string
+          maxLength: 300
+        tax_id:
+          type: string
+          maxLength: 30
+          description: Dots, dashes and spaces are ignored.
+    EmailChoicesInput:
+      type: object
+      properties:
+        email_reminders:
+          type: boolean
+          description: Reminders before a renewal is due.
+        email_tickets:
+          type: boolean
+          description: Answers to support tickets.
+      required:
+      - email_reminders
+      - email_tickets
+    ChangeEmailInput:
+      type: object
+      properties:
+        email:
+          type: string
+          maxLength: 190
+        password:
+          type: string
+          maxLength: 72
+        code:
+          type: string
+          maxLength: 40
+          description: A code of the second login step, or a recovery code. Only needed when the account uses two-step login.
+      required:
+      - email
+      - password
+    ConfirmEmailInput:
+      type: object
+      properties:
+        token:
+          type: string
+      required:
+      - token
+    ChangePasswordInput:
+      type: object
+      properties:
+        current_password:
+          type: string
+          maxLength: 72
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+        code:
+          type: string
+          maxLength: 40
+          description: A code of the second login step, or a recovery code. Only needed when the account uses two-step login.
+      required:
+      - current_password
+      - password
+    PasswordInput:
+      type: object
+      properties:
+        password:
+          type: string
+          maxLength: 72
+        code:
+          type: string
+          maxLength: 40
+          description: A code of the second login step, or a recovery code. Only needed when the account uses two-step login.
+      required:
+      - password
+    Language:
+      type: string
+      enum:
+      - id
+      - en
+      default: id
     User:
       type: object
       properties:
+        language:
+          $ref: '#/components/schemas/Language'
         id:
           type: integer
           format: int64
@@ -4555,6 +6825,15 @@ components:
         is_active:
           type: boolean
           description: Deactivated accounts cannot sign in.
+        avatar_key:
+          type:
+          - string
+          - 'null'
+          description: Address of the profile photo, see /avatars/{key}.
+        email_reminders:
+          type: boolean
+        email_tickets:
+          type: boolean
         created_at:
           type: integer
           format: int64
@@ -4571,6 +6850,9 @@ components:
       - role
       - permissions
       - is_active
+      - avatar_key
+      - email_reminders
+      - email_tickets
       - created_at
       - updated_at
     Feature:
@@ -4580,6 +6862,7 @@ components:
       - nodes
       - monitoring
       - deployments
+      - security
       - backups
       - orders
       - customers
@@ -4587,6 +6870,56 @@ components:
       - vouchers
       - templates
       - support
+    Admin:
+      allOf:
+      - $ref: '#/components/schemas/User'
+      - type: object
+        properties:
+          two_step_at:
+            type:
+            - integer
+            - 'null'
+            format: int64
+            description: Unix epoch milliseconds (UTC). Null until the admin has set up two-step login.
+        required:
+        - two_step_at
+    TwoStepCodeInput:
+      type: object
+      properties:
+        code:
+          type: string
+          maxLength: 40
+          description: Six digits from the app, or a recovery code. Spaces, hyphens and case do not matter.
+      required:
+      - code
+    TwoStepSetup:
+      type: object
+      properties:
+        secret:
+          type: string
+          description: Base32 key to type in by hand
+        uri:
+          type: string
+          description: The otpauth address for the QR code
+      required:
+      - secret
+      - uri
+    TwoStepStatus:
+      type: object
+      properties:
+        enabled_at:
+          type: [integer, 'null']
+          format: int64
+          description: Unix epoch milliseconds (UTC). Null while it is off.
+        recovery_codes_left:
+          type: integer
+        needs_password:
+          type: boolean
+          description: False for accounts that only sign in with Google.
+      required:
+      - enabled_at
+      - recovery_codes_left
+      - needs_password
     AdminInput:
       type: object
       properties:
@@ -4618,6 +6951,8 @@ components:
     RegisterInput:
       type: object
       properties:
+        language:
+          $ref: '#/components/schemas/Language'
         name:
           type: string
           minLength: 2
@@ -4640,6 +6975,8 @@ components:
     GoogleRegisterInput:
       type: object
       properties:
+        language:
+          $ref: '#/components/schemas/Language'
         name:
           type: string
           minLength: 2
@@ -4666,7 +7003,7 @@ components:
       properties:
         storage_gb:
           type: integer
-          description: Enforced for databases. Otherwise informative, and 0 promises nothing.
+          description: The hard limit of a database, of the files that a backend keeps, or of the photos on a landing page. At least 1, and 0 for bundles. Raising it applies to existing services at once, lowering it only to new orders.
         ram_mb:
           type: integer
         cpu:
@@ -4676,6 +7013,11 @@ components:
           items:
             type: string
             description: Line shown on the pricing page, in Indonesian.
+        items_en:
+          type: array
+          items:
+            type: string
+          description: The same lines in English. Missing or empty when there are none.
       required:
       - storage_gb
       - ram_mb
@@ -4714,8 +7056,14 @@ components:
           type: string
         name:
           type: string
+        name_en:
+          type: string
+          description: English name. Empty when there is none.
         description:
           type: string
+        description_en:
+          type: string
+          description: English text. Empty when there is none.
         price_monthly_idr:
           type: integer
           format: int64
@@ -4765,8 +7113,16 @@ components:
           type: string
         name:
           type: string
+        name_en:
+          type: string
+          maxLength: 120
+          description: English name. Empty when there is none.
         description:
           type: string
+        description_en:
+          type: string
+          maxLength: 500
+          description: English text. Empty when there is none.
         price_monthly_idr:
           type: integer
           format: int64
@@ -4828,7 +7184,8 @@ components:
           - textarea
           - url
           - list
-          description: Limits are 200 characters for text, 5000 for textarea and 100 rows for list. url must be https.
+          - image
+          description: Limits are 200 characters for text, 5000 for textarea and 100 rows for list. url must be https. image holds an uploaded photo as /photos/<name>, or an https link.
         columns:
           type: array
           maxItems: 10
@@ -5104,9 +7461,22 @@ components:
       - code
       - path
       - detail
-    AppSettings:
+    AppSettingsInput:
       allOf:
       - $ref: '#/components/schemas/App'
+      - type: object
+        properties:
+          storage_folders:
+            description: >-
+              Folders to keep between deployments, besides the automatic ones (/data, the usual upload folders of the
+              tech stack and the volumes of the image). Relative to the working folder of the app, or absolute.
+            type: array
+            maxItems: 10
+            items:
+              type: string
+    AppSettings:
+      allOf:
+      - $ref: '#/components/schemas/AppSettingsInput'
       - type: object
         properties:
           upload:
@@ -5116,6 +7486,7 @@ components:
             - type: 'null'
         required:
         - upload
+        - storage_folders
     App:
       allOf:
       - $ref: '#/components/schemas/AppSource'
@@ -5161,6 +7532,10 @@ components:
           allOf:
           - $ref: '#/components/schemas/DatabaseEngine'
           description: For the database of a backend or a bundle. MySQL when left out.
+        backup_addon_id:
+          type: integer
+          format: int64
+          description: Adds the backup add-on to the database.
         voucher_code:
           type: string
           description: Any letter case.
@@ -5179,9 +7554,34 @@ components:
           allOf:
           - $ref: '#/components/schemas/Address'
           - $ref: '#/components/schemas/AppSource'
+        database:
+          type: object
+          description: Required when package_id is a database, which is then ordered without a backend.
+          properties:
+            site_name:
+              type: string
+              minLength: 2
+              maxLength: 120
+            subdomain:
+              type: string
+              description: The host becomes <subdomain>.heycloud.id.
+          required:
+          - site_name
+          - subdomain
       required:
       - package_id
       - billing_cycle
+    Network:
+      type: object
+      properties:
+        cidr:
+          type: string
+          description: A public IPv4 address, or a range from /8 to /32.
+        note:
+          type: string
+          maxLength: 60
+      required:
+      - cidr
     DatabaseEngine:
       type: string
       enum:
@@ -5207,6 +7607,10 @@ components:
           enum:
           - monthly
           - yearly
+        backup_addon_id:
+          type: integer
+          format: int64
+          description: Adds the backup add-on.
         voucher_code:
           type: string
           description: Any letter case.
@@ -5220,6 +7624,9 @@ components:
         description:
           type: string
           description: What is renewed. A bundle is renewed as a whole.
+        description_en:
+          type: string
+          description: English text. Empty when there is none.
         amount_idr:
           type: integer
           format: int64
@@ -5246,6 +7653,88 @@ components:
       - billing_cycle
       - invoice_id
       - cut_off_at
+    Upgrades:
+      type: object
+      properties:
+        package_name:
+          type: string
+        package_name_en:
+          type: string
+          description: English name. Empty when there is none.
+        price_idr:
+          type: integer
+          format: int64
+          description: What the client pays per term for the current package.
+        renewal_idr:
+          type: integer
+          format: int64
+          description: What the whole order costs per term now. An order can hold a backend and its database.
+        billing_cycle:
+          type: string
+          enum:
+          - monthly
+          - yearly
+        expires_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        days_left:
+          type: integer
+        blocked:
+          type: string
+          description: Why nothing can be upgraded now. Empty when it can.
+          enum:
+          - ''
+          - invalid_state
+          - renewal_first
+          - part_of_bundle
+          - upgrade_unavailable
+        options:
+          type: array
+          items:
+            type: object
+            properties:
+              package_id:
+                type: integer
+                format: int64
+              name:
+                type: string
+              name_en:
+                type: string
+              price_idr:
+                type: integer
+                format: int64
+                description: What every later term costs.
+              amount_idr:
+                type: integer
+                format: int64
+                description: What the rest of the current term costs, to pay now.
+              has_room:
+                type: boolean
+                description: False when no server can take it at the moment.
+            required:
+            - package_id
+            - name
+            - price_idr
+            - amount_idr
+            - has_room
+        invoice:
+          description: The unpaid upgrade, if there is one.
+          anyOf:
+          - $ref: '#/components/schemas/Invoice'
+          - type: 'null'
+      required:
+      - package_name
+      - price_idr
+      - renewal_idr
+      - billing_cycle
+      - expires_at
+      - days_left
+      - blocked
+      - options
+      - invoice
     Database:
       type: object
       properties:
@@ -5253,6 +7742,9 @@ components:
           $ref: '#/components/schemas/DatabaseEngine'
         package_name:
           type: string
+        package_name_en:
+          type: string
+          description: English name. Empty when there is none.
         status:
           type: string
           enum:
@@ -5262,7 +7754,9 @@ components:
           description: 'queued: paid, and created by the next deployment of the backend.'
         limit_mb:
           type: integer
-          description: The storage of the package. For Valkey half of its RAM, if that is less.
+          description: >-
+            The storage of the package now, or when it was ordered if that was more. For Valkey half of its RAM, if that
+            is less.
         used_mb:
           type: integer
           description: Measured every 5 minutes.
@@ -5284,11 +7778,38 @@ components:
           format: int64
           description: Unix epoch milliseconds (UTC)
         renewal:
-          description: Null when the database is renewed together with its backend, and until it is active.
+          description: Null when the database is renewed together with its deployment, and until it is active.
           anyOf:
           - $ref: '#/components/schemas/Renewal'
           - type: 'null'
+        connection:
+          description: Null for the database of a backend, which nobody else can reach.
+          anyOf:
+          - type: object
+            properties:
+              host:
+                type: string
+              port:
+                type: integer
+              open:
+                type: boolean
+                description: Every address may connect.
+              networks:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Network'
+              applied:
+                type: boolean
+                description: False until the server has the current list.
+            required:
+            - host
+            - port
+            - open
+            - networks
+            - applied
+          - type: 'null'
       required:
+      - connection
       - renewal
       - engine
       - package_name
@@ -5303,6 +7824,16 @@ components:
       - $ref: '#/components/schemas/Database'
       - type: object
         properties:
+          ca_certificate:
+            type:
+            - string
+            - 'null'
+            description: PEM. Proves that a server is this database. Null for the database of a backend, and until it is paid for.
+          your_ip:
+            type:
+            - string
+            - 'null'
+            description: The public IPv4 address this request came from.
           login:
             description: Null until the database is paid for.
             type:
@@ -5346,6 +7877,8 @@ components:
             - env
         required:
         - login
+        - ca_certificate
+        - your_ip
     CustomDomain:
       type: object
       properties:
@@ -5397,6 +7930,213 @@ components:
       - host
       - name
       - value
+    AppUpdate:
+      type: object
+      properties:
+        state:
+          type: string
+          enum: [none, queued, running, failed]
+        error:
+          type:
+          - string
+          - 'null'
+          description: Why the last update failed, in Indonesian. Null otherwise.
+      required:
+      - state
+      - error
+    UpdateCheck:
+      type: object
+      properties:
+        available:
+          type: boolean
+        current_version:
+          type: string
+          description: Image digest or commit that runs. Empty when it is not known.
+        latest_version:
+          type: string
+      required:
+      - available
+      - current_version
+      - latest_version
+    AddonInput:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum:
+          - storage
+        amount:
+          type: integer
+          description: The size. GB for storage.
+        price_monthly_idr:
+          type: integer
+          format: int64
+        price_yearly_idr:
+          type: integer
+          format: int64
+        is_active:
+          type: boolean
+      required:
+      - kind
+      - amount
+      - price_monthly_idr
+      - price_yearly_idr
+      - is_active
+    Addon:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+          enum:
+          - storage
+        amount:
+          type: integer
+          description: The size. GB for storage.
+        price_monthly_idr:
+          type: integer
+          format: int64
+        price_yearly_idr:
+          type: integer
+          format: int64
+        is_active:
+          type: boolean
+        created_at:
+          type: integer
+          format: int64
+        updated_at:
+          type: integer
+          format: int64
+      required:
+      - id
+      - kind
+      - amount
+      - price_monthly_idr
+      - price_yearly_idr
+      - is_active
+      - created_at
+      - updated_at
+    StoragePlan:
+      type: object
+      properties:
+        included_gb:
+          type: integer
+          description: What comes with the package. A client keeps it when the package is lowered.
+        extra_gb:
+          type: integer
+        extra_price_idr:
+          type: integer
+          format: int64
+          description: Per term, for all extra storage.
+        extra_ends:
+          type: boolean
+          description: The extra storage stops at the end of the term.
+        extra_ends_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Set once the next term was paid without the extra storage, which can no longer be kept then. Unix epoch milliseconds (UTC)
+        renewal_idr:
+          type: integer
+          format: int64
+          description: What the whole order costs per term from the next one on.
+        billing_cycle:
+          type: string
+        expires_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        days_left:
+          type: integer
+        blocked:
+          type: string
+          description: Why nothing can be bought now. Empty when it can.
+          enum:
+          - ''
+          - invalid_state
+          - renewal_first
+          - upgrade_unavailable
+          - storage_unused
+          - storage_ending
+        options:
+          type: array
+          items:
+            type: object
+            properties:
+              addon_id:
+                type: integer
+                format: int64
+              storage_gb:
+                type: integer
+              price_idr:
+                type: integer
+                format: int64
+                description: What every later term costs for it.
+              amount_idr:
+                type: integer
+                format: int64
+                description: What the rest of the current term costs, to pay now.
+              credit_idr:
+                type: integer
+                format: int64
+                description: The part of amount_idr above the price, as in BackupPlan.
+              has_room:
+                type: boolean
+                description: False when the disk of the server is too small.
+            required:
+            - addon_id
+            - storage_gb
+            - price_idr
+            - amount_idr
+            - credit_idr
+            - has_room
+        invoice:
+          description: The unpaid purchase, if there is one.
+          anyOf:
+          - $ref: '#/components/schemas/Invoice'
+          - type: 'null'
+      required:
+      - included_gb
+      - extra_gb
+      - extra_price_idr
+      - extra_ends
+      - extra_ends_at
+      - renewal_idr
+      - billing_cycle
+      - expires_at
+      - days_left
+      - blocked
+      - options
+      - invoice
+    Storage:
+      type: object
+      properties:
+        limit_mb:
+          description: The app cannot write more, but can still delete.
+          type: integer
+        used_mb:
+          type: integer
+        folders:
+          description: Absolute paths in the container of a backend. Empty until the first deployment.
+          type: array
+          items:
+            type: string
+        checked_at:
+          description: When the use was measured. Null for landing pages, whose use is always exact.
+          type:
+          - integer
+          - 'null'
+          format: int64
+      required:
+      - limit_mb
+      - used_mb
+      - folders
+      - checked_at
     Deployment:
       type: object
       properties:
@@ -5408,12 +8148,20 @@ components:
           format: int64
         package_name:
           type: string
+        package_name_en:
+          type: string
+          description: English name. Empty when there is none.
         site_name:
           type: string
         subdomain:
           type:
           - string
           - 'null'
+        storage:
+          description: The files that a backend keeps between deployments, or the photos on a landing page. The limit includes extra storage. Null when the service keeps nothing.
+          anyOf:
+          - $ref: '#/components/schemas/Storage'
+          - type: 'null'
         custom_domain:
           type:
           - string
@@ -5426,7 +8174,8 @@ components:
           - docker_app
           - git_app
           - zip_app
-          description: static_site is no longer sold; existing sites keep it.
+          - database
+          description: database is one without a backend. static_site is no longer sold; existing sites keep it.
         template_id:
           type:
           - integer
@@ -5479,9 +8228,17 @@ components:
           anyOf:
           - $ref: '#/components/schemas/Database'
           - type: 'null'
+        update:
+          description: Backends only, null for websites. The application keeps running during an update.
+          anyOf:
+          - $ref: '#/components/schemas/AppUpdate'
+          - type: 'null'
         suspended_unpaid:
           type: boolean
           description: True while suspended for a missed renewal. Paying it brings the service back by itself.
+        suspended_mining:
+          type: boolean
+          description: True while suspended by staff for mining cryptocurrency. Only staff brings the service back.
         renewal:
           description: Null until the service has been delivered.
           anyOf:
@@ -5508,6 +8265,7 @@ components:
           format: int64
           description: Unix epoch milliseconds (UTC)
       required:
+      - storage
       - id
       - package_id
       - package_name
@@ -5525,7 +8283,9 @@ components:
       - domain
       - dns_records
       - database
+      - update
       - suspended_unpaid
+      - suspended_mining
       - renewal
       - deployed_at
       - expires_at
@@ -5647,9 +8407,18 @@ components:
           - 'null'
           format: int64
           description: The order that this invoice renews. Null on orders. A renewal can still be paid after due_at.
+        upgrade_of:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The order whose services get a bigger package. Null on orders and renewals.
         description:
           type: string
           description: What was bought, such as Backend Kecil + Database Kecil.
+        description_en:
+          type: string
+          description: English text. Empty when there is none.
         subtotal_idr:
           type: integer
           format: int64
@@ -5661,6 +8430,10 @@ components:
           type: integer
           format: int64
           description: What the client pays, subtotal_idr minus discount_idr.
+        credit_idr:
+          type: integer
+          format: int64
+          description: What was paid above the price and comes off the next renewal, where it is the discount_idr.
         voucher_id:
           type:
           - integer
@@ -5730,6 +8503,7 @@ components:
       - user_id
       - deployment_id
       - renewal_of
+      - upgrade_of
       - period_start
       - period_end
       - description
@@ -6311,6 +9085,10 @@ components:
           type: string
         phone:
           type: string
+        avatar_key:
+          type:
+          - string
+          - 'null'
         created_at:
           type: integer
           format: int64
@@ -6330,11 +9108,15 @@ components:
           format: int64
         status:
           $ref: '#/components/schemas/CustomerStatus'
+        has_two_step:
+          type: boolean
       required:
+      - has_two_step
       - id
       - name
       - email
       - phone
+      - avatar_key
       - created_at
       - services
       - paid_orders
@@ -6477,6 +9259,9 @@ components:
           type: string
         package_name:
           type: string
+        package_name_en:
+          type: string
+          description: English name. Empty when there is none.
         user_id:
           type: integer
           format: int64

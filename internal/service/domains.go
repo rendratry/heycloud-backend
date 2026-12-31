@@ -78,6 +78,9 @@ var errDomainLocked = domain.E(domain.KindConflict, "invalid_state",
 // SetDomain adds, replaces or, with an empty name, removes the custom domain.
 // The site keeps running on its subdomain meanwhile.
 func (s *Deployments) SetDomain(ctx context.Context, d domain.Deployment, name string) error {
+	if d.IsDatabase() {
+		return domain.E(domain.KindConflict, "not_a_website", "a database is reached at its own address, without a custom domain")
+	}
 	var wanted *string
 	if name != "" {
 		clean, err := CleanDomain(name, s.SitesDomain)

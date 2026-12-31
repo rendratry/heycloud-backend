@@ -97,6 +97,7 @@ type QuoteInput struct {
 	Code              string `json:"code" validate:"required,max=40"`
 	PackageID         int64  `json:"package_id" validate:"required"`
 	DatabasePackageID int64  `json:"database_package_id"`
+	BackupAddonID     int64  `json:"backup_addon_id"`
 	BillingCycle      string `json:"billing_cycle" validate:"required,oneof=monthly yearly"`
 }
 
@@ -119,6 +120,10 @@ func (b *Billing) QuoteVoucher(ctx context.Context, userID int64, in QuoteInput)
 			return Quote{}, err
 		}
 		lines = append(lines, orderLine(pkg, in.BillingCycle))
+	}
+	lines, err := b.withBackups(ctx, lines, nil, in.BackupAddonID, in.BillingCycle)
+	if err != nil {
+		return Quote{}, err
 	}
 	v, err := b.Store.VoucherByCode(ctx, normalizeVoucher(in.Code))
 	inv := newInvoice(userID, in.BillingCycle, lines)

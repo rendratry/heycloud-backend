@@ -24,6 +24,7 @@ var setupErrors = map[int]string{
 	30: "User SSH bukan root dan tidak bisa memakai sudo tanpa password. Pakai root, atau aktifkan sudo tanpa password untuk user ini.",
 	31: "Sistem operasi server tidak didukung untuk pemasangan otomatis. Pakai Ubuntu, Debian, Fedora, AlmaLinux, atau Rocky Linux.",
 	32: "Port 80 atau 443 sudah dipakai program lain di server. Hentikan program di log ini, lalu siapkan ulang.",
+	34: "Server tidak mendukung loop device atau ext4, yang dipakai untuk berkas aplikasi pelanggan. Pakai VPS dengan virtualisasi penuh (KVM), bukan OpenVZ atau LXC.",
 	33: "Prometheus tidak berhasil dijalankan. Periksa log ini.",
 }
 
@@ -53,8 +54,8 @@ func (e SSHExecutor) Setup(ctx context.Context, t Target, log SetupLog) error {
 		if err := c.script(ctx, line, "caddy"); err != nil {
 			return err
 		}
-		log("info", "Memasang Prometheus, node-exporter, dan cAdvisor")
-		for file, source := range map[string]string{"compose.yml": "monitoring-compose.yml", "prometheus.yml": "prometheus.yml"} {
+		log("info", "Memasang Prometheus, node-exporter, cAdvisor, dan penghitung pengunjung")
+		for file, source := range map[string]string{"compose.yml": "monitoring-compose.yml", "prometheus.yml": "prometheus.yml", "visits.py": "visits.py"} {
 			body, err := templates.FS.ReadFile(source)
 			if err != nil {
 				return err

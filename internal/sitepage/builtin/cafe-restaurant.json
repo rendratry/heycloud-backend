@@ -3,7 +3,7 @@
   "description": "Daftar menu makanan dan minuman, jam buka, lokasi, dan tombol reservasi lewat WhatsApp.",
   "fields": [
     { "key": "tagline", "label": "Kalimat pembuka", "hint": "Menu andalan atau suasana tempat Anda.", "type": "text" },
-    { "key": "photo_url", "label": "Tautan foto utama", "hint": "Alamat gambar yang diawali https://. Boleh dikosongkan.", "type": "url" },
+    { "key": "photo_url", "label": "Foto utama", "hint": "Boleh dikosongkan.", "type": "image" },
     { "key": "hours", "label": "Jam buka", "hint": "Satu baris untuk satu jadwal.", "type": "textarea" },
     {
       "key": "food", "label": "Menu makanan", "hint": "", "type": "list",
@@ -27,9 +27,9 @@
     { "key": "delivery_url", "label": "Tautan pesan antar", "hint": "GoFood, GrabFood, atau ShopeeFood.", "type": "url" },
     { "key": "instagram_url", "label": "Tautan Instagram", "hint": "Misalnya https://instagram.com/namausaha.", "type": "url" }
   ],
-  "sample_name": "Warung Kopi Pojok",
+  "sample_name": "Kedai Sore",
   "sample": {
-    "tagline": "Kopi tubruk, nasi hangat, dan meja yang boleh dipakai lama",
+    "tagline": "Kopi, nasi hangat, dan camilan untuk sore yang santai",
     "hours": "Senin - Jumat, 07.00 - 22.00\nSabtu - Minggu, 08.00 - 23.00",
     "food": [
       { "name": "Nasi ayam sambal matah", "price": "32.000", "description": "Ayam suwir, telur setengah matang" },

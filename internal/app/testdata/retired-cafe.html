@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.site_name}}</title>
+<meta name="description" content="{{if .tagline}}{{.tagline}}{{else}}Menu, jam buka, dan lokasi {{.site_name}}{{end}}">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75,800;100,400;100,600&display=swap">
+<style>
+:root{--ink:#1d1a14;--yellow:#f6c22d;--muted:#5f594c;--line:#cfcabd}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font:400 1.0625rem/1.55 Archivo,system-ui,sans-serif;color:var(--ink);background:#fff}
+h1,h2{font-weight:800;font-stretch:75%;text-transform:uppercase;line-height:.92;margin:0;overflow-wrap:anywhere}
+h3,p{margin:0}
+.wrap{max-width:72rem;margin:0 auto;padding:0 1.5rem}
+.text{white-space:pre-line;overflow-wrap:anywhere}
+.hero{background:var(--yellow)}
+.hero .wrap{padding-top:3.5rem;padding-bottom:3rem}
+.hero h1{font-size:clamp(3.5rem,14vw,10rem);letter-spacing:-.02em}
+.hero .row{display:grid;gap:2rem;margin-top:2.5rem}
+.tagline{font-size:1.4rem;line-height:1.35;max-width:26rem;font-weight:600;overflow-wrap:anywhere}
+.links{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:1.75rem}
+.button{padding:.85rem 1.4rem;background:var(--ink);color:#fff;font-weight:600;text-decoration:none;border:2px solid var(--ink)}
+.button.plain{background:none;color:var(--ink)}
+.button:hover{background:#fff;color:var(--ink)}
+.photo{width:100%;height:min(60vh,34rem);object-fit:cover;display:block}
+.menu{padding-top:4.5rem;padding-bottom:4.5rem;display:grid;gap:3.5rem}
+h2{font-size:clamp(2.5rem,6vw,4rem)}
+ul{list-style:none;margin:1.5rem 0 0;padding:0}
+li{padding:.9rem 0;border-top:1px solid var(--line)}
+.item{display:flex;justify-content:space-between;gap:1.5rem;font-weight:600;font-size:1.15rem}
+.item span{min-width:0;overflow-wrap:anywhere}
+.item span+span{white-space:nowrap;font-variant-numeric:tabular-nums}
+li p,.note{color:var(--muted)}
+.note{grid-column:1/-1}
+footer{background:var(--ink);color:#fff;padding:4.5rem 0}
+footer .info{display:grid;gap:2.5rem;margin-top:2.5rem}
+footer h3{color:var(--yellow);font-size:1rem;font-weight:600;margin-bottom:.25rem}
+footer a{color:#fff;display:inline-block;padding:.2rem 0}
+a:focus-visible{outline:3px solid #1660d8;outline-offset:3px}
+@media(min-width:48rem){
+.hero .row{grid-template-columns:2fr 1fr;align-items:end}
+.menu{grid-template-columns:1fr 1fr;gap:4rem 5rem}
+footer .info{grid-template-columns:repeat(3,1fr)}
+}
+</style>
+</head>
+<body>
+<header class="hero"><div class="wrap">
+<h1>{{.site_name}}</h1>
+<div class="row">
+<div>
+{{if .tagline}}<p class="tagline">{{.tagline}}</p>{{end}}
+<div class="links">
+{{if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}?text=Halo%20{{.site_name}}%2C%20saya%20mau%20reservasi%20meja.">Reservasi lewat WhatsApp</a>{{end}}
+{{if .delivery_url}}<a class="button plain" href="{{.delivery_url}}" target="_blank" rel="noopener">Pesan antar</a>{{end}}
+</div>
+</div>
+{{if .hours}}<p class="text">{{.hours}}</p>{{end}}
+</div>
+</div></header>
+{{if .photo_url}}<img class="photo" src="{{.photo_url}}" alt="Suasana {{.site_name}}">{{end}}
+{{if or .food .drinks}}<main class="wrap menu">
+{{if .food}}<section><h2>Makanan</h2><ul>
+{{range .food}}<li><div class="item"><span>{{.name}}</span><span>{{.price}}</span></div>{{if .description}}<p>{{.description}}</p>{{end}}</li>
+{{end}}</ul></section>{{end}}
+{{if .drinks}}<section><h2>Minuman</h2><ul>
+{{range .drinks}}<li><div class="item"><span>{{.name}}</span><span>{{.price}}</span></div>{{if .description}}<p>{{.description}}</p>{{end}}</li>
+{{end}}</ul></section>{{end}}
+{{if .menu_note}}<p class="note">{{.menu_note}}</p>{{end}}
+</main>
+{{else}}<main class="wrap menu"><p class="note">Daftar menu sedang disiapkan.</p></main>{{end}}
+{{if or .address .hours .instagram_url}}<footer><div class="wrap">
+<h2>Mampir</h2>
+<div class="info">
+{{if .address}}<div><h3>Alamat</h3><p class="text">{{.address}}</p>{{if .maps_url}}<a href="{{.maps_url}}" target="_blank" rel="noopener">Buka di Google Maps</a>{{end}}</div>{{end}}
+{{if .hours}}<div><h3>Jam buka</h3><p class="text">{{.hours}}</p></div>{{end}}
+{{if .instagram_url}}<div><h3>Media sosial</h3><a href="{{.instagram_url}}" target="_blank" rel="noopener">Instagram</a></div>{{end}}
+</div>
+</div></footer>{{end}}
+</body>
+</html>

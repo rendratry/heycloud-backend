@@ -70,11 +70,33 @@ services:
     mem_limit: 256m
     cpus: "0.25"
     volumes:
-      - /:/rootfs:ro
+      # rslave: without it, cAdvisor would hold on to removed file systems.
+      - /:/rootfs:ro,rslave
       - /run:/run:ro
       - /sys:/sys:ro
       - /var/lib/docker:/var/lib/docker:ro
 
+  # Visitors per website and day.
+  visits:
+    <<: *service
+    image: python:3.14-alpine
+    container_name: heycloud-visits
+    network_mode: none
+    command: [python3, -u, /visits.py, /logs, /state]
+    mem_limit: 192m
+    cpus: "0.25"
+    # The log belongs to Caddy, and the folder to the SSH user.
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./visits.py:/visits.py:ro
+      - ../caddy/visits:/logs
+      - visits:/state
+
 volumes:
   data:
     name: heycloud-prometheus-data
+  visits:
+    name: heycloud-visits

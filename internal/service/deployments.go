@@ -20,7 +20,7 @@ import (
 
 const (
 	provisionTimeout = 15 * time.Minute
-	// moveTimeout applies when a database is copied to another node first.
+	// moveTimeout applies when data is copied to another node first.
 	moveTimeout     = 90 * time.Minute
 	actionTimeout   = 3 * time.Minute
 	pickupInterval  = 15 * time.Second
@@ -36,6 +36,8 @@ type job struct {
 	action string
 	// unpaid suspends for a missed renewal, or resumes after it was paid.
 	unpaid bool
+	// miningCase suspends because of this case, decided by a member of staff.
+	miningCase, decidedBy int64
 }
 
 // Deployments owns the state machine and the worker pool. Queued work lives in
@@ -46,15 +48,21 @@ type Deployments struct {
 	Nodes    *Nodes
 	Executor orchestrator.NodeExecutor
 	Uploads  *Uploads
+	Photos   *Photos
+	Mail     *Mail
 	// DNS is nil when records are made by hand.
 	DNS *dns.Cloudflare
 	// Resolver is nil when custom domains are simulated: they connect at once.
 	Resolver Resolver
 	// Backups is nil while no storage for them is set.
-	Backups       *backup.Vault
+	Backups *backup.Vault
+	// RetentionDays applies to databases without the backup add-on. Only staff
+	// can use those backups, to bring back a lost server.
 	RetentionDays int
-	SitesDomain   string
-	Workers       int
+	// FilesRetentionDays is shorter, because files take more space.
+	FilesRetentionDays int
+	SitesDomain        string
+	Workers            int
 	// SSLAttempts and SSLWait bound the certificate check after provisioning.
 	SSLAttempts int
 	SSLWait     time.Duration
@@ -62,7 +70,9 @@ type Deployments struct {
 	jobs chan job
 	// databasesDue asks for a check now, instead of at the next interval.
 	databasesDue chan struct{}
-	locks        sync.Map // deployment id -> *sync.Mutex
+	filesDue     chan struct{} // the same for files
+	updating     sync.Map      // ids of the deployments with a running update
+	locks        sync.Map      // deployment id -> *sync.Mutex
 	// dataLocks keep a backup from reading a database during a restore.
 	dataLocks   sync.Map // deployment id -> *sync.Mutex
 	backupMu    sync.Mutex
@@ -77,6 +87,7 @@ type Deployments struct {
 func (s *Deployments) Start(ctx context.Context) error {
 	s.jobs = make(chan job, 256)
 	s.databasesDue = make(chan struct{}, 1)
+	s.filesDue = make(chan struct{}, 1)
 	n, err := s.Store.RequeueInterrupted(ctx)
 	if err != nil {
 		return err
@@ -99,7 +110,9 @@ func (s *Deployments) Start(ctx context.Context) error {
 	s.wg.Go(func() { every(ctx, pickupInterval, s.pickUpQueued) })
 	s.wg.Go(func() { every(ctx, sslRecheck, s.recheckSSL) })
 	s.wg.Go(func() { everyOr(ctx, databaseRecheck, s.databasesDue, s.CheckDatabases) })
+	s.wg.Go(func() { everyOr(ctx, databaseRecheck, s.filesDue, s.CheckFiles) })
 	s.wg.Go(func() { every(ctx, domainRecheck, s.SyncDomains) })
+	s.wg.Go(func() { every(ctx, accessRecheck, s.SyncAccess) })
 	if s.DNS != nil {
 		s.wg.Go(func() { every(ctx, dnsRecheck, s.SyncDNS) })
 	}
@@ -137,6 +150,13 @@ func (s *Deployments) pickUpQueued(ctx context.Context) error {
 	for _, id := range ids {
 		s.wake(id)
 	}
+	if err != nil {
+		return err
+	}
+	ids, err = s.Store.QueuedUpdates(ctx)
+	for _, id := range ids {
+		s.wakeUpdate(id)
+	}
 	return err
 }
 
@@ -157,6 +177,9 @@ func (s *Deployments) Provision(ctx context.Context, id int64) error {
 	}
 	if d.Status != domain.StatusFailed && d.Status != domain.StatusActive {
 		return domain.E(domain.KindConflict, "invalid_state", "a %s deployment cannot be provisioned", d.Status)
+	}
+	if d.Status == domain.StatusActive && d.IsUpdating() {
+		return errUpdating
 	}
 	ok, err := s.Store.Transition(ctx, id, d.Status, domain.StatusQueued)
 	if err != nil {
@@ -183,6 +206,10 @@ func (s *Deployments) Request(ctx context.Context, id int64, action string) erro
 	}
 	if d.Status != requiredStatus[action] {
 		return domain.E(domain.KindConflict, "invalid_state", "cannot %s a %s deployment", action, d.Status)
+	}
+	// A suspension waits until the update is done, so that nothing starts again.
+	if action == domain.ActionRestart && d.IsUpdating() {
+		return errUpdating
 	}
 	if action == domain.ActionUnsuspend {
 		// It would be suspended again within minutes.
@@ -236,7 +263,7 @@ func (s *Deployments) SaveContent(ctx context.Context, d domain.Deployment, in d
 	if err != nil {
 		return err
 	}
-	if err := s.Store.SaveContent(ctx, d.ID, content); err != nil {
+	if err := s.Photos.SaveContent(ctx, d.ID, t.Fields, content); err != nil {
 		return err
 	}
 	if d.Status == domain.StatusActive {
@@ -252,15 +279,34 @@ func (s *Deployments) process(ctx context.Context, j job) {
 		}
 		return
 	}
+	if j.action == actionAccess {
+		if err := s.applyAccess(ctx, j.id); err != nil && ctx.Err() == nil {
+			slog.Error("cannot apply the access list", "deployment_id", j.id, "error", err)
+		}
+		return
+	}
+	// These are asked for again later. Waiting for an update would keep every
+	// worker busy with the same deployment.
+	if _, busy := s.updating.Load(j.id); busy && (j.action == domain.ActionProvision || j.action == actionUpdate || j.unpaid) {
+		return
+	}
 	defer lock(&s.locks, j.id)()
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("deployment job panicked", "deployment_id", j.id, "action", j.action, "panic", p)
+			if j.action == actionUpdate {
+				s.settleUpdate(ctx, domain.Deployment{ID: j.id}, fmt.Errorf("internal error: %v", p))
+				return
+			}
 			s.settleFailure(ctx, j, nil, fmt.Errorf("internal error: %v", p))
 		}
 	}()
 	if j.action == domain.ActionProvision {
 		s.provision(ctx, j)
+		return
+	}
+	if j.action == actionUpdate {
+		s.update(ctx, j.id)
 		return
 	}
 	s.act(ctx, j)
@@ -331,18 +377,27 @@ func (s *Deployments) provision(parent context.Context, j job) {
 		s.settleFailure(parent, j, node, err)
 		return
 	}
-	s.addQueuedDatabase(parent, j.id)
+	s.deployChanges(parent, j.id)
 }
 
-// addQueuedDatabase deploys again when a database was paid for while the
-// backend was busy or suspended.
-func (s *Deployments) addQueuedDatabase(ctx context.Context, id int64) {
-	db, err := s.Store.DatabaseOf(ctx, id)
-	if err == nil && db.Status == domain.DatabaseQueued {
+// deployChanges deploys again when a database or an upgrade was paid for while
+// the service was busy or suspended.
+func (s *Deployments) deployChanges(ctx context.Context, id int64) {
+	d, err := s.Store.DeploymentByID(ctx, id)
+	if err == nil && d.Status != domain.StatusActive {
+		return
+	}
+	due := d.ResizedFrom != nil
+	if err == nil && !due {
+		var db repository.DatabaseRow
+		db, err = s.Store.DatabaseOf(ctx, id)
+		due = db.Status == domain.DatabaseQueued
+	}
+	if err == nil && due {
 		err = s.Provision(ctx, id)
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		slog.Error("cannot add the queued database", "deployment_id", id, "error", err)
+		slog.Error("cannot deploy what was paid for", "deployment_id", id, "error", err)
 	}
 }
 
@@ -365,6 +420,11 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 			return nil, err
 		}
 	}
+	if d.ResizedFrom != nil {
+		if d, err = s.makeRoom(ctx, d, pkg); err != nil {
+			return d.NodeID, err
+		}
+	}
 	node, target, err := s.target(ctx, *d.NodeID)
 	if err != nil {
 		return d.NodeID, err
@@ -381,6 +441,7 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 		if site.Page, err = sitepage.Render(t, d.SiteName, site.WhatsApp, d.Content); err != nil {
 			return d.NodeID, err
 		}
+		site.Photos = s.Photos.ofSite(t, d)
 	}
 	if d.UploadID != nil {
 		project, err := s.Uploads.Open(ctx, *d.UploadID)
@@ -395,17 +456,20 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 	if err != nil {
 		return d.NodeID, err
 	}
-	if db != nil && db.Restore != nil {
+	if err := s.attachFiles(ctx, d, pkg, &site); err != nil {
+		return d.NodeID, err
+	}
+	if db != nil && db.Restore != nil || d.FilesRestore != nil {
 		defer lock(&s.dataLocks, id)()
-		done, err := s.restore(ctx, d, db, &site)
+		done, err := s.restoreAll(ctx, d, db, &site)
 		if err != nil || done {
 			return d.NodeID, err
 		}
 	}
 	switch {
-	case site.RestoreDatabase != nil:
+	case site.RestoreDatabase != nil || site.RestoreFiles != nil:
 		timeout = restoreTimeout
-	case site.MoveDatabaseFrom != nil:
+	case site.MoveDatabaseFrom != nil || site.MoveFilesFrom != nil:
 		timeout = moveTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -425,23 +489,42 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 		if err := s.Store.PlaceDatabase(ctx, db.ID, node.ID); err != nil {
 			return d.NodeID, err
 		}
-		if db.Status == domain.DatabaseQueued {
+		if d.IsDatabase() {
+			if err := s.Store.AccessApplied(ctx, db.ID, db.AccessRevision); err != nil {
+				return d.NodeID, err
+			}
+		} else if db.Status == domain.DatabaseQueued {
 			log(domain.LevelInfo, "Database siap dan terhubung ke aplikasi", true)
 		}
+	}
+	if site.Files != nil {
+		if err := s.Store.PlaceFiles(ctx, id, node.ID, site.Files.LimitMB); err != nil {
+			return d.NodeID, err
+		}
+		s.measureFiles(ctx, d, pkg)
 	}
 	if !pointed {
 		s.pointSubdomain(ctx, d, node, log)
 	}
 
-	log(domain.LevelInfo, "Memeriksa sertifikat SSL", true)
-	ssl := s.awaitSSL(ctx, node.IPAddress, site.Hosts)
-	if ssl == domain.SSLActive {
-		log(domain.LevelInfo, "Sertifikat SSL aktif", true)
-	} else {
-		log(domain.LevelWarn, "Sertifikat SSL masih diproses", true)
+	// A database without a backend brings its own certificate.
+	ssl := domain.SSLActive
+	if !d.IsDatabase() {
+		log(domain.LevelInfo, "Memeriksa sertifikat SSL", true)
+		ssl = s.awaitSSL(ctx, node.IPAddress, site.Hosts)
+		if ssl == domain.SSLActive {
+			log(domain.LevelInfo, "Sertifikat SSL aktif", true)
+		} else {
+			log(domain.LevelWarn, "Sertifikat SSL masih diproses", true)
+		}
 	}
 	if err := s.Store.MarkDeployed(ctx, id, ssl); err != nil {
 		return d.NodeID, err
+	}
+	if d.ResizedFrom != nil {
+		if err := s.sizeDeployed(ctx, d, db, log); err != nil {
+			return d.NodeID, err
+		}
 	}
 	if err := s.Store.HostsPublished(ctx, d); err != nil {
 		slog.Error("cannot save the published hostnames", "deployment_id", id, "error", err)
@@ -543,6 +626,10 @@ func (s *Deployments) act(parent context.Context, j job) {
 		if err != nil || !wanted {
 			return
 		}
+	} else if j.miningCase != 0 {
+		if !runs(d) {
+			return
+		}
 	} else if d.Status != requiredStatus[j.action] {
 		return
 	}
@@ -557,13 +644,18 @@ func (s *Deployments) act(parent context.Context, j job) {
 	}
 }
 
+// runs reports whether the client's containers are up. After a failed
+// deployment the previous version still is.
+func runs(d domain.Deployment) bool {
+	return d.Status == domain.StatusActive || d.Status == domain.StatusFailed && d.DeployedAt != nil
+}
+
 // unpaidActionStands checks again, because the client may have paid while the
 // job waited.
 func (s *Deployments) unpaidActionStands(ctx context.Context, d domain.Deployment, action string) (bool, error) {
 	cutOff, err := s.Store.IsCutOff(ctx, d.ID)
 	if action == domain.ActionSuspend {
-		running := d.Status == domain.StatusActive || d.Status == domain.StatusFailed && d.DeployedAt != nil
-		return cutOff && running, err
+		return cutOff && runs(d), err
 	}
 	return !cutOff && d.Status == domain.StatusSuspended && d.SuspendedUnpaid, err
 }
@@ -594,10 +686,13 @@ func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, j job)
 		if err := s.Executor.Suspend(ctx, target, site, log); err != nil {
 			return err
 		}
-		if err := s.Store.Suspend(ctx, d.ID, d.Status, j.unpaid); err != nil {
+		if err := s.saveSuspension(ctx, d, j); err != nil {
 			return err
 		}
 		message := "Layanan ditangguhkan"
+		if j.miningCase != 0 {
+			message = "Layanan ditangguhkan karena terdeteksi menambang kripto, yang dilarang di Hey Cloud. Hubungi kami lewat tiket bantuan."
+		}
 		if j.unpaid {
 			message = "Layanan ditangguhkan karena perpanjangannya belum dibayar. Data tetap tersimpan."
 		}
@@ -612,9 +707,21 @@ func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, j job)
 		log(domain.LevelInfo, "Layanan aktif kembali", true)
 		// Its database may have been made read-only before it was suspended.
 		s.recheckDatabases()
-		s.addQueuedDatabase(ctx, d.ID)
+		s.deployChanges(ctx, d.ID)
 	}
 	return nil
+}
+
+func (s *Deployments) saveSuspension(ctx context.Context, d domain.Deployment, j job) error {
+	return s.Store.InTx(ctx, func(tx *repository.Store) error {
+		if err := tx.Suspend(ctx, d.ID, d.Status, j.unpaid, j.miningCase != 0); err != nil || j.miningCase == 0 {
+			return err
+		}
+		if _, err := tx.ResolveMiningCase(ctx, j.miningCase, domain.MiningSuspended, j.decidedBy); err != nil {
+			return err
+		}
+		return s.Mail.suspendedForMining(ctx, tx, d)
+	})
 }
 
 func (s *Deployments) target(ctx context.Context, nodeID int64) (domain.Node, orchestrator.Target, error) {
@@ -643,6 +750,9 @@ func (s *Deployments) site(ctx context.Context, d domain.Deployment, pkg domain.
 func noun(d domain.Deployment) string {
 	if d.IsApp() {
 		return "Aplikasi"
+	}
+	if d.IsDatabase() {
+		return "Database"
 	}
 	return "Website"
 }

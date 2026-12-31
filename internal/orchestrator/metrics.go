@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rendratry/heycloud-backend/internal/domain"
 )
 
 // Range is a period that ends now, and the distance between its points.
@@ -85,6 +88,26 @@ type Monitor interface {
 	// SitesUsage has an entry for every site.
 	SitesUsage(ctx context.Context, t Target, sites []SiteRef, r Range) (map[int64]SiteUsage, error)
 	SiteSeries(ctx context.Context, t Target, site SiteRef, r Range) (Series, error)
+	// ClientReport is what the client may see of their own site.
+	ClientReport(ctx context.Context, t Target, site SiteRef, r Range) (ClientReport, error)
+	// Visits returns the visitors of the last days, for all sites on the node.
+	Visits(ctx context.Context, t Target) ([]domain.DayVisits, error)
+}
+
+// ClientReport has CPU and memory only as shares of what the package allows.
+type ClientReport struct {
+	Series
+	Totals ClientTotals `json:"totals"`
+}
+
+// ClientTotals cover the whole period.
+type ClientTotals struct {
+	Requests float64 `json:"requests"`
+	// Errors are the responses with a 5xx status.
+	Errors   float64 `json:"errors"`
+	BytesOut float64 `json:"bytes_out"`
+	// P95MS is nil without requests: 95% of them were answered within this time.
+	P95MS *float64 `json:"p95_ms"`
 }
 
 // ErrMonitoringUnavailable means the node answers but Prometheus on it does not.
@@ -244,8 +267,14 @@ func (SSHExecutor) NodeSeries(ctx context.Context, t Target, r Range) (out Serie
 	return out, err
 }
 
+// byService labels containers with hc-site-<id> or hc-db-<id>. cAdvisor keeps the
+// name a container was created with, and updates create it under another one.
+func byService(query string) string {
+	return `label_replace(` + query + `, "service", "$1", "name", "(hc-[a-z]+-[0-9]+).*")`
+}
+
 func (SSHExecutor) SitesUsage(ctx context.Context, t Target, sites []SiteRef, r Range) (map[int64]SiteUsage, error) {
-	const containers = `{name=~"hc-(site|db)-[0-9]+"}`
+	const containers = `{name=~"hc-(site|db)-[0-9]+(-.+)?"}`
 	period := seconds(r.Length)
 	out := map[int64]SiteUsage{}
 	owner := map[string]int64{}
@@ -256,21 +285,25 @@ func (SSHExecutor) SitesUsage(ctx context.Context, t Target, sites []SiteRef, r 
 		}
 		owner[fmt.Sprintf("hc-site-%d", s.ID)], owner[fmt.Sprintf("hc-db-%d", s.ID)] = s.ID, s.ID
 	}
+	// Adds up the containers of a service at each moment, and averages only the
+	// time that it had one.
+	average := func(metric string) string {
+		return `avg_over_time(sum by (service) (` + byService(metric) + `)[` + period + `:` + seconds(r.Step) + `])`
+	}
 	query := union([]metric{
 		{"requests", `sum by (host) (increase(` + requestCount + `{` + noRedirect + `}[` + period + `]))`},
 		{"errors", `sum by (host) (increase(` + requestCount + `{` + visitors + `,code=~"5.."}[` + period + `]))`},
 		{"bytes", `sum by (host) (increase(caddy_http_response_size_bytes_sum{` + visitors + `}[` + period + `]))`},
 		{"p95", `1000 * histogram_quantile(0.95, sum by (host, le) (increase(caddy_http_request_duration_seconds_bucket{` + noRedirect + `}[` + period + `])))`},
-		// Averages only the time a container existed, unlike a rate over the period.
-		{"cpu", `sum by (name) (avg_over_time(rate(container_cpu_usage_seconds_total` + containers + `[` + r.window() + `])[` + period + `:` + seconds(r.Step) + `]))`},
-		{"cpu_limit", `max by (name) (container_spec_cpu_quota` + containers + ` / container_spec_cpu_period` + containers + `)`},
-		{"ram", `sum by (name) (avg_over_time(container_memory_working_set_bytes` + containers + `[` + period + `])) / 1048576`},
-		{"ram_limit", `max by (name) (container_spec_memory_limit_bytes` + containers + `) / 1048576`},
+		{"cpu", average(`rate(container_cpu_usage_seconds_total` + containers + `[` + r.window() + `])`)},
+		{"cpu_limit", `max by (service) (` + byService(`container_spec_cpu_quota`+containers+` / container_spec_cpu_period`+containers) + `)`},
+		{"ram", average(`container_memory_working_set_bytes`+containers) + ` / 1048576`},
+		{"ram_limit", `max by (service) (` + byService(`container_spec_memory_limit_bytes`+containers) + `) / 1048576`},
 	})
 	err := withNode(ctx, t, func(c *connection) error {
 		result, err := prometheus{c}.now(ctx, query)
 		for _, s := range result {
-			id, known := owner[s.Metric["host"]+s.Metric["name"]]
+			id, known := owner[s.Metric["host"]+s.Metric["service"]]
 			_, v, ok := number(s.Value)
 			if !known || !ok {
 				continue
@@ -304,13 +337,17 @@ func (SSHExecutor) SitesUsage(ctx context.Context, t Target, sites []SiteRef, r 
 	return out, err
 }
 
-func siteMetrics(site SiteRef, window string) []metric {
-	hosts := make([]string, len(site.Hosts))
-	for i, h := range site.Hosts {
+func (s SiteRef) hostFilter() string {
+	hosts := make([]string, len(s.Hosts))
+	for i, h := range s.Hosts {
 		hosts[i] = regexp.QuoteMeta(h)
 	}
-	host := fmt.Sprintf("host=~%q", strings.Join(hosts, "|"))
-	containers := fmt.Sprintf(`{name=~"hc-(site|db)-%d"}`, site.ID)
+	return fmt.Sprintf("host=~%q", strings.Join(hosts, "|"))
+}
+
+func siteMetrics(site SiteRef, window string) []metric {
+	host := site.hostFilter()
+	containers := fmt.Sprintf(`{name=~"hc-(site|db)-%d(-.+)?"}`, site.ID)
 	perMinute := func(code string) string {
 		return `60 * sum(rate(` + requestCount + `{` + host + `,` + code + `}[` + window + `]))` + orZero
 	}
@@ -331,4 +368,90 @@ func (SSHExecutor) SiteSeries(ctx context.Context, t Target, site SiteRef, r Ran
 		return err
 	})
 	return out, err
+}
+
+func clientMetrics(site SiteRef, window string) []metric {
+	metrics := []metric{}
+	for _, m := range siteMetrics(site, window) {
+		if m.key != "cpu_cores" && m.key != "ram_mb" {
+			metrics = append(metrics, m)
+		}
+	}
+	// An application and its database have limits of their own, so one of them
+	// can be full while the other is idle.
+	for prefix, container := range map[string]string{"": "site", "database_": "db"} {
+		// The suffix is there while an update runs next to the old version.
+		name := fmt.Sprintf(`{name=~"hc-%s-%d(-.+)?"}`, container, site.ID)
+		metrics = append(metrics,
+			metric{prefix + "cpu_percent", `clamp_max(100 * max(sum by (name) (rate(container_cpu_usage_seconds_total` + name + `[` + window + `])) / max by (name) (container_spec_cpu_quota` + name +
+				` / container_spec_cpu_period` + name + `)), 100)`},
+			metric{prefix + "ram_percent", `clamp_max(100 * max(max by (name) (container_memory_working_set_bytes` + name + `) / max by (name) (container_spec_memory_limit_bytes` + name + ` > 0)), 100)`},
+		)
+	}
+	return metrics
+}
+
+func (SSHExecutor) ClientReport(ctx context.Context, t Target, site SiteRef, r Range) (out ClientReport, err error) {
+	err = withNode(ctx, t, func(c *connection) error {
+		out, err = prometheus{c}.clientReport(ctx, site, r)
+		return err
+	})
+	return out, err
+}
+
+func (p prometheus) clientReport(ctx context.Context, site SiteRef, r Range) (out ClientReport, err error) {
+	if out.Series, err = p.series(ctx, clientMetrics(site, r.window()), r); err != nil {
+		return out, err
+	}
+	host, period := site.hostFilter(), seconds(r.Length)
+	result, err := p.now(ctx, union([]metric{
+		{"requests", `sum(increase(` + requestCount + `{` + host + `,` + noRedirect + `}[` + period + `]))`},
+		{"errors", `sum(increase(` + requestCount + `{` + host + `,` + visitors + `,code=~"5.."}[` + period + `]))`},
+		{"bytes", `sum(increase(caddy_http_response_size_bytes_sum{` + host + `,` + visitors + `}[` + period + `]))`},
+		{"p95", `1000 * histogram_quantile(0.95, sum by (le) (increase(caddy_http_request_duration_seconds_bucket{` + host + `,` + noRedirect + `}[` + period + `])))`},
+	}))
+	for _, s := range result {
+		_, v, ok := number(s.Value)
+		if !ok {
+			continue
+		}
+		switch s.Metric["m"] {
+		case "requests":
+			out.Totals.Requests = v
+		case "errors":
+			out.Totals.Errors = v
+		case "bytes":
+			out.Totals.BytesOut = v
+		case "p95":
+			out.Totals.P95MS = &v
+		}
+	}
+	return out, err
+}
+
+func (SSHExecutor) Visits(ctx context.Context, t Target) (out []domain.DayVisits, err error) {
+	err = withNode(ctx, t, func(c *connection) error {
+		var report bytes.Buffer
+		if err := c.pipe(ctx, nil, &report, "visits"); err != nil {
+			return err
+		}
+		out, err = parseVisits(report.Bytes())
+		return err
+	})
+	return out, err
+}
+
+// parseVisits reads the report of visits.py.
+func parseVisits(report []byte) ([]domain.DayVisits, error) {
+	var days map[int64]map[int64][2]int64
+	if err := json.Unmarshal(report, &days); err != nil {
+		return nil, fmt.Errorf("read visits: %w", err)
+	}
+	out := []domain.DayVisits{}
+	for day, sites := range days {
+		for id, counts := range sites {
+			out = append(out, domain.DayVisits{DeploymentID: id, Day: day, Visitors: counts[0], PageViews: counts[1]})
+		}
+	}
+	return out, nil
 }

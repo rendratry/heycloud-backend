@@ -290,7 +290,9 @@ type packageInput struct {
 	Product         string                 `json:"product" validate:"required,oneof=landing_page backend database bundle"`
 	Slug            string                 `json:"slug" validate:"required,max=60"`
 	Name            string                 `json:"name" validate:"required,max=120"`
+	NameEN          string                 `json:"name_en" validate:"max=120"`
 	Description     string                 `json:"description" validate:"max=500"`
+	DescriptionEN   string                 `json:"description_en" validate:"max=500"`
 	PriceMonthlyIDR int64                  `json:"price_monthly_idr" validate:"required,gte=1000,lte=1000000000"`
 	PriceYearlyIDR  int64                  `json:"price_yearly_idr" validate:"required,gte=1000,lte=10000000000"`
 	Features        domain.PackageFeatures `json:"features"`
@@ -324,9 +326,9 @@ func (a *API) checkProduct(ctx context.Context, id int64, in packageInput) error
 		if in.Product == domain.ProductDatabase {
 			// Every size offers every engine, and MySQL 8.4 does not start reliably with less.
 			minRAM = 512
-			if f.StorageGB < 1 {
-				return domain.E(domain.KindInvalid, "storage_required", "a database needs at least 1 GB of storage")
-			}
+		}
+		if f.StorageGB < 1 {
+			return domain.E(domain.KindInvalid, "storage_required", "every product needs at least 1 GB of storage")
 		}
 		if f.RAMMB < minRAM || f.CPU < 0.1 {
 			return domain.E(domain.KindInvalid, "limits_too_low", "this product needs at least %d MB RAM and 0.1 CPU", minRAM)
@@ -360,14 +362,15 @@ func (a *API) savePackage(w http.ResponseWriter, r *http.Request, id int64) erro
 	if err := a.checkProduct(r.Context(), id, in); err != nil {
 		return err
 	}
-	p := domain.Package{ID: id, Product: in.Product, Bundle: in.Bundle, Slug: in.Slug, Name: in.Name, Description: in.Description, PriceMonthlyIDR: in.PriceMonthlyIDR,
+	p := domain.Package{ID: id, Product: in.Product, Bundle: in.Bundle, Slug: in.Slug, Name: in.Name, NameEN: in.NameEN,
+		Description: in.Description, DescriptionEN: in.DescriptionEN, PriceMonthlyIDR: in.PriceMonthlyIDR,
 		PriceYearlyIDR: in.PriceYearlyIDR, Features: in.Features, TargetNodeTag: in.TargetNodeTag, IsActive: *in.IsActive}
 	status := http.StatusOK
 	if id == 0 {
 		status = http.StatusCreated
 		err = a.Store.CreatePackage(r.Context(), &p)
 	} else {
-		err = a.Store.UpdatePackage(r.Context(), &p)
+		err = a.Store.InTx(r.Context(), func(tx *repository.Store) error { return tx.UpdatePackage(r.Context(), &p) })
 	}
 	if repository.IsDuplicate(err) {
 		return domain.E(domain.KindConflict, "slug_taken", "another package already uses this slug")
@@ -375,6 +378,7 @@ func (a *API) savePackage(w http.ResponseWriter, r *http.Request, id int64) erro
 	if err != nil {
 		return err
 	}
+	a.Deployments.RecheckFiles()
 	saved, err := a.Store.PackageByID(r.Context(), p.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.NotFound("package")

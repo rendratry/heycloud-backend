@@ -26,8 +26,10 @@ type Monitoring struct {
 	Monitor     orchestrator.Monitor
 	SitesDomain string
 
-	mu     sync.Mutex
-	states map[int64]NodeState
+	mu           sync.Mutex
+	states       map[int64]NodeState
+	reports      map[reportKey]*report
+	reportsSince time.Time
 }
 
 // NodeState is the result of the last reading.
@@ -40,7 +42,12 @@ type NodeState struct {
 	Error string `json:"error"`
 }
 
-func (s *Monitoring) Run(ctx context.Context) { every(ctx, pollInterval, s.Poll) }
+func (s *Monitoring) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	wg.Go(func() { every(ctx, visitsInterval, s.CollectVisits) })
+	every(ctx, pollInterval, s.Poll)
+	wg.Wait()
+}
 
 func monitored(n domain.Node) bool {
 	return n.SetupStatus != domain.SetupNone && n.IsPrepared
@@ -195,15 +202,16 @@ func (s *Monitoring) SiteSeries(ctx context.Context, id int64, name string) (orc
 
 // SiteLoad is one row of the website list.
 type SiteLoad struct {
-	DeploymentID int64                   `json:"deployment_id"`
-	SiteName     string                  `json:"site_name"`
-	Hostname     string                  `json:"hostname"`
-	TemplateType string                  `json:"template_type"`
-	PackageName  string                  `json:"package_name"`
-	UserName     string                  `json:"user_name"`
-	Status       domain.DeploymentStatus `json:"status"`
-	NodeID       int64                   `json:"vps_node_id"`
-	NodeName     string                  `json:"node_name"`
+	DeploymentID  int64                   `json:"deployment_id"`
+	SiteName      string                  `json:"site_name"`
+	Hostname      string                  `json:"hostname"`
+	TemplateType  string                  `json:"template_type"`
+	PackageName   string                  `json:"package_name"`
+	PackageNameEN string                  `json:"package_name_en"`
+	UserName      string                  `json:"user_name"`
+	Status        domain.DeploymentStatus `json:"status"`
+	NodeID        int64                   `json:"vps_node_id"`
+	NodeName      string                  `json:"node_name"`
 	// Usage is null when the node could not be read.
 	Usage *orchestrator.SiteUsage `json:"usage"`
 }
@@ -258,7 +266,7 @@ func (s *Monitoring) SiteLoads(ctx context.Context, nodeID int64, name string) (
 		}
 	})
 	for _, d := range rows {
-		load := SiteLoad{DeploymentID: d.ID, SiteName: d.SiteName, TemplateType: d.TemplateType, PackageName: d.PackageName,
+		load := SiteLoad{DeploymentID: d.ID, SiteName: d.SiteName, TemplateType: d.TemplateType, PackageName: d.PackageName, PackageNameEN: d.PackageNameEN,
 			UserName: d.UserName, Status: d.Status, NodeID: *d.NodeID, NodeName: *d.NodeName}
 		if hosts := Hosts(d.Deployment, s.SitesDomain); len(hosts) > 0 {
 			load.Hostname = hosts[0]

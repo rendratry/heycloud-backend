@@ -35,7 +35,9 @@ type App struct {
 	Mail        *service.Mail
 	Deployments *service.Deployments
 	Alerts      *service.Alerts
+	Mining      *service.Mining
 	Uploads     *service.Uploads
+	Photos      *service.Photos
 	wg          sync.WaitGroup
 }
 
@@ -44,6 +46,7 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	var executor interface {
 		orchestrator.NodeExecutor
 		orchestrator.Monitor
+		orchestrator.MinerScanner
 	} = orchestrator.MockExecutor{StepDelay: 700 * time.Millisecond}
 	if live {
 		executor = orchestrator.SSHExecutor{ACMEEmail: cfg.ACMEEmail}
@@ -91,7 +94,11 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	if err := uploads.Prepare(); err != nil {
 		return nil, err
 	}
-	deployments := &service.Deployments{Uploads: uploads, Store: store, Nodes: nodes, Executor: executor, DNS: records,
+	photos := &service.Photos{Store: store, Dir: filepath.Join(cfg.UploadDir, "photos")}
+	if err := photos.Prepare(); err != nil {
+		return nil, err
+	}
+	deployments := &service.Deployments{Uploads: uploads, Photos: photos, Store: store, Nodes: nodes, Executor: executor, DNS: records,
 		SitesDomain: cfg.SitesDomain, Workers: cfg.DeployWorkers, SSLAttempts: 6, SSLWait: 5 * time.Second}
 	if err := addBackups(deployments, cfg); err != nil {
 		return nil, err
@@ -100,21 +107,29 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 		// Not the resolver of the C library, which hides the CNAME of a name.
 		deployments.Resolver = &net.Resolver{PreferGo: true}
 	}
+	deployments.Mail = mailer
 	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, Mail: mailer, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
 
 	alerts := &service.Alerts{Store: store, Checker: health, Mail: mailer, SitesDomain: cfg.SitesDomain, Recipients: cfg.AlertEmails}
+	mining := &service.Mining{Store: store, Nodes: nodes, Deployments: deployments, Scanner: executor, Alerts: alerts, SitesDomain: cfg.SitesDomain}
+	if live {
+		mining.Resolver = net.DefaultResolver
+	}
 
 	var google *service.Google
 	if cfg.GoogleClientID != "" {
 		google = service.NewGoogle(auth, cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
 	}
 
-	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Passwords: &service.Passwords{Auth: auth, Mail: mailer}, Nodes: nodes, Deployments: deployments, Billing: billing,
-		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring, Alerts: alerts, Uploads: uploads,
+	twoStep := &service.TwoStep{Auth: auth, Cipher: cipher, Mail: mailer}
+	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Passwords: &service.Passwords{Auth: auth, Mail: mailer},
+		TwoStep:  twoStep,
+		Accounts: &service.Accounts{Auth: auth, TwoStep: twoStep, Mail: mailer, Deployments: deployments, Uploads: uploads, Photos: photos}, Nodes: nodes, Deployments: deployments, Billing: billing,
+		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring, Alerts: alerts, Mining: mining, Uploads: uploads, Photos: photos,
 		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store, Mail: mailer},
 		Registrar: domains, Mock: mock}
 	routes, err := api.Routes()
-	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Mail: mailer, Deployments: deployments, Alerts: alerts, Uploads: uploads}, err
+	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Mail: mailer, Deployments: deployments, Alerts: alerts, Mining: mining, Uploads: uploads, Photos: photos}, err
 }
 
 // NewSender returns nil when no mail service is configured.
@@ -134,14 +149,14 @@ func addBackups(d *service.Deployments, cfg *config.Config) (err error) {
 	var storage backup.Storage = backup.Dir(filepath.Join(os.TempDir(), "heycloud-simulated-backups"))
 	if cfg.OrchestratorMode == config.ModeLive {
 		if cfg.Backup.Endpoint == "" {
-			slog.Warn("BACKUP_S3_ENDPOINT is not set: client databases are not backed up")
+			slog.Warn("BACKUP_S3_ENDPOINT is not set: client databases and files are not backed up")
 			return nil
 		}
 		if storage, err = backup.NewS3(cfg.Backup); err != nil {
 			return fmt.Errorf("backup storage: %w", err)
 		}
 	}
-	d.RetentionDays = cfg.BackupRetentionDays
+	d.RetentionDays, d.FilesRetentionDays = cfg.BackupRetentionDays, cfg.BackupFilesRetentionDays
 	d.Backups, err = backup.NewVault(storage, cfg.EncryptionKey, cfg.Env)
 	return err
 }
@@ -157,8 +172,10 @@ func (a *App) Start(ctx context.Context) error {
 	a.wg.Go(func() { a.Billing.Run(ctx) })
 	a.wg.Go(func() { a.Monitoring.Run(ctx) })
 	a.wg.Go(func() { a.Alerts.Run(ctx) })
+	a.wg.Go(func() { a.Mining.Run(ctx) })
 	a.wg.Go(func() { a.Mail.Run(ctx) })
 	a.wg.Go(func() { a.Uploads.Run(ctx) })
+	a.wg.Go(func() { a.Photos.Run(ctx) })
 	return nil
 }
 

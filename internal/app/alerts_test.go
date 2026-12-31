@@ -40,7 +40,10 @@ func (f *fakeHealth) Online(context.Context) bool {
 	return !f.offline
 }
 func (f *fakeHealth) Node(_ context.Context, ip string, _ int) error { return f.check(ip) }
-func (f *fakeHealth) Site(_ context.Context, _, host string) error   { return f.check(host) }
+func (f *fakeHealth) Port(_ context.Context, ip string, port int) error {
+	return f.check(fmt.Sprintf("%s:%d", ip, port))
+}
+func (f *fakeHealth) Site(_ context.Context, _, host string) error { return f.check(host) }
 
 type outageEnv struct {
 	*env
@@ -74,7 +77,7 @@ func (o *outageEnv) check(rounds int) []string {
 	}
 	subjects, n := []string{}, 0
 	for _, m := range o.mails(o.box, "") {
-		if m.to != "admin@heycloud.id" {
+		if m.to != "admin@heycloud.id" || m.Subject == setupNotice {
 			continue // clients get emails about their orders
 		}
 		if n++; n > o.seen {

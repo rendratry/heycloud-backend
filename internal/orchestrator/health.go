@@ -20,6 +20,8 @@ type HealthChecker interface {
 	Online(ctx context.Context) bool
 	Node(ctx context.Context, ip string, sshPort int) error
 	Site(ctx context.Context, ip, host string) error
+	// Port checks a service that is not a website, such as a database.
+	Port(ctx context.Context, ip string, port int) error
 }
 
 const (
@@ -74,6 +76,13 @@ func (c NetChecker) Node(ctx context.Context, ip string, sshPort int) error {
 		return nil
 	}
 	return fmt.Errorf("Tidak ada jawaban di port %s maupun %s", ssh, web)
+}
+
+func (NetChecker) Port(ctx context.Context, ip string, port int) error {
+	if anyAnswers(ctx, net.JoinHostPort(ip, strconv.Itoa(port))) {
+		return nil
+	}
+	return fmt.Errorf("Tidak ada jawaban di port %d", port)
 }
 
 // Site asks the node itself, so a wrong DNS record is not noticed here.
@@ -140,4 +149,5 @@ type AlwaysUp struct{}
 
 func (AlwaysUp) Online(context.Context) bool                { return true }
 func (AlwaysUp) Node(context.Context, string, int) error    { return nil }
+func (AlwaysUp) Port(context.Context, string, int) error    { return nil }
 func (AlwaysUp) Site(context.Context, string, string) error { return nil }

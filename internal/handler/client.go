@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/format"
 	"github.com/rendratry/heycloud-backend/internal/invoicepdf"
 	"github.com/rendratry/heycloud-backend/internal/registrar"
 	"github.com/rendratry/heycloud-backend/internal/repository"
@@ -56,8 +57,12 @@ func (a *API) openSession(w http.ResponseWriter, u domain.User) error {
 	if err != nil {
 		return err
 	}
-	a.setCookie(w, sessionCookie, token, int(a.Config.JWTTTL/time.Second))
+	a.setSessionCookie(w, token)
 	return nil
+}
+
+func (a *API) setSessionCookie(w http.ResponseWriter, token string) {
+	a.setCookie(w, sessionCookie, token, int(a.Config.JWTTTL/time.Second))
 }
 
 func (a *API) startSession(w http.ResponseWriter, status int, u domain.User) error {
@@ -87,6 +92,13 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) error {
 	u, err := a.Auth.Login(r.Context(), in)
 	if err != nil {
 		return err
+	}
+	stage, err := a.beginTwoStep(w, r, u)
+	if err != nil {
+		return err
+	}
+	if stage != service.StageNone {
+		return ok(w, http.StatusAccepted, map[string]service.Stage{"two_step": stage})
 	}
 	if err := a.linkGoogle(w, r, u); err != nil {
 		return err
@@ -127,6 +139,22 @@ func (a *API) logout(w http.ResponseWriter, _ *http.Request) error {
 
 func (a *API) me(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, http.StatusOK, currentUser(r))
+}
+
+type languageInput struct {
+	Language string `json:"language" validate:"required,oneof=id en"`
+}
+
+func (a *API) setLanguage(w http.ResponseWriter, r *http.Request) error {
+	in, err := decode[languageInput](w, r)
+	if err != nil {
+		return err
+	}
+	if err := a.Store.SetLanguage(r.Context(), currentUser(r).ID, in.Language); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // --- Public catalogue ------------------------------------------------------
@@ -200,6 +228,7 @@ type deploymentView struct {
 	ID            int64                   `json:"id"`
 	PackageID     int64                   `json:"package_id"`
 	PackageName   string                  `json:"package_name"`
+	PackageNameEN string                  `json:"package_name_en"`
 	SiteName      string                  `json:"site_name"`
 	Subdomain     *string                 `json:"subdomain"`
 	CustomDomain  *string                 `json:"custom_domain"`
@@ -216,8 +245,14 @@ type deploymentView struct {
 	DNSRecords []dnsRecord `json:"dns_records"`
 	// Database is the summary; the login has its own endpoint.
 	Database *databaseView `json:"database"`
+	// Update is nil for websites. The application keeps running during one.
+	Update *updateView `json:"update"`
+	// Storage is nil when the service keeps no files or photos.
+	Storage *storageView `json:"storage"`
 	// SuspendedUnpaid means that paying the renewal brings the service back.
 	SuspendedUnpaid bool `json:"suspended_unpaid"`
+	// SuspendedMining means that only staff can bring the service back.
+	SuspendedMining bool `json:"suspended_mining"`
 	// Renewal is nil until the service has been delivered.
 	Renewal    *renewalView `json:"renewal"`
 	DeployedAt *int64       `json:"deployed_at"`
@@ -226,29 +261,62 @@ type deploymentView struct {
 	UpdatedAt  int64        `json:"updated_at"`
 }
 
+type updateView struct {
+	State string `json:"state"`
+	// Error is in Indonesian, and only set when the last update failed.
+	Error *string `json:"error"`
+}
+
+// storageView is about the files that a backend keeps between deployments, or
+// the photos on a landing page.
+type storageView struct {
+	LimitMB int `json:"limit_mb"`
+	UsedMB  int `json:"used_mb"`
+	// Folders are the kept ones of a backend, empty until the first deployment.
+	Folders   []string `json:"folders"`
+	CheckedAt *int64   `json:"checked_at"`
+}
+
 type databaseView struct {
-	Engine      string `json:"engine"`
-	PackageName string `json:"package_name"`
-	Status      string `json:"status"`
-	LimitMB     int    `json:"limit_mb"`
-	UsedMB      int    `json:"used_mb"`
-	IsOverLimit bool   `json:"is_over_limit"`
-	CheckedAt   *int64 `json:"checked_at"`
-	ExpiresAt   *int64 `json:"expires_at"`
+	Engine        string `json:"engine"`
+	PackageName   string `json:"package_name"`
+	PackageNameEN string `json:"package_name_en"`
+	Status        string `json:"status"`
+	LimitMB       int    `json:"limit_mb"`
+	UsedMB        int    `json:"used_mb"`
+	IsOverLimit   bool   `json:"is_over_limit"`
+	CheckedAt     *int64 `json:"checked_at"`
+	ExpiresAt     *int64 `json:"expires_at"`
 	// Renewal is nil when the database is renewed together with its backend.
 	Renewal *renewalView `json:"renewal"`
+	// Connection is null for the database of a backend, which nobody else can
+	// reach.
+	Connection *connectionView `json:"connection"`
+}
+
+// connectionView tells where a database without a backend is, and who may
+// connect to it.
+type connectionView struct {
+	Host string `json:"host"`
+	Port int    `json:"port"`
+	// Open means that every address may connect. Networks is empty then.
+	Open     bool             `json:"open"`
+	Networks []domain.Network `json:"networks"`
+	// Applied is false until the server has the current list.
+	Applied bool `json:"applied"`
 }
 
 func viewDatabase(d repository.DatabaseRow) databaseView {
-	return databaseView{Engine: d.Engine, PackageName: d.PackageName, Status: d.Status, LimitMB: d.LimitMB(), UsedMB: d.UsedMB, IsOverLimit: d.IsOverLimit,
+	return databaseView{Engine: d.Engine, PackageName: d.PackageName, PackageNameEN: d.PackageNameEN, Status: d.Status, LimitMB: d.LimitMB(), UsedMB: d.UsedMB, IsOverLimit: d.IsOverLimit,
 		CheckedAt: d.CheckedAt, ExpiresAt: d.ExpiresAt}
 }
 
 // renewalView is the next term of a service.
 type renewalView struct {
-	Description  string `json:"description"`
-	AmountIDR    int64  `json:"amount_idr"`
-	BillingCycle string `json:"billing_cycle"`
+	Description   string `json:"description"`
+	DescriptionEN string `json:"description_en"`
+	AmountIDR     int64  `json:"amount_idr"`
+	BillingCycle  string `json:"billing_cycle"`
 	// InvoiceID is the open invoice, nil while there is none.
 	InvoiceID *int64 `json:"invoice_id"`
 	// CutOffAt is when the service stops if the renewal stays unpaid. It is nil
@@ -262,6 +330,10 @@ func (a *API) renewals(ctx context.Context, orderIDs []int64) (func(orderID int6
 	if err != nil {
 		return nil, err
 	}
+	items, err := a.Store.RenewalItems(ctx, orderIDs...)
+	if err != nil {
+		return nil, err
+	}
 	unpaid, err := a.Store.UnpaidRenewals(ctx, orderIDs)
 	return func(orderID int64, expiresAt *int64) *renewalView {
 		i := slices.IndexFunc(orders, func(o domain.Invoice) bool { return o.ID == orderID })
@@ -269,7 +341,8 @@ func (a *API) renewals(ctx context.Context, orderIDs []int64) (func(orderID int6
 			return nil
 		}
 		o := orders[i]
-		v := &renewalView{Description: o.Description, AmountIDR: o.SubtotalIDR, BillingCycle: o.BillingCycle}
+		v := &renewalView{BillingCycle: o.BillingCycle}
+		v.Description, v.DescriptionEN, v.AmountIDR = service.Recurring(items[orderID])
 		for _, r := range unpaid {
 			if *r.RenewalOf != orderID || r.PeriodStart == nil || *r.PeriodStart != *expiresAt {
 				continue
@@ -319,6 +392,10 @@ func (a *API) views(ctx context.Context, rows []repository.DeploymentRow) ([]dep
 			if db.Status == domain.DatabaseActive && (d.InvoiceID == nil || *d.InvoiceID != db.InvoiceID) {
 				v.Renewal = renewal(db.InvoiceID, db.ExpiresAt)
 			}
+			if hosts := service.Hosts(d.Deployment, a.Config.SitesDomain); d.IsDatabase() && db.PublicPort != nil && len(hosts) > 0 {
+				v.Connection = &connectionView{Host: hosts[0], Port: *db.PublicPort, Open: db.AllowedNetworks == nil,
+					Networks: append([]domain.Network{}, db.AllowedNetworks...), Applied: db.AccessRevision == db.AppliedRevision}
+			}
 			out[i].Database = &v
 		}
 	}
@@ -326,13 +403,24 @@ func (a *API) views(ctx context.Context, rows []repository.DeploymentRow) ([]dep
 }
 
 func (a *API) view(d repository.DeploymentRow) deploymentView {
-	v := deploymentView{ID: d.ID, PackageID: d.PackageID, PackageName: d.PackageName, SiteName: d.SiteName, Subdomain: d.Subdomain,
+	v := deploymentView{ID: d.ID, PackageID: d.PackageID, PackageName: d.PackageName, PackageNameEN: d.PackageNameEN, SiteName: d.SiteName, Subdomain: d.Subdomain,
 		CustomDomain: d.CustomDomain, TemplateType: d.TemplateType, TemplateID: d.TemplateID, TemplateName: d.TemplateName, RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort,
-		Status: d.Status, SSLStatus: d.SSLStatus, SuspendedUnpaid: d.Status == domain.StatusSuspended && d.SuspendedUnpaid, DNSRecords: []dnsRecord{}, DeployedAt: d.DeployedAt, ExpiresAt: d.ExpiresAt,
+		Status: d.Status, SSLStatus: d.SSLStatus, SuspendedUnpaid: d.Status == domain.StatusSuspended && d.SuspendedUnpaid,
+		SuspendedMining: d.Status == domain.StatusSuspended && d.SuspendedMining, DNSRecords: []dnsRecord{}, DeployedAt: d.DeployedAt, ExpiresAt: d.ExpiresAt,
 		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
-	if hosts := service.Hosts(d.Deployment, a.Config.SitesDomain); len(hosts) > 0 && d.DeployedAt != nil {
+	switch limit := d.StorageMB(d.Features); {
+	case limit == 0:
+	case d.IsApp():
+		v.Storage = &storageView{limit, d.FilesUsedMB, append([]string{}, d.FilesFolders...), d.FilesCheckedAt}
+	case d.TemplateType == domain.TemplatePage:
+		v.Storage = &storageView{limit, int((d.PhotoBytes + 1<<20 - 1) >> 20), []string{}, nil}
+	}
+	if hosts := service.Hosts(d.Deployment, a.Config.SitesDomain); len(hosts) > 0 && d.DeployedAt != nil && !d.IsDatabase() {
 		live := "https://" + hosts[0]
 		v.LiveURL = &live
+	}
+	if d.IsApp() {
+		v.Update = &updateView{d.UpdateState, d.UpdateError}
 	}
 	if d.CustomDomain != nil && d.Subdomain != nil {
 		name, host := *d.CustomDomain, service.DNSHost(*d.CustomDomain)
@@ -513,6 +601,9 @@ func (a *API) renew(find func(*http.Request) (repository.DeploymentRow, error), 
 		if err != nil {
 			return err
 		}
+		if d.SuspendedMining {
+			return domain.E(domain.KindConflict, "suspended_mining", "a payment would not bring this service back")
+		}
 		order := d.InvoiceID
 		if database {
 			db, err := a.Store.DatabaseOf(r.Context(), d.ID)
@@ -528,6 +619,42 @@ func (a *API) renew(find func(*http.Request) (repository.DeploymentRow, error), 
 			return domain.E(domain.KindConflict, "not_renewable", "this deployment has no order")
 		}
 		inv, err := a.Billing.Renew(r.Context(), *order)
+		if err != nil {
+			return err
+		}
+		return ok(w, http.StatusOK, inv)
+	}
+}
+
+// --- Upgrades --------------------------------------------------------------
+
+func (a *API) upgrades(database bool) endpoint {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		d, err := a.ownDeployment(r)
+		if err != nil {
+			return err
+		}
+		u, err := a.Billing.Upgrades(r.Context(), d.Deployment, database)
+		if err != nil {
+			return err
+		}
+		return ok(w, http.StatusOK, u)
+	}
+}
+
+func (a *API) upgrade(database bool) endpoint {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		d, err := a.ownDeployment(r)
+		if err != nil {
+			return err
+		}
+		in, err := decode[struct {
+			PackageID int64 `json:"package_id" validate:"required"`
+		}](w, r)
+		if err != nil {
+			return err
+		}
+		inv, err := a.Billing.Upgrade(r.Context(), d.Deployment, database, in.PackageID)
 		if err != nil {
 			return err
 		}
@@ -591,12 +718,18 @@ func (a *API) downloadInvoice(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	c := a.Config
+	c, buyer := a.Config, inv.Buyer
+	if buyer == nil {
+		current, err := a.Store.CurrentBuyer(r.Context(), inv.UserID)
+		if err != nil {
+			return err
+		}
+		buyer = &current
+	}
 	pdf, err := invoicepdf.Render(invoicepdf.Data{
 		Seller: invoicepdf.Seller{Name: c.InvoiceSellerName, Address: c.InvoiceSellerAddress, NPWP: c.InvoiceSellerNPWP,
 			Email: c.InvoiceSellerEmail, Phone: c.InvoiceSellerPhone, Website: c.SitesDomain},
-		Buyer:    invoicepdf.Buyer{Name: inv.UserName, Email: inv.UserEmail},
-		SiteName: inv.SiteName, Invoice: inv.Invoice,
+		Buyer: *buyer, SiteName: inv.SiteName, Invoice: inv.Invoice, Language: format.Language(currentUser(r).Language),
 	}, time.Now())
 	if err != nil {
 		return err

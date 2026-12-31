@@ -42,6 +42,8 @@ type RegisterInput struct {
 	Email    string `json:"email" validate:"required,email,max=190"`
 	Phone    string `json:"phone" validate:"required,max=20"`
 	Password string `json:"password" validate:"required,min=8,max=72"`
+	// Language is that of the page. Empty means Indonesian.
+	Language string `json:"language" validate:"omitempty,oneof=id en"`
 }
 
 type LoginInput struct {
@@ -82,7 +84,7 @@ func (a *Auth) Register(ctx context.Context, in RegisterInput) (domain.User, err
 		return domain.User{}, err
 	}
 	u := domain.User{Name: cleanName(in.Name), Email: normalizeEmail(in.Email), Phone: phone,
-		PasswordHash: hash, Role: domain.RoleClient, IsActive: true}
+		PasswordHash: hash, Role: domain.RoleClient, Language: in.Language, IsActive: true}
 	err = a.Store.CreateUser(ctx, &u)
 	if repository.IsDuplicate(err) {
 		return u, domain.E(domain.KindConflict, "email_taken", "email is already registered")
@@ -109,24 +111,59 @@ func (a *Auth) Login(ctx context.Context, in LoginInput) (domain.User, error) {
 	return u, nil
 }
 
-// sessionClaims tie a session to the password it was opened with, so that a new
-// password ends every older session.
+// sessionClaims tie a session to the password it was opened with, and to
+// the second step if the account has one. A new password, or a new setup or reset of the second
+// step, ends every older session.
 type sessionClaims struct {
 	jwt.RegisteredClaims
 	Password string `json:"pwd"`
+	TwoStep  string `json:"two_step,omitempty"`
 }
 
+// passwordMark changes with the password, and when the user ends their sessions.
 func passwordMark(u domain.User) string {
-	sum := sha256.Sum256([]byte(u.PasswordHash))
+	mark := u.PasswordHash
+	if u.SessionVersion > 0 {
+		mark += ":" + strconv.Itoa(u.SessionVersion)
+	}
+	sum := sha256.Sum256([]byte(mark))
 	return hex.EncodeToString(sum[:8])
 }
 
+// IssueToken opens the session of a client without a second step. For any other
+// account TwoStep does, and Authenticate would refuse this one.
 func (a *Auth) IssueToken(u domain.User) (string, error) {
+	if u.Role != domain.RoleClient {
+		return "", errors.New("staff needs the second login step")
+	}
+	return a.issueToken(u, "")
+}
+
+// RenewSession replaces the session of someone who is signed in, after a change
+// that ended all sessions. Never call it for a request without a session.
+func (a *Auth) RenewSession(ctx context.Context, u domain.User) (string, error) {
+	mark, err := a.twoStepMark(ctx, u)
+	if err != nil {
+		return "", err
+	}
+	return a.issueToken(u, mark)
+}
+
+// twoStepMark is empty when the account has no second step.
+func (a *Auth) twoStepMark(ctx context.Context, u domain.User) (string, error) {
+	step, err := a.Store.TwoStep(ctx, u.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return twoStepMark(step), err
+}
+
+func (a *Auth) issueToken(u domain.User, twoStep string) (string, error) {
 	now := time.Now()
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{jwt.RegisteredClaims{
 		Issuer: jwtIssuer, Subject: strconv.FormatInt(u.ID, 10),
 		IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(a.TTL)),
-	}, passwordMark(u)}).SignedString(a.Secret)
+	}, passwordMark(u), twoStep}).SignedString(a.Secret)
 }
 
 // Authenticate loads the user on every call, so role, permission and password
@@ -151,6 +188,13 @@ func (a *Auth) Authenticate(ctx context.Context, token string) (domain.User, err
 		return u, err
 	}
 	if !u.IsActive || claims.Password != passwordMark(u) {
+		return domain.User{}, denied
+	}
+	mark, err := a.twoStepMark(ctx, u)
+	if err != nil {
+		return domain.User{}, err
+	}
+	if claims.TwoStep != mark || mark == "" && u.Role != domain.RoleClient {
 		return domain.User{}, denied
 	}
 	return u, nil

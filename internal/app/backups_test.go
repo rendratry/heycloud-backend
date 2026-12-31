@@ -1,9 +1,14 @@
 package app
 
 import (
+	"compress/gzip"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +41,14 @@ func newBackupEnv(t *testing.T) *backupEnv {
 	}
 	t.Cleanup(func() { db.Close() })
 	b.db = db
+	b.keep(14)
 	return b
+}
+
+// keep gives the database the backup add-on for some days, or takes it away.
+func (b *backupEnv) keep(days int) {
+	b.t.Helper()
+	b.sql(`UPDATE client_databases SET backup_days = ?`, days)
 }
 
 func (b *backupEnv) sql(query string, args ...any) {
@@ -61,7 +73,7 @@ func (b *backupEnv) night() {
 	// A worker may have taken the backup first.
 	for range 100 {
 		var busy int
-		b.db.QueryRow(`SELECT COUNT(*) FROM database_backups WHERE status IN ('queued', 'running')`).Scan(&busy) //nolint:errcheck
+		b.db.QueryRow(`SELECT COUNT(*) FROM backups WHERE status IN ('queued', 'running')`).Scan(&busy) //nolint:errcheck
 		if busy == 0 {
 			return
 		}
@@ -70,13 +82,34 @@ func (b *backupEnv) night() {
 	b.t.Fatal("backups never finished")
 }
 
+// backups are those of the database.
 func (b *backupEnv) backups() []object {
+	b.t.Helper()
+	return b.backupsOf("database")
+}
+
+func (b *backupEnv) backupsOf(content string) []object {
 	b.t.Helper()
 	out := []object{}
 	for _, v := range b.client.want(200, "GET", b.path+"/backups", nil)["backups"].([]any) {
-		out = append(out, v.(object))
+		if v.(object)["content"] == content {
+			out = append(out, v.(object))
+		}
 	}
 	return out
+}
+
+// row is the line of the console about the database or the files.
+func (b *backupEnv) row(content string) object {
+	b.t.Helper()
+	_, out, text := b.admin.do("GET", "/admin/backups", nil)
+	for _, v := range out["data"].([]any) {
+		if v.(object)["content"] == content {
+			return v.(object)
+		}
+	}
+	b.t.Fatalf("no %s in %s", content, text)
+	return nil
 }
 
 func (b *backupEnv) clientLogs() string {
@@ -92,7 +125,7 @@ func TestDailyBackups(t *testing.T) {
 	if n := b.exec.count("export@" + appNode); n != 1 || len(b.backups()) != 0 {
 		t.Fatalf("got %d exports and backups %v", n, b.backups())
 	}
-	row := b.admin.first("/admin/backups")
+	row := b.row("database")
 	if row["last_error"] != "dump died" || row["last_backup_at"] != nil || row["is_late"] != false {
 		t.Fatalf("unexpected row %v", row)
 	}
@@ -101,20 +134,20 @@ func TestDailyBackups(t *testing.T) {
 	}
 
 	b.exec.setFail(nil)
-	b.sql(`UPDATE database_backups SET finished_at = finished_at - 1900000`)
+	b.sql(`UPDATE backups SET finished_at = finished_at - 1900000`)
 	b.night()
 	b.night()
 	if n := b.exec.count("export@" + appNode); n != 2 || len(b.backups()) != 1 {
 		t.Fatalf("one backup a day is enough, got %d exports", n)
 	}
-	if row = b.admin.first("/admin/backups"); row["last_error"] != "" || row["last_backup_at"] == nil || row["is_busy"] != false {
+	if row = b.row("database"); row["last_error"] != "" || row["last_backup_at"] == nil || row["is_busy"] != false {
 		t.Fatalf("unexpected row %v", row)
 	}
 
 	// The next day adds one. The last backup stays, however old it is.
 	age := func(days int) {
 		ms := days * 86_400_000
-		b.sql(`UPDATE database_backups SET created_at = created_at - ?, started_at = started_at - ?, finished_at = finished_at - ?`, ms, ms, ms)
+		b.age(ms)
 	}
 	age(1)
 	b.night()
@@ -123,7 +156,7 @@ func TestDailyBackups(t *testing.T) {
 	}
 	b.sql(`UPDATE deployments SET status = 'suspended'`)
 	age(20)
-	if row = b.admin.first("/admin/backups"); row["is_late"] != false {
+	if row = b.row("database"); row["is_late"] != false {
 		t.Fatalf("a stopped database needs no new backup: %v", row)
 	}
 	b.night()
@@ -131,7 +164,7 @@ func TestDailyBackups(t *testing.T) {
 		t.Fatalf("got %v", left)
 	}
 	b.sql(`UPDATE deployments SET status = 'active'`)
-	if s := b.admin.want(200, "GET", "/admin/backups/summary", nil); num(s["late"]) != 1 || num(s["databases"]) != 1 || s["enabled"] != true || num(s["size_bytes"]) == 0 {
+	if s := b.admin.want(200, "GET", "/admin/backups/summary", nil); num(s["late"]) != 2 || num(s["databases"]) != 1 || s["enabled"] != true || num(s["size_bytes"]) == 0 {
 		t.Fatalf("unexpected summary %v", s)
 	}
 
@@ -145,14 +178,10 @@ func TestDailyBackups(t *testing.T) {
 	}
 }
 
-func (s *session) first(path string) object {
-	s.t.Helper()
-	_, out, text := s.do("GET", path, nil)
-	list, _ := out["data"].([]any)
-	if len(list) == 0 {
-		s.t.Fatalf("GET %s: %s", path, text)
-	}
-	return list[0].(object)
+// age makes everything about backups older.
+func (b *backupEnv) age(ms int) {
+	b.t.Helper()
+	b.sql(`UPDATE backups SET created_at = created_at - ?, started_at = started_at - ?, finished_at = finished_at - ?, unchanged_at = unchanged_at - ?`, ms, ms, ms, ms)
 }
 
 func TestRestoreInPlace(t *testing.T) {
@@ -171,7 +200,7 @@ func TestRestoreInPlace(t *testing.T) {
 
 	restore := func() {
 		t.Helper()
-		if d := b.client.want(202, "POST", b.path+"/restore", object{"backup_id": monday}); d["status"] != "queued" {
+		if d := b.client.want(202, "POST", b.path+"/restore", object{"backup_id": monday}); d["status"] != "queued" && d["status"] != "provisioning" {
 			t.Fatalf("unexpected deployment %v", d)
 		}
 	}
@@ -226,9 +255,10 @@ func TestInterruptedImportIsRepeated(t *testing.T) {
 
 	// The incomplete data is never saved as a backup, and every way back to a
 	// running backend finishes the restore first.
-	b.sql(`UPDATE database_backups SET created_at = created_at - 86400000`)
+	b.sql(`UPDATE backups SET created_at = created_at - 86400000`)
 	b.night()
-	b.admin.want(409, "POST", b.console+"/run", nil)
+	b.admin.want(202, "POST", b.console+"/run", nil) // of the files
+	b.night()
 	b.exec.setFail(nil)
 	b.client.want(202, "POST", b.path+"/redeploy", nil)
 	b.admin.awaitStatus(b.id, "active")
@@ -305,4 +335,115 @@ func TestBackupsWithoutStorage(t *testing.T) {
 		}
 	}
 	admin.want(409, "POST", "/admin/backups/check", nil)
+}
+
+func TestBackupAddOn(t *testing.T) {
+	b := newBackupEnv(t)
+	b.exec.setData(appNode, "monday")
+	b.night()
+	saved := b.backups()[0]
+	file := fmt.Sprintf("%s/backups/%v/download", b.path, saved["id"])
+
+	// download returns the unzipped file, or why reading it failed.
+	download := func(s *session, path string) (int, http.Header, string, error) {
+		t.Helper()
+		status, header, body, err := s.raw(path)
+		if status != 200 || err != nil {
+			return status, header, body, err
+		}
+		unzipped, err := gzip.NewReader(strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := io.ReadAll(unzipped)
+		return status, header, string(out), err
+	}
+	status, header, body, err := download(b.client, file)
+	if status != 200 || err != nil || body != "monday" {
+		t.Fatalf("got %d %q %v", status, body, err)
+	}
+	if d := header.Get("Content-Disposition"); !strings.HasPrefix(d, `attachment; filename="api-budi-2`) || !strings.HasSuffix(d, `.sql.gz"`) {
+		t.Fatalf("got %q", d)
+	}
+	if status, _, _, _ = download(b.env.client("sari@example.com"), file); status != 404 {
+		t.Fatalf("another client got %d", status)
+	}
+	for _, v := range b.backupsOf("files") {
+		b.client.want(404, "GET", fmt.Sprintf("%s/backups/%v/download", b.path, v["id"]), nil)
+	}
+
+	// Without the add-on staff still has the last night, the client nothing.
+	b.keep(0)
+	got := b.client.want(200, "GET", b.path+"/backups", nil)
+	if len(b.backups()) != 0 || num(got["database_days"]) != 0 {
+		t.Fatalf("got %v", got)
+	}
+	if got := b.client.want(403, "GET", file, nil); got["code"] != "backup_addon_required" {
+		t.Fatalf("got %v", got)
+	}
+	b.client.want(403, "POST", b.path+"/restore", object{"backup_id": saved["id"]})
+	databases := func() (n int) {
+		b.db.QueryRow(`SELECT COUNT(*) FROM backups WHERE content = 'database'`).Scan(&n) //nolint:errcheck
+		return n
+	}
+	for range 3 {
+		b.age(86_400_000)
+		b.night()
+	}
+	b.night()
+	if n := databases(); n < 1 || n > 2 {
+		t.Fatalf("%d backups are kept without the add-on", n)
+	}
+	b.admin.want(202, "POST", b.console+"/restore", object{"backup_id": b.latest()})
+	b.admin.awaitStatus(b.id, "active")
+
+	b.keep(7)
+	for range 9 {
+		b.age(86_400_000)
+		b.night()
+	}
+	b.night()
+	if n := databases(); n != 7 && n != 8 {
+		t.Fatalf("%d backups are kept for 7 days", n)
+	}
+	if got := b.client.want(200, "GET", b.path+"/backups", nil); num(got["database_days"]) != 7 || len(b.backups()) != databases() {
+		t.Fatalf("got %v", got)
+	}
+
+	// A damaged file must not look like a complete one.
+	var key string
+	latest := b.latest()
+	if err := b.db.QueryRow(`SELECT storage_key FROM backups WHERE id = ?`, latest).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(b.env.backups, key)
+	info, err := os.Stat(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(name, info.Size()-5); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, _, err := download(b.client, fmt.Sprintf("%s/backups/%d/download", b.path, latest)); status == 200 && err == nil {
+		t.Fatal("a shortened backup was served as if it were complete")
+	}
+}
+
+func (b *backupEnv) latest() (id int) {
+	b.t.Helper()
+	if err := b.db.QueryRow(`SELECT MAX(id) FROM backups WHERE content = 'database' AND status = 'ready'`).Scan(&id); err != nil {
+		b.t.Fatal(err)
+	}
+	return id
+}
+
+// raw reads an answer as it is, and returns an error when it breaks off.
+func (s *session) raw(path string) (int, http.Header, string, error) {
+	res, err := s.http.Get(s.url + "/api/v1" + path)
+	if err != nil {
+		return 0, nil, "", err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	return res.StatusCode, res.Header, string(body), err
 }

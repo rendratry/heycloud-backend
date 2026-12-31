@@ -24,7 +24,8 @@ func trace(next http.Handler) http.Handler {
 		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 		start := time.Now()
 		defer func() {
-			if p := recover(); p != nil {
+			p := recover()
+			if p != nil && p != http.ErrAbortHandler {
 				slog.Error("handler panicked", "request_id", id, "panic", p, "stack", string(debug.Stack()))
 				if ww.Status() == 0 {
 					writeJSON(ww, http.StatusInternalServerError, map[string]any{"error": errorBody{Code: "internal_error", Message: "something went wrong"}})
@@ -32,6 +33,9 @@ func trace(next http.Handler) http.Handler {
 			}
 			slog.Info("request", "request_id", id, "method", r.Method, "path", r.URL.Path, "status", ww.Status(),
 				"duration_ms", time.Since(start).Milliseconds(), "ip", r.RemoteAddr)
+			if p == http.ErrAbortHandler {
+				panic(p) // The server closes the connection, so the client sees that the answer is incomplete.
+			}
 		}()
 		next.ServeHTTP(ww, r)
 	})

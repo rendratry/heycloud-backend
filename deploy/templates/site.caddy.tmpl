@@ -5,6 +5,26 @@
 	respond "<!doctype html><html lang=id><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Layanan ditangguhkan</title><body style='font-family:system-ui;color:#0f172a;max-width:32rem;margin:20vh auto;padding:0 1.5rem'><h1 style='font-size:1.5rem'>Layanan ditangguhkan</h1><p>Website ini sedang tidak aktif. Pemilik website dapat menghubungi Hey Cloud untuk mengaktifkannya kembali.</p>" 503
 {{- else}}
 	encode zstd gzip
+	# visits.py counts the visitors from this and empties it. Browsers say when
+	# they load something else than a page.
+	@part {
+		header Sec-Fetch-Dest *
+		not header Sec-Fetch-Dest document
+	}
+	log_skip @part
+	log site-{{.ID}} {
+		output file /etc/caddy/visits/access.log {
+			roll_size 50MiB
+			roll_keep 1
+			roll_uncompressed
+		}
+		format filter {
+			wrap json
+			request>uri delete
+			request>tls delete
+			request>headers>Referer delete
+		}
+	}
 	reverse_proxy hc-site-{{.ID}}:{{.Port}}
 {{- end}}
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"math"
 	"time"
+
+	"github.com/rendratry/heycloud-backend/internal/domain"
 )
 
 func (m MockExecutor) Setup(ctx context.Context, t Target, log SetupLog) error {
@@ -12,7 +14,7 @@ func (m MockExecutor) Setup(ctx context.Context, t Target, log SetupLog) error {
 		mockStep{message: "[mock] ssh handshake with " + t.User + "@" + t.IP + " ok"},
 		mockStep{message: "Memeriksa server dan memasang Docker"},
 		mockStep{message: "Memasang Caddy untuk HTTPS dan data pengunjung"},
-		mockStep{message: "Memasang Prometheus, node-exporter, dan cAdvisor"},
+		mockStep{message: "Memasang Prometheus, node-exporter, cAdvisor, dan penghitung pengunjung"},
 		mockStep{message: "Memeriksa data monitoring"},
 	)
 }
@@ -96,4 +98,43 @@ func (m MockExecutor) SitesUsage(_ context.Context, _ Target, sites []SiteRef, r
 
 func (m MockExecutor) SiteSeries(_ context.Context, _ Target, site SiteRef, r Range) (Series, error) {
 	return mockSeries(r, func(at time.Time) map[string]float64 { return m.site(site.ID, at) }), nil
+}
+
+func (m MockExecutor) ClientReport(_ context.Context, _ Target, site SiteRef, r Range) (ClientReport, error) {
+	var out ClientReport
+	out.Series = mockSeries(r, func(at time.Time) map[string]float64 {
+		v, load := m.site(site.ID, at), wave(site.ID*7, at)
+		v["cpu_percent"], v["ram_percent"] = 4+48*load, 38+14*load
+		v["database_cpu_percent"], v["database_ram_percent"] = 3+22*load, 52+9*load
+		delete(v, "cpu_cores")
+		delete(v, "ram_mb")
+		minutes := r.Step.Minutes()
+		out.Totals.Requests += (v["requests_ok"] + v["requests_client_error"] + v["requests_server_error"]) * minutes
+		out.Totals.Errors += v["requests_server_error"] * minutes
+		out.Totals.BytesOut += v["bytes_out_per_second"] * r.Step.Seconds()
+		p95 := v["p95_ms"]
+		out.Totals.P95MS = &p95
+		return v
+	})
+	return out, nil
+}
+
+// Visits makes up a week for the first sites. The API drops the ones
+// that do not exist.
+func (m MockExecutor) Visits(context.Context, Target) ([]domain.DayVisits, error) {
+	const day = 24 * time.Hour
+	wib := 7 * time.Hour
+	today := time.Now().Add(wib).Truncate(day).Add(-wib)
+	out := []domain.DayVisits{}
+	for id := int64(1); id <= 40; id++ {
+		for back := range 8 {
+			at := today.Add(-time.Duration(back) * day)
+			visitors := 20 + int64(wave(id*7, at.Add(time.Duration(id*5%24)*time.Hour))*120)
+			if back == 0 {
+				visitors = int64(float64(visitors) * float64(time.Since(today)) / float64(day))
+			}
+			out = append(out, domain.DayVisits{DeploymentID: id, Day: at.UnixMilli(), Visitors: visitors, PageViews: visitors * (18 + id%9) / 10})
+		}
+	}
+	return out, nil
 }

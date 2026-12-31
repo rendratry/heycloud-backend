@@ -40,14 +40,14 @@ By default nothing outside your machine is touched: nodes and payments are simul
 
 | Product | What the client gets | Runs as |
 | --- | --- | --- |
-| `landing_page` | A page from a template | nginx container |
+| `landing_page` | A page from a template, with room for photos | nginx container |
 | `backend` | Their own app, from a checked ZIP, a public Docker image or a public Git repository with a `Dockerfile` | the client's container |
-| `database` | Private MySQL, MariaDB, PostgreSQL or Valkey server, an add-on to a backend | its own container on the backend's network |
+| `database` | Private MySQL, MariaDB, PostgreSQL or Valkey server, on its own or as an add-on to a backend | its own container, on the backend's network or behind a gate |
 | `bundle` | One of each, for one price | the packages it names |
 
 Each product has any number of sizes, which are rows in `packages` and managed at `/admin/packages`. A bundle has no limits of its own: it names one package of each product and its parts get those limits.
 
-**Databases** have no public port, so only the client's own backend reaches them. The client picks the engine when ordering, at the same price, and cannot change it later:
+**Databases** of a backend have no public port, so only that backend reaches them. Those ordered on their own can be reached from the internet, see *Databases without a backend*. The client picks the engine when ordering, at the same price, and cannot change it later:
 
 | `engine` | Image | Variables the backend gets |
 | --- | --- | --- |
@@ -58,9 +58,38 @@ Each product has any number of sizes, which are rows in `packages` and managed a
 
 Passwords and environment variables are encrypted at rest and never returned to admins. The SQL engines have no storage limit of their own, so the API measures every database each 5 minutes and makes a full one read-only (deleting still works) until there is room. Valkey keeps its data in RAM and refuses new data at half the RAM of the package. A database with an unpaid renewal is read-only too, whatever its engine, and is writable again right after the payment. Moving a backend to another node stops it, copies its database, and only then removes the old one.
 
+**Storage** of every database package is set at `/admin/packages`. More storage reaches existing databases at once. Less storage only applies to new orders: `client_databases.storage_gb` keeps what an existing database had.
+
 To add an engine, extend the `engine` column, `engines` in `render.go`, `NewDatabaseLogin`, `site-compose.yml.tmpl` and the `case` blocks in `node.sh`. MongoDB is left out on purpose: its licence (SSPL) makes a company that sells it as a service publish the source of its whole platform.
 
-**Backends keep no files.** Every deployment starts a fresh container, so data belongs in the database.
+### Files of backends
+
+Every deployment starts a fresh container, but the files that an app saves stay. They have a hard limit, the `storage_gb` of the package (1, 5 and 20 GB by default) plus what the client bought on top, see [Storage add-ons](#storage-add-ons). When it is reached the app cannot write more, but can still delete.
+
+**What is kept**
+
+- `/data`, whose path is also in the variable `STORAGE_DIR`, for every app.
+- The usual upload folders: `storage/app` in Laravel, `uploads` in PHP and Node.js, `media` in Django and so on. The lists are in `internal/service/files.go`; add a folder there when a tech stack needs one. Other folders of this kind are kept when the image has them.
+- Every `VOLUME` of the image.
+- Up to 10 folders that the client adds in the app settings. Files, folders with code and system folders are refused.
+
+Files that a new version ships in a kept folder are added, but a file that is already there always wins. Removing a folder from the list hides its files and does not delete them. Frontends that only nginx serves keep nothing.
+
+A new Laravel project without a database add-on uses SQLite, and its database is kept in `/data`, like the key it generates when `APP_KEY` is not set. The same goes for `db.sqlite3` of Django.
+
+**How it works.** Each backend has a file system of its own in a sparse file, `/opt/heycloud/files/<id>.img`, mounted next to it. It grows while the app runs, within minutes after a payment or a change of the package, and the image never shrinks. A lower limit is kept by a file of root, `hc+reserved`, that takes the rest of the space; files above the limit stay, and what the client deletes is not given back. `heycloud-files.service` mounts all of them before Docker starts. Moving a backend to another node stops it, copies its files and database, and only then removes the old one. Use is measured with every deployment and each 5 minutes.
+
+Sparse files only take the space that is used, so the packages on a node can add up to more than its disk. Watch the disk at `/admin/monitoring`.
+
+### Databases without a backend
+
+A `deployments` row with `template_type = 'database'` and its `client_databases` row, on one invoice. It therefore renews, moves, is backed up and is suspended like any other service.
+
+- **Address.** `<subdomain>.heycloud.id` and a port from 20000 to 29999 that is unique across all nodes, so both stay the same after a move. **Open TCP 20000 to 29999 in the firewall of every server provider**, or clients cannot connect.
+- **Gate.** The database container itself has no public port. `hc-gate-<id>`, an nginx proxy, is the only way in and checks the address of each visitor (`gate.conf.tmpl`). Clients edit the list with `PUT /deployments/{id}/database/access`; it is applied in the background and repeated every minute until the node has it. A new list also ends open connections. IPv4 only.
+- **Encryption** is required. MySQL, MariaDB and PostgreSQL refuse plain connections themselves; for Valkey the gate speaks TLS. Each database has a certificate from a CA of its own, valid for 30 years, whose key is thrown away. Clients download the CA to verify the server.
+- **Administrators** of the engines cannot log in from outside, except the one of Valkey with its own random password.
+- A backend on the same node is seen with an internal address, so it only gets in while the list is open. Order the add-on for that instead.
 
 ## How an order goes live
 
@@ -81,24 +110,52 @@ Every 5 minutes the API moves each service along. `internal/domain/renewal.go` h
 
 | When | What happens |
 | --- | --- |
-| 7 days before a monthly term ends, 30 days before a yearly one | the renewal invoice is created and emailed |
-| 3 days and 1 day before | reminder |
+| 10 days before the term ends, monthly or yearly | the renewal invoice is created and emailed |
+| 5 days and 1 day before | reminder |
 | at the end of the term | reminder, the service keeps running for 3 more days |
 | 3 days after | the service is suspended; its data stays |
 | 30 days after | the invoice expires; the client can ask for a new one from the service page |
 
-- **Price.** A renewal costs what the order cost before its voucher. Changing a package's price only affects new orders.
+- **Price.** A renewal costs what the order cost before its voucher, or what its bigger package costs after an upgrade. `order_items` holds these prices. Changing a package's price only affects new orders and upgrades.
 - **Term.** Paying before the suspension continues the old term, so no days are lost or given away. Paying after it starts a term at that moment.
 - **Coming back.** Payment lifts the suspension by itself, but never one by an admin (`suspended_unpaid` tells them apart). An admin who confirms a bank transfer marks the invoice as paid.
 - **One invoice per order.** A bundle, or a backend ordered with its database, is renewed as a whole. A database added later has its own term and invoice. If only that one is unpaid, the backend keeps running and the database becomes read-only.
 - **Always a warning first.** Nothing is suspended unless a renewal invoice was due at least 3 days earlier, and an invoice is due no sooner than 3 days after it was created. This also covers services from before renewals existed.
 - **Cancelling** a renewal invoice does not make the service free: it is suspended when the grace period ends.
 
+## Upgrades
+
+Clients move a service to a bigger package of the same product on the service page (`GET` and `POST /api/v1/deployments/{id}/upgrade`, and `.../database/upgrade`). The rules are in `internal/domain/upgrade.go` and `internal/service/upgrades.go`:
+
+- **What counts as bigger.** An active package that costs more than the client pays now, with no limit lower and at least one higher. Smaller packages are not offered, because the data may not fit.
+- **Price.** The difference per term, for the days that are left, and at least Rp10,000 (`domain.MinPaymentIDR`). The end of the term and the billing cycle stay. Vouchers do not apply. The new package has today's price, and the next renewals cost that too.
+- **Paying.** The invoice is open for 24 hours, and nothing changes until it is paid. Choosing another size replaces it. Then the service is deployed again, which interrupts it briefly. A service that is suspended or busy at that moment gets its new size afterwards (`deployments.resized_from`).
+- **Renewal first.** From the moment a renewal is due to be invoiced, or while one is open, the renewal has to be paid before an upgrade. A new renewal closes an open upgrade. So the two invoices never carry prices that contradict each other.
+- **Parts of an order.** A backend and its database are upgraded separately, also when they were ordered together. A bundle is upgraded as a whole.
+- **Servers.** The service stays on its node when the node has enough CPU, memory and disk for it. If not, or if the bigger package has another node tag, it moves like in a migration, with its database. A size that no node can take cannot be ordered. How many services share a node is still up to `max_deployments`, so watch the load in monitoring.
+- **Late money.** A payment for an upgrade that no longer fits, because it was replaced or the term changed, is logged for staff and has to be refunded.
+
+## Storage add-ons
+
+The storage in a package is the `storage_gb` that a superadmin sets at `/admin/packages`. Raising it applies to every existing service at once. Lowering it only applies to new orders, because `deployments.storage_gb` remembers what the client was sold.
+
+Clients buy more for a landing page or a backend without a bigger package (`GET` and `POST /api/v1/deployments/{id}/storage`). The sizes and prices are rows in `addons`, managed on the same admin page. The rules are in `internal/service/storage.go`:
+
+- **Price.** Like an upgrade: the price for the days that are left, at least Rp10,000, on an invoice with `upgrade_of`. After that it is part of every renewal of the order. Vouchers do not apply. Later price changes do not touch what was sold.
+- **Adding up.** A client can buy as often as they like. `order_items` holds the total as one row of the order (`landing_page_storage` or `backend_storage`), and `deployments.extra_storage_gb` the size.
+- **No deployment.** The limit changes on the node while the service runs.
+- **Stopping.** `PUT .../storage/renewal` with `renew: false` marks the item with `ends`. It is left out of the next renewal, and a renewal invoice that is already open is replaced by a cheaper one. The storage goes when the term that was paid with it is over (`deployments.extra_storage_ends_at`), also when the renewal is paid earlier. Files above the limit are never deleted, but the app cannot write until there is room.
+- **Databases** have no add-on. They get more storage with a bigger package.
+
+A new kind of add-on needs a value in `addons.kind`, a product in `order_items`, `OrderItem.IsAddon`, and its effect in `settleUpgrade` and `endAddons`.
+
 ## Invoices and payment history
 
 Clients see their payments, newest first, through `GET /api/v1/invoices?status=paid&sort=paid_at` and download any invoice from `GET /api/v1/invoices/{id}/pdf`. `internal/invoicepdf` draws the PDF on request, so nothing is stored.
 
 Set your business details in `INVOICE_SELLER_NAME`, `_ADDRESS`, `_NPWP`, `_EMAIL` and `_PHONE`. Empty values are left out. They apply to every download, also of older invoices.
+
+Clients add their own company, address and NPWP or NIK in their account settings, see [Account settings](#account-settings).
 
 The PDF is a commercial invoice, not a tax invoice (*faktur pajak*), and shows no PPN. A payment confirmed by an admin does not show the admin's note.
 
@@ -123,7 +180,30 @@ How it works:
 - **Once per event.** An email with a `Key` that was used before is dropped. If the API stops in the middle of sending, that one email can arrive twice.
 - **Adding one.** Write a `mail.Message` in `internal/service/notices.go`. All emails share one layout, `internal/mail/message.html`.
 
-**Password reset.** The link works once, for an hour, and one account gets at most one every 5 minutes. A new password ends all open sessions. Admins and superadmins can use it too. Without SMTP the website hides it.
+**Password reset.** The link works once, for an hour, and one account gets at most one every 5 minutes. A new password ends all open sessions. Admins and superadmins can use it too, and still need their second step. Without SMTP the website hides it.
+
+## Languages
+
+The website is in Indonesian and English. `users.language` is `id` or `en` and decides the language of emails and PDF invoices. It comes from the page someone registers on, and the website keeps it up to date through `PUT /api/v1/auth/me/language`.
+
+- **Emails and PDFs.** Every text has both languages side by side: `l.Pick("Tagihan", "Invoice")`, where `l` is a `format.Language`. It also writes dates and amounts. Set `mail.Message.Language`, the fixed parts of the layout follow it. Emails to staff about outages and mining are only in Indonesian.
+- **Packages.** `name_en`, `description_en` and `features.items_en` are optional and fall back to the Indonesian text. Invoices keep the name of that moment in `description` and `description_en`.
+- **The rest.** Error codes, log messages and template texts are translated by the frontend. A log message that clients see needs its English text in `src/lib/i18n/en-api.ts` there, or English pages show it in Indonesian.
+- **Client websites** are not translated: their content belongs to the client.
+
+## Updates without downtime
+
+`POST /api/v1/deployments/{id}/update` brings a client's application to its newest version while the old one keeps serving. `GET` on the same path first tells whether there is one: the node compares the running image digest with the registry, or the running commit with the default branch. An application from a ZIP is updated with a new upload, which passes the same checks.
+
+`node.sh update` builds or pulls the new version, starts it as a second container, and waits until it opens its port. It must survive the first seconds, and must not answer `/` with a 5xx error unless the old version does too. Only then Caddy moves over, and the old container gets time to finish its requests. If anything fails before that, the new container is removed and the old one was never touched.
+
+- The deployment stays `active`; `update_state` holds the progress, so an update survives a restart of the API.
+- Changed settings of a running application go the same way. "Pasang ulang" (`/redeploy`) still stops and reinstalls.
+- Both versions run for about a minute, with the same database. The node needs memory for both, and a migration that the new version runs must not break the old one.
+- Kept folders are mounted in both versions for that minute. A new version that needs a folder that cannot be kept is refused.
+- WebSocket connections are cut at the switch and have to reconnect.
+
+`TEST_DOCKER=1 go test ./internal/orchestrator -run TestUpdateKeepsServing` loads a page all through good and bad updates, and fails on any lost request. It needs port 80.
 
 ## ZIP uploads
 
@@ -139,7 +219,7 @@ A client sends a project as a ZIP to `POST /api/v1/uploads`, gets the list of pr
 
 The approved files are repacked, and only that copy is deployed. Its SHA-256 is compared before every deployment. `node_modules`, `vendor` (next to a `composer.json`), `.git`, build caches and system files are left out, because the build creates what it needs.
 
-**What it cannot do.** No check can prove that a program is harmless. The rest depends on isolation: every build, from Git too, runs in a BuildKit of its own with memory, CPU, process and time limits, and every site has its own container and network, few Linux capabilities, and memory, CPU and process limits. Containers still share the kernel of the node, so keep nodes updated and put nothing else on them. Disk use and outgoing traffic of a container are not limited, and cloud metadata addresses are not blocked, so do not put secrets in a server's user data.
+**What it cannot do.** No check can prove that a program is harmless. The rest depends on isolation: every build, from Git too, runs in a BuildKit of its own with memory, CPU, process and time limits, and every site has its own container and network, few Linux capabilities, and memory, CPU and process limits. Containers still share the kernel of the node, so keep nodes updated and put nothing else on them. Disk use outside the kept folders and outgoing traffic of a container are not limited, and cloud metadata addresses are not blocked, so do not put secrets in a server's user data.
 
 **Tech stacks.** A `Dockerfile` in the main folder is used as it is. Without one, `detect.go` recognizes the project and `recipes.go` writes the Dockerfile:
 
@@ -154,7 +234,7 @@ The approved files are repacked, and only that copy is deployed. Its SHA-256 is 
 
 The client's environment variables are available while building, so `VITE_*` and `NEXT_PUBLIC_*` work. Anything else, such as Ruby or Rust, needs a Dockerfile.
 
-**Settings.** `CLAMAV_ADDR` is required outside development; without it uploads are switched off. ClamAV needs about 2 GB of memory and no public port. `UPLOAD_DIR` keeps the approved projects, which later deployments and migrations need, so include it in backups. Uploads that no service uses are deleted after a day. A reverse proxy in front of the API must allow request bodies of 50 MB.
+**Settings.** `CLAMAV_ADDR` is required outside development; without it uploads are switched off. ClamAV needs about 2 GB of memory and no public port. `UPLOAD_DIR` keeps the approved projects and, in `photos`, the photos of landing pages. Later deployments and migrations need both, so include it in backups. Uploads that no service uses are deleted after a day. A reverse proxy in front of the API must allow request bodies of 50 MB.
 
 ## Google sign-in
 
@@ -172,6 +252,21 @@ How accounts are matched:
 - An email that already has an account needs that account's password once. Registration does not verify emails, so linking without it would let someone who registered another person's address keep access.
 - Superadmins and admins are always refused and use their password.
 
+## Account settings
+
+Clients manage their own account below `/api/v1/account` (`internal/service/accounts.go`). Staff accounts are refused there.
+
+- **Photo.** Every upload is decoded, cropped and written again as a 256 pixel JPEG (`internal/avatar`), so no metadata and no foreign bytes are kept. Photos live in the database. Their address is random and changes with every new photo.
+- **WhatsApp number.** Landing pages show it, so a new number publishes the client's active pages again. A suspended page keeps the old one until its next deployment.
+- **Email.** The new address has to confirm through a link that works once, for an hour. The old address is told. This needs SMTP.
+- **Sessions.** Changing the email or password, or "sign out other devices", ends all other sessions. The last two keep the browser in use signed in. `users.session_version` is part of every session.
+- **Password.** Changing the email or password, connecting or disconnecting Google and deleting the account ask for the password. A client who only uses Google chooses one first, through the reset email.
+- **Billing details.** Company, address and NPWP or NIK appear on invoices. An unpaid invoice follows the account. Payment fixes the details in `invoices.buyer`, and they never change after that.
+- **Export.** A JSON file with the account, services, invoices and tickets.
+- **Deletion.** Refused while the client has a service that is not cancelled, or an unpaid invoice. It erases the photo, contact details, billing details, tickets, logs, uploads and site content. Orders and invoices stay, paid ones with their buyer, because tax law asks for 10 years. The user row stays as "Akun dihapus".
+
+A service cannot be ended by the client or in the console yet, so a client who ever had one that was paid for cannot delete the account alone.
+
 ## Admins
 
 The superadmin creates admins at `/admin/admins` and picks the console features each one may use. An admin has full use of an assigned feature and no access to the others, in the console and in the API. Only superadmins manage admins.
@@ -183,6 +278,32 @@ The superadmin creates admins at `/admin/admins` and picks the console features 
 Changes apply to an admin's next request. Deactivating an admin or setting a new password ends their open sessions.
 
 To add a feature: add its constant to `domain.Features`, register its routes with `feature(domain.FeatureX)`, and add it to `Feature` in the OpenAPI file and to `src/lib/features.ts` in the frontend.
+
+## Two-step login
+
+Superadmins and admins need a code from an authenticator app after their password, at every login. They cannot switch it off, and their first login connects the app. Clients can turn it on and off on their account page, and then need the code after Google sign-in too. Connecting an app shows ten recovery codes, each of which works once.
+
+**Recovery**, from the first that applies:
+
+1. Phone lost: sign in with a recovery code and connect the new phone on the page *Keamanan akun*.
+2. Recovery codes lost too, as a client: staff with the feature *Pelanggan* checks who is asking and presses **Ponsel dan kodenya hilang** on the customer's page. This emails a link to the account's own address that turns two-step login off, works once and for 24 hours. Staff never sees the link, and signing in still takes the password or Google. It needs a mail service.
+3. Recovery codes lost too, as an admin: a superadmin presses **Atur ulang** at `/admin/admins`.
+4. Recovery codes lost too, as a superadmin, or as a client without a working mail service: run this on the API server. It removes the second step, and staff connects a new phone at the next login.
+
+   ```sh
+   docker exec heycloud-api /server reset-two-step you@heycloud.id
+   ```
+
+   So whoever can sign in to that server can always get back in. If the password is lost as well, reset it by email.
+
+How it works:
+
+- A correct password only gives a cookie for the second step (`internal/service/two_step.go`). `Auth.Authenticate` refuses every session of an account with a second step that did not pass it, whichever way it was opened, and every staff session without one. A password reset opens no session, so it does not get around the code.
+- Five wrong codes in a row pause the account for 15 minutes, and the owner gets an email. A code never works twice.
+- Turning it on takes the password, if the account has one. Another phone, new recovery codes and turning it off take a code. Turning it on or off and connecting a phone end all other sessions.
+- `TwoStep.Confirm` asks for a code before other sensitive changes.
+- Keys and recovery codes are encrypted with `ENCRYPTION_MASTER_KEY`. If that key is lost, use step 4.
+- Codes depend on the time, so keep the clock of the server synchronized (the default on Ubuntu and Debian).
 
 ## Vouchers
 
@@ -200,7 +321,7 @@ Superadmins manage discount codes at `/admin/vouchers`. A voucher takes off a pe
 - Revenue is what clients paid after vouchers, on the day the payment arrived. Days and months are WIB.
 - The current period ends now, so the previous one stops at the same time of its last day or month.
 - An invoice has no lines, so revenue is split by what the order contained. A backend ordered with a database is a kind of its own.
-- `monthly_value_idr` is the list price of everything that runs. It is not income: a client may not renew. Renewals count as revenue of the product they renew, but not as placed orders.
+- `monthly_value_idr` is the list price of everything that runs. It is not income: a client may not renew. Renewals and upgrades count as revenue of the product they belong to, but not as placed orders.
 
 ## Support tickets
 
@@ -224,11 +345,13 @@ A template is one HTML page in Go [`html/template`](https://pkg.go.dev/html/temp
 {{end}}
 ```
 
+Fields of type `image` take an uploaded photo or an https link. `POST /api/v1/deployments/{id}/photos` decodes every upload and writes it again (`internal/photo`), at most 2000 pixels wide, so pages load fast and no metadata or foreign bytes are kept. Photos count towards the storage of the landing page. A deployment copies those that the page shows to the node, where the page finds them at `/photos/<name>`. Photos that no page shows are deleted after a day. An unpaid order can hold 20 MB.
+
 Every field may be empty, so wrap optional parts in `{{if .address}}...{{end}}`. Client values are escaped. The template's own HTML and scripts are not, so only add HTML you trust. Edits reach existing sites the next time each one is deployed.
 
-## Database backups
+## Backups
 
-Every night from 02:00 WIB each running client database is dumped, encrypted and stored outside the nodes. Applications keep running meanwhile. Clients restore one on their service page, staff at `/admin/backups`.
+Every night from 02:00 WIB each running client database is dumped and the files of each backend are packed, encrypted and stored outside the nodes. Applications keep running meanwhile. Staff restores them at `/admin/backups`. Clients restore files on their service page, and need the **backup add-on** to see, download and restore the backups of a database.
 
 Set it up once:
 
@@ -240,12 +363,17 @@ Set it up once:
 How it works:
 
 - **Keys stay on the API server.** Dumps stream from the node through the API to the storage, encrypted with a key made from `ENCRYPTION_MASTER_KEY`. Nodes never see storage credentials, and the provider cannot read the data.
-- **Retention.** Backups are deleted after `BACKUP_RETENTION_DAYS` (14). The newest regular one of every database always stays. A suspended database is stopped, so it keeps its last backup and gets no new ones.
-- **Failures** are repeated every half hour, up to six attempts a night. `/admin/backups` lists databases without a backup from the last 26 hours first.
+- **Retention.** Backups of a database are deleted after the days of its add-on. Without the add-on that is `BACKUP_RETENTION_DAYS` (1), and only staff can use them, to bring back a lost server. Those of files are deleted after `BACKUP_FILES_RETENTION_DAYS` (7). The newest regular one of each always stays. A suspended database is stopped, so it keeps its last backup and gets no new ones.
+- **Files that did not change** are not stored again. The last backup of them is marked as still current instead, and stays.
+- **Failures** are repeated every half hour, up to six attempts a night. `/admin/backups` lists databases and files without a backup from the last 26 hours first.
 - **A restore** first reads the whole backup to check it, then saves the current data as a backup of its own, and only then replaces it. If one of the first two steps fails, nothing changes. An interrupted import is repeated.
-- **A lost server.** Restore onto another node at `/admin/backups` and tick the option that skips saving the current data. The backend is installed there with the data of the backup.
+- **A lost server.** Restore onto another node at `/admin/backups` and tick the option that skips saving the current data. The backend is installed there with the data of the backup, and its other data (files or database) from the latest backup of that.
 
-Only client databases are covered. Page content and accounts live in the API's own MySQL, which you must back up yourself, together with `ENCRYPTION_MASTER_KEY`, for example with a nightly cron job that copies to the same storage:
+**The add-on.** The superadmin sets days and prices as add-ons of the kind `database_backup`; it starts with 7 days for Rp5,000 a month. Clients add it to an order, or later on the service page, where it runs with the term of the database and is part of its renewal. iPaymu takes no payment under Rp10,000, so a client can pay more than the rest of the term costs. That part is kept in `invoices.credit_idr` of the order and comes off the next renewal. A client who stops the add-on has it until the end of the paid term. Downloads of MySQL and MariaDB leave out the account that made a view, trigger or procedure, so they can be imported on any server.
+
+A database file that an app writes itself, such as SQLite, is copied while it is in use, so its backup can be damaged. Offer the database add-on for data that matters.
+
+Only the databases and kept files of clients are covered. Page content and accounts live in the API's own MySQL, which you must back up yourself, together with `ENCRYPTION_MASTER_KEY`, for example with a nightly cron job that copies to the same storage:
 
 ```sh
 mysqldump --single-transaction --routines --triggers heycloud | gzip > heycloud-$(date +%F).sql.gz
@@ -260,7 +388,8 @@ If everything but the bucket and the master key is lost, `server backup-key` pri
 Set `ORCHESTRATOR_MODE=live`. A server needs:
 
 - Ubuntu, Debian, Fedora, AlmaLinux or Rocky Linux, freshly installed is best
-- ports 80 and 443 free and reachable
+- ports 80 and 443 free and reachable, and TCP 20000 to 29999 for databases without a backend
+- real virtualization (KVM, VMware or a physical server), because the files of backends need loop devices. Most OpenVZ and LXC servers do not have them and are refused
 - SSH as `root`, or as a user with passwordless `sudo`, with TCP forwarding allowed (the default)
 
 Add the node through `POST /api/v1/admin/nodes`. The API then sets it up over SSH in the background: Docker, Caddy (which obtains HTTPS certificates by itself), node-exporter, cAdvisor and Prometheus. `GET /nodes/{id}/logs` shows the progress. A node receives sites once `is_prepared` is true. `POST /nodes/{id}/setup` repeats the setup, which repairs a node or updates it to the versions in `deploy/templates`; running sites keep working. Every site gets its own container, network, and memory and CPU limits.
@@ -279,10 +408,24 @@ Each node measures itself, and the superadmin console at `/admin/monitoring` dra
 | cAdvisor | CPU and memory of every container |
 | Caddy | requests, status codes, response times and traffic per hostname |
 | Prometheus | collects the above every 15 seconds and keeps 15 days, at most 2 GB |
+| `visits.py` | visitors and page views per website and day |
 
 They listen on `127.0.0.1` only (ports 19090, 19100, 19101 and 19180). The API queries Prometheus through its SSH connection, so no port has to be opened. It reads the latest state of every node each 30 seconds and keeps that in memory; history is read when a chart is opened. On an almost empty node they used about 80 MB of memory together. Prometheus is limited to 512 MB, cAdvisor to 256 MB and node-exporter to 64 MB.
 
 Visits to `http://` addresses are counted once, after the redirect. A site that moves to another node starts with an empty history there.
+
+### What clients see
+
+Clients see the monitoring of their own services at `/dashboard/services/{id}/monitoring`. CPU and memory are percentages of the package, never megabytes or cores, and errors do not mention the server. The API keeps each reading for 30 seconds, because every reading is an SSH login.
+
+**Visitors.** Caddy logs page requests to `/opt/heycloud/caddy/visits`. The container `heycloud-visits` counts them every 10 seconds and empties the log, which can never be larger than about 100 MB. The API fetches the counts every 2 minutes and stores them in `site_visits`, so they survive moves and are not limited to 15 days.
+
+- A page view is a `GET` from a browser that is answered with an HTML page. Images, API calls, errors, link previews, bots and prefetches do not count.
+- A visitor is a different IP address and browser on one day in Jakarta. Somebody who comes back the next day counts again.
+- IP addresses are on disk for seconds and never leave the server. What is kept is a hash with a random salt that is replaced every day.
+- A backend that only answers with JSON has requests, but no visitors.
+
+Nodes that were set up before this existed need **Siapkan ulang** once, and their sites count from their next deployment.
 
 ## Outage alerts
 
@@ -298,6 +441,26 @@ Every minute the API checks each server and each live website from outside, and 
 `ALERT_EMAILS` names the recipients. While it is empty, every superadmin gets the emails. Without a mail service the outages are only listed in the console. With `ORCHESTRATOR_MODE=mock` everything counts as up.
 
 The API cannot report its own outage. Let an external uptime service watch `/healthz` as well.
+
+## Mining guard
+
+Every 5 minutes the API checks each node for services that mine cryptocurrency, and emails staff (`ALERT_EMAILS`, or all superadmins) about new ones. **It never suspends by itself**, because honest work can look the same. Staff decides at `/admin/mining`: suspend, or mark as safe, which ignores the same signals for 30 days.
+
+| Signal | Means |
+| --- | --- |
+| a process, command or environment variable names a miner or pool | certain |
+| the running program contains mining code, also when it was renamed | certain |
+| connections to a known pool | certain |
+| connections to a port that pools use | suspected |
+| 85% or more of its CPU for 6 hours, with 10 seconds of CPU or more per request | suspected |
+
+- **Blocking.** An nftables table of its own (`heycloud_guard`) refuses connections from client containers to known pools and to ports such as 3333 and 14444. An honest service that needs one of those ports cannot reach it. The lists are in `internal/service/mining.go` and `deploy/templates/guard.sh`. Pools behind Cloudflare are not blocked, because other websites share those addresses.
+- **Before a deployment** known miners are refused by image or repository name, pool addresses in environment variables, and words in the code from Git (ZIP uploads have their own checks).
+- **After a suspension for mining** a payment does not bring the service back. Only staff does. The client gets an email with the reason.
+- **On the node** `deploy/templates/guard.sh` runs as root. Existing nodes need nothing: the first check installs nftables. The console shows nodes where the check fails.
+- **Limits.** A miner that is packed or unknown, reaches an unknown pool over port 443 and stays under 85% of its CPU is not noticed. The rules return at most 5 minutes after a server restarts. The CPU limit of the package is what bounds the damage in every case.
+
+With simulated nodes, a service whose address starts with `miner` or `busy` is reported, to try the console.
 
 ## Automatic DNS
 
@@ -351,7 +514,7 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
    Docker reads `--env-file` literally, so write values without quotes there, also those with spaces.
 4. Put a reverse proxy with HTTPS in front as `api.heycloud.id`. With Caddy: `api.heycloud.id { reverse_proxy 127.0.0.1:8080 }`.
 5. Deploy the website (see its README) with `NEXT_PUBLIC_API_URL=https://api.heycloud.id`.
-6. Sign in at `/admin`, set the real prices at `/admin/packages`, and add the first nodes with the tags `umkm-shared` and `high-cpu`.
+6. Sign in at `/admin`, connect an authenticator app, save the recovery codes, set the real prices at `/admin/packages`, and add the first nodes with the tags `umkm-shared` and `high-cpu`.
 
 To update, back up the database and the uploads volume, build again and replace the container. Deploy the API and the website together. `golang-migrate` skips a migration whose number is lower than one already applied, so a new migration always takes the next free number (000006 is unused on purpose).
 
@@ -359,7 +522,7 @@ Keep in mind:
 
 - Use `APP_ENV=production`. It refuses mock payments and the mock orchestrator, and marks the session cookie `Secure`.
 - Set `TRUST_PROXY_HEADERS=true` behind your own reverse proxy, otherwise rate limits treat all visitors as one.
-- Back up `ENCRYPTION_MASTER_KEY` away from this server. Without it every node credential must be entered again, and no database backup can be opened.
+- Back up `ENCRYPTION_MASTER_KEY` away from this server. Without it every node credential must be entered again, and no backup can be opened.
 - Run one API process per database. Startup recovery assumes no other process is deploying.
 - Never give the session cookie a `Domain`. Client sites live on `*.heycloud.id` and would receive it.
 
@@ -369,17 +532,17 @@ Keep in mind:
 - **Renewals have no recurring charge.** iPaymu payments are one-off, so clients pay each renewal by hand.
 - **Suspended services are never deleted.** They keep their data and their place on the node until someone removes them.
 - **New tickets do not notify staff.** Clients get answers by email, staff sees new messages in the console only. Messages are text without attachments.
-- **Storage is only enforced for databases.** Between two checks a database can pass its limit.
+- **A database can pass its limit** between two checks. The files of backends cannot.
 - **Builds run on the node that serves clients**, with at most half of its CPU and memory each.
-- **The disk space of a container is not limited.**
+- **The disk space of a container outside its kept folders is not limited.**
 - **Git and Docker sources must be public.** Private code can be uploaded as a ZIP.
-- **Sizes cannot be changed** after ordering, and databases are not sold without a backend.
-- **No image uploads.** Photos in page templates are links to images hosted elsewhere.
-- **Backups cover client databases only**, not the API's own MySQL (see *Database backups*).
+- **Packages can only get bigger**, and keep their billing cycle.
+- **Database passwords cannot be changed** by clients, and databases are not reachable over IPv6.
+- **Backups cover the databases and files of clients only**, not the API's own MySQL (see *Backups*).
 - **No activity log** of what each admin changed.
 - **No alerts about load.** A full disk or busy server is shown in the console, but only outages send emails.
 - **Outage checks skip DNS.** They ask the node directly, so a wrong DNS record goes unnoticed.
-- **Disk use per site is not measured**, only per server.
+- **Disk use per site** is only measured for databases and kept files.
 
 ## Tests
 
@@ -398,7 +561,7 @@ docker run -d --name hc-test-clamav -p 127.0.0.1:3310:3310 clamav/clamav:stable
 TEST_CLAMAV_ADDR=127.0.0.1:3310 go test ./internal/projectzip
 ```
 
-With Docker, `TEST_DOCKER=1 go test ./internal/orchestrator` also runs every database engine for real: login, dump and restore, storage limit and restart.
+With Docker, `TEST_DOCKER=1 go test ./internal/orchestrator` also runs every database engine for real: login, dump and restore, storage limit and restart, and the outside access of databases without a backend. It uses ports 29990 to 29993. As root it also tests the kept files: new versions, limits, moves and backups.
 
 ## Layout
 
@@ -408,12 +571,13 @@ internal/app            wiring, full-flow tests
 internal/config         environment
 internal/domain         entities, errors
 internal/repository     MySQL queries
-internal/service        auth, orders, billing, routing, node setup, monitoring, outage alerts, deployment workers
+internal/service        auth, orders, billing, routing, node setup, monitoring, outage alerts, mining guard, deployment workers
 internal/handler        HTTP handlers and middleware
+internal/photo          photos of landing pages: checks, smaller copies
 internal/sitepage       page templates: checks, rendering, built-ins
 internal/projectzip     checks of uploaded ZIPs, tech stack detection, Dockerfiles
 internal/orchestrator   SSHExecutor, MockExecutor
-internal/backup         encrypted database backups, S3 storage
+internal/backup         encrypted backups, S3 storage
 internal/invoicepdf     PDF invoices
 internal/mail           email layout, SMTP
 internal/format         amounts and dates in Indonesian

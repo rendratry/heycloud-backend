@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/format"
 	"github.com/rendratry/heycloud-backend/internal/payment"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 )
@@ -54,22 +55,25 @@ type AppOrder struct {
 	AppSource
 }
 
-// OrderInput needs site for a landing page, app for a backend, and both for a
-// bundle.
+// OrderInput needs site for a landing page, app for a backend, both for a
+// bundle, and database for a database.
 type OrderInput struct {
 	PackageID    int64  `json:"package_id" validate:"required"`
 	BillingCycle string `json:"billing_cycle" validate:"required,oneof=monthly yearly"`
 	// DatabasePackageID adds a database to a backend.
 	DatabasePackageID int64 `json:"database_package_id"`
-	// DatabaseEngine applies to a backend's database and to the one in a
-	// bundle. Empty means MySQL.
+	// DatabaseEngine applies to every database in the order. Empty means MySQL.
 	DatabaseEngine string     `json:"database_engine" validate:"omitempty,oneof=mysql mariadb postgresql valkey"`
 	VoucherCode    string     `json:"voucher_code" validate:"max=40"`
 	Site           *SiteInput `json:"site"`
 	App            *AppOrder  `json:"app"`
+	// BackupAddonID adds the backup add-on to the database of the order.
+	BackupAddonID int64 `json:"backup_addon_id"`
+	// Database is only for a database that is ordered without a backend.
+	Database *DatabaseSite `json:"database"`
 }
 
-// Placed is a new order. The database, if any, belongs to a backend.
+// Placed is a new order. The database of a backend is not listed by itself.
 type Placed struct {
 	DeploymentIDs []int64
 	Invoice       domain.Invoice
@@ -191,7 +195,7 @@ func price(pkg domain.Package, cycle string) int64 {
 }
 
 func orderLine(pkg domain.Package, cycle string) domain.OrderLine {
-	return domain.OrderLine{Product: pkg.Product, Name: pkg.Name, PriceIDR: price(pkg, cycle)}
+	return domain.OrderLine{PackageID: pkg.ID, Product: pkg.Product, Name: pkg.Name, NameEN: pkg.NameEN, PriceIDR: price(pkg, cycle)}
 }
 
 func (b *Billing) checkOpenOrders(ctx context.Context, userID int64) error {
@@ -205,8 +209,10 @@ func (b *Billing) checkOpenOrders(ctx context.Context, userID int64) error {
 // draft is an order before it is saved.
 type draft struct {
 	site, app *domain.Deployment
-	database  *domain.ClientDatabase
-	lines     []domain.OrderLine
+	// alone is the deployment of a database without a backend.
+	alone    *domain.Deployment
+	database *domain.ClientDatabase
+	lines    []domain.OrderLine
 }
 
 func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (o draft, err error) {
@@ -221,7 +227,11 @@ func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (
 	sitePackage, appPackage, databasePackage := pkg.ID, pkg.ID, in.DatabasePackageID
 	switch pkg.Product {
 	case domain.ProductDatabase:
-		return o, domain.E(domain.KindInvalid, "wrong_product", "a database is ordered together with a backend, or added to one")
+		if o.alone, o.database, err = b.newPublicDatabase(ctx, userID, pkg.ID, in.DatabaseEngine, in.Database); err != nil {
+			return o, err
+		}
+		o.lines, err = b.withBackups(ctx, o.lines, o.database, in.BackupAddonID, in.BillingCycle)
+		return o, err
 	case domain.ProductBundle:
 		if pkg.Bundle == nil {
 			return o, domain.NotFound("package")
@@ -239,7 +249,10 @@ func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (
 		}
 	}
 	if databasePackage == 0 {
-		return o, nil
+		if in.BackupAddonID != 0 {
+			err = domain.E(domain.KindInvalid, "wrong_product", "backup_addon_id needs a database")
+		}
+		return o, err
 	}
 	if pkg.Product == domain.ProductBackend {
 		add, err := b.databasePackage(ctx, databasePackage)
@@ -248,19 +261,42 @@ func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (
 		}
 		o.lines = append(o.lines, orderLine(add, in.BillingCycle))
 	}
-	o.database, err = b.Deployments.newDatabase(databasePackage, in.DatabaseEngine)
+	if o.database, err = b.Deployments.newDatabase(databasePackage, in.DatabaseEngine); err != nil {
+		return o, err
+	}
+	o.lines, err = b.withBackups(ctx, o.lines, o.database, in.BackupAddonID, in.BillingCycle)
 	return o, err
 }
 
 func newInvoice(userID int64, cycle string, lines []domain.OrderLine) *domain.Invoice {
 	inv := &domain.Invoice{UserID: userID, BillingCycle: cycle, Status: domain.InvoiceUnpaid, DueAt: time.Now().Add(paymentWindow).UnixMilli()}
-	names := make([]string, len(lines))
+	names, english := make([]string, len(lines)), make([]string, len(lines))
 	for i, l := range lines {
-		names[i] = l.Name
+		names[i], english[i] = l.Name, format.English.Pick(l.Name, l.NameEN)
 		inv.SubtotalIDR += l.PriceIDR
 	}
-	inv.AmountIDR, inv.Description = inv.SubtotalIDR, strings.Join(names, " + ")
+	inv.AmountIDR = inv.SubtotalIDR
+	inv.Description, inv.DescriptionEN = strings.Join(names, " + "), strings.Join(english, " + ")
 	return inv
+}
+
+// saveOrder saves the invoice of a new order and what it contains.
+func (b *Billing) saveOrder(ctx context.Context, tx *repository.Store, inv *domain.Invoice, lines []domain.OrderLine) error {
+	if err := b.saveInvoice(ctx, tx, inv); err != nil {
+		return err
+	}
+	for _, l := range lines {
+		item := domain.OrderItem{InvoiceID: inv.ID, Product: l.Product, Amount: l.Amount, Name: l.Name, NameEN: l.NameEN, PriceIDR: l.PriceIDR}
+		if l.AddonID != 0 {
+			item.AddonID = &l.AddonID
+		} else {
+			item.PackageID = &l.PackageID
+		}
+		if err := tx.CreateOrderItem(ctx, item); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (b *Billing) saveInvoice(ctx context.Context, tx *repository.Store, inv *domain.Invoice) (err error) {
@@ -300,7 +336,7 @@ func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (
 		if err := redeemVoucher(ctx, tx, inv, in.VoucherCode, o.lines); err != nil {
 			return err
 		}
-		for _, d := range []*domain.Deployment{o.site, o.app} {
+		for _, d := range []*domain.Deployment{o.site, o.app, o.alone} {
 			if d == nil {
 				continue
 			}
@@ -310,7 +346,7 @@ func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (
 			placed.DeploymentIDs = append(placed.DeploymentIDs, d.ID)
 		}
 		inv.DeploymentID = placed.DeploymentIDs[0]
-		if err := b.saveInvoice(ctx, tx, inv); err != nil {
+		if err := b.saveOrder(ctx, tx, inv, o.lines); err != nil {
 			return err
 		}
 		for _, id := range placed.DeploymentIDs {
@@ -319,7 +355,11 @@ func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (
 			}
 		}
 		if o.database != nil {
-			o.database.DeploymentID, o.database.InvoiceID = o.app.ID, inv.ID
+			owner := o.app
+			if o.alone != nil {
+				owner = o.alone
+			}
+			o.database.DeploymentID, o.database.InvoiceID = owner.ID, inv.ID
 			if err := tx.CreateDatabase(ctx, o.database); err != nil {
 				return err
 			}
@@ -347,6 +387,8 @@ type DatabaseOrder struct {
 	Engine       string `json:"engine" validate:"omitempty,oneof=mysql mariadb postgresql valkey"`
 	BillingCycle string `json:"billing_cycle" validate:"required,oneof=monthly yearly"`
 	VoucherCode  string `json:"voucher_code" validate:"max=40"`
+	// BackupAddonID adds the backup add-on.
+	BackupAddonID int64 `json:"backup_addon_id"`
 }
 
 // AddDatabase orders a database for a backend that already runs.
@@ -368,7 +410,10 @@ func (b *Billing) AddDatabase(ctx context.Context, d domain.Deployment, in Datab
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	lines := []domain.OrderLine{orderLine(pkg, in.BillingCycle)}
+	lines, err := b.withBackups(ctx, []domain.OrderLine{orderLine(pkg, in.BillingCycle)}, db, in.BackupAddonID, in.BillingCycle)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
 	inv := newInvoice(d.UserID, in.BillingCycle, lines)
 	inv.DeploymentID = d.ID
 	var queued []int64
@@ -376,7 +421,7 @@ func (b *Billing) AddDatabase(ctx context.Context, d domain.Deployment, in Datab
 		if err := redeemVoucher(ctx, tx, inv, in.VoucherCode, lines); err != nil {
 			return err
 		}
-		if err := b.saveInvoice(ctx, tx, inv); err != nil {
+		if err := b.saveOrder(ctx, tx, inv, lines); err != nil {
 			return err
 		}
 		db.DeploymentID, db.InvoiceID = d.ID, inv.ID
@@ -485,6 +530,9 @@ func (b *Billing) settle(ctx context.Context, inv domain.Invoice, provider, refe
 		if inv.RenewalOf != nil {
 			b.resumeRenewed(ctx)
 		}
+		if inv.RenewalOf != nil || inv.UpgradeOf != nil {
+			b.Deployments.RecheckFiles()
+		}
 	}
 	return err
 }
@@ -502,6 +550,9 @@ func (b *Billing) settleIn(ctx context.Context, tx *repository.Store, inv domain
 	expires := addMonths(now.In(wib), months).UnixMilli()
 	if inv.RenewalOf != nil {
 		return nil, b.settleRenewal(ctx, tx, inv, provider, reference, months)
+	}
+	if inv.UpgradeOf != nil {
+		return b.settleUpgrade(ctx, tx, inv, provider, reference)
 	}
 	var queued []int64
 	first, err := tx.MarkInvoicePaid(ctx, inv.ID, provider, reference, now.UnixMilli())
@@ -625,7 +676,7 @@ func (b *Billing) ExpireOverdue(ctx context.Context) error {
 // Run closes overdue invoices and renews services until ctx is cancelled.
 func (b *Billing) Run(ctx context.Context) {
 	every(ctx, 5*time.Minute, func(ctx context.Context) error {
-		return errors.Join(b.ExpireOverdue(ctx), b.RenewServices(ctx))
+		return errors.Join(b.ExpireOverdue(ctx), b.RenewServices(ctx), b.EndStorage(ctx))
 	})
 }
 

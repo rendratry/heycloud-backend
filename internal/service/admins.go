@@ -24,8 +24,8 @@ type AdminInput struct {
 
 // Save creates an admin when id is 0. Changes apply to the admin's next request,
 // and a new password ends their open sessions.
-func (s *Admins) Save(ctx context.Context, id int64, in AdminInput) (domain.User, error) {
-	u := domain.User{Role: domain.RoleAdmin}
+func (s *Admins) Save(ctx context.Context, id int64, in AdminInput) (repository.AdminRow, error) {
+	u := repository.AdminRow{User: domain.User{Role: domain.RoleAdmin}}
 	if id != 0 {
 		var err error
 		if u, err = s.Get(ctx, id); err != nil {
@@ -50,9 +50,9 @@ func (s *Admins) Save(ctx context.Context, id int64, in AdminInput) (domain.User
 	u.Name, u.Email, u.Permissions, u.IsActive = cleanName(in.Name), normalizeEmail(in.Email), in.Permissions, *in.IsActive
 	var err error
 	if id == 0 {
-		err = s.Store.CreateUser(ctx, &u)
+		err = s.Store.CreateUser(ctx, &u.User)
 	} else {
-		err = s.Store.UpdateAdmin(ctx, &u)
+		err = s.Store.UpdateAdmin(ctx, &u.User)
 	}
 	if repository.IsDuplicate(err) {
 		return u, domain.E(domain.KindConflict, "email_taken", "email is already registered")
@@ -63,7 +63,7 @@ func (s *Admins) Save(ctx context.Context, id int64, in AdminInput) (domain.User
 	return s.Get(ctx, u.ID)
 }
 
-func (s *Admins) Get(ctx context.Context, id int64) (domain.User, error) {
+func (s *Admins) Get(ctx context.Context, id int64) (repository.AdminRow, error) {
 	u, err := s.Store.AdminByID(ctx, id)
 	return u, orNotFound(err, "admin")
 }

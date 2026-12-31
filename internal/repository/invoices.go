@@ -11,11 +11,13 @@ type InvoiceRow struct {
 	domain.Invoice
 	UserName         string `db:"user_name" json:"user_name"`
 	UserEmail        string `db:"user_email" json:"user_email"`
+	UserLanguage     string `db:"user_language" json:"-"`
 	SiteName         string `db:"site_name" json:"site_name"`
 	DeploymentStatus string `db:"deployment_status" json:"deployment_status"`
 }
 
-const invoiceRows = `SELECT i.*, u.name AS user_name, u.email AS user_email, d.site_name, d.status AS deployment_status
+const invoiceRows = `SELECT i.*, IF(u.deleted_at IS NULL, u.name, COALESCE(i.buyer->>'$.name', u.name)) AS user_name,
+	IF(u.deleted_at IS NULL, u.email, COALESCE(i.buyer->>'$.email', u.email)) AS user_email, u.language AS user_language, d.site_name, d.status AS deployment_status
 	FROM invoices i
 	JOIN users u ON u.id = i.user_id
 	JOIN deployments d ON d.id = i.deployment_id`
@@ -34,9 +36,9 @@ func (s *Store) NextInvoiceNumber(ctx context.Context, year int) (string, error)
 func (s *Store) CreateInvoice(ctx context.Context, i *domain.Invoice) (err error) {
 	i.CreatedAt = Now()
 	i.ID, err = s.insert(ctx, `INSERT INTO invoices
-		(invoice_number, user_id, deployment_id, renewal_of, description, subtotal_idr, discount_idr, amount_idr, voucher_id, voucher_code,
+		(invoice_number, user_id, deployment_id, renewal_of, upgrade_of, description, description_en, subtotal_idr, discount_idr, amount_idr, credit_idr, voucher_id, voucher_code,
 		 billing_cycle, period_start, period_end, renewal_notice, status, payment_provider, due_at, created_at)
-		VALUES (:invoice_number, :user_id, :deployment_id, :renewal_of, :description, :subtotal_idr, :discount_idr, :amount_idr, :voucher_id, :voucher_code,
+		VALUES (:invoice_number, :user_id, :deployment_id, :renewal_of, :upgrade_of, :description, :description_en, :subtotal_idr, :discount_idr, :amount_idr, :credit_idr, :voucher_id, :voucher_code,
 		 :billing_cycle, :period_start, :period_end, :renewal_notice, :status, :payment_provider, :due_at, :created_at)`, i)
 	return err
 }
@@ -67,7 +69,7 @@ func (s *Store) InvoiceRows(ctx context.Context, f InvoiceFilter) ([]InvoiceRow,
 	}
 	if f.DeploymentID != 0 {
 		// A bundle's invoices name one deployment but pay for all of them.
-		where += " AND (i.deployment_id = ? OR COALESCE(i.renewal_of, i.id) = (SELECT x.invoice_id FROM deployments x WHERE x.id = ?))"
+		where += " AND (i.deployment_id = ? OR " + orderOf + " = (SELECT x.invoice_id FROM deployments x WHERE x.id = ?))"
 		args = append(args, f.DeploymentID, f.DeploymentID)
 	}
 	if f.VoucherID != 0 {
@@ -102,7 +104,10 @@ func (s *Store) SavePaymentSession(ctx context.Context, id int64, reference, url
 func (s *Store) MarkInvoicePaid(ctx context.Context, id int64, provider, reference string, paidAt int64) (bool, error) {
 	n, err := s.exec(ctx, `UPDATE invoices SET status = 'paid', payment_provider = ?, payment_reference = ?, paid_at = ?
 		WHERE id = ? AND status <> 'paid'`, provider, reference, paidAt, id)
-	return n > 0, err
+	if err != nil || n == 0 {
+		return false, err
+	}
+	return true, s.keepBuyer(ctx, id)
 }
 
 // CloseInvoice moves an unpaid invoice to expired or cancelled.
@@ -117,7 +122,14 @@ func (s *Store) OverdueInvoices(ctx context.Context, ordersBefore, renewalsBefor
 		ORDER BY due_at LIMIT 100`, ordersBefore, renewalsBefore)
 }
 
-// CountUnpaidOrders leaves renewals out: they are not the client's own doing.
+// CountUnpaidOrders leaves out renewals, which are not the client's own doing,
+// and upgrades, of which a service has one at a time.
 func (s *Store) CountUnpaidOrders(ctx context.Context, userID int64) (n int, err error) {
-	return n, s.get(ctx, &n, `SELECT COUNT(*) FROM invoices WHERE user_id = ? AND status = 'unpaid' AND renewal_of IS NULL`, userID)
+	return n, s.get(ctx, &n, `SELECT COUNT(*) FROM invoices WHERE user_id = ? AND status = 'unpaid' AND renewal_of IS NULL AND upgrade_of IS NULL`, userID)
+}
+
+// AddCredit changes what the renewals of an order still have to give back.
+func (s *Store) AddCredit(ctx context.Context, orderID, difference int64) error {
+	_, err := s.exec(ctx, `UPDATE invoices SET credit_idr = GREATEST(0, CAST(credit_idr AS SIGNED) + ?) WHERE id = ?`, difference, orderID)
+	return err
 }

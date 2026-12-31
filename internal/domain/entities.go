@@ -26,12 +26,22 @@ type User struct {
 	Phone        string `db:"phone" json:"phone"`
 	PasswordHash string `db:"password_hash" json:"-"`
 	Role         Role   `db:"role" json:"role"`
+	// Language is "id" or "en", for emails and invoices.
+	Language string `db:"language" json:"language"`
 	// Permissions only matter for admins, see Can.
 	Permissions StringList `db:"permissions" json:"permissions"`
 	// IsActive is false for accounts that may not sign in.
-	IsActive  bool  `db:"is_active" json:"is_active"`
-	CreatedAt int64 `db:"created_at" json:"created_at"`
-	UpdatedAt int64 `db:"updated_at" json:"updated_at"`
+	IsActive bool `db:"is_active" json:"is_active"`
+	// AvatarKey names the profile photo, nil without one.
+	AvatarKey *string `db:"avatar_key" json:"avatar_key"`
+	// SessionVersion is raised to end every session.
+	SessionVersion int `db:"session_version" json:"-"`
+	// EmailReminders and EmailTickets are the emails a client can switch off.
+	EmailReminders bool   `db:"email_reminders" json:"email_reminders"`
+	EmailTickets   bool   `db:"email_tickets" json:"email_tickets"`
+	CreatedAt      int64  `db:"created_at" json:"created_at"`
+	UpdatedAt      int64  `db:"updated_at" json:"updated_at"`
+	DeletedAt      *int64 `db:"deleted_at" json:"-"`
 }
 
 const (
@@ -82,18 +92,21 @@ type Node struct {
 // marketing lines shown on the pricing page. Bundles only have lines: their
 // limits come from the packages they contain.
 type PackageFeatures struct {
-	// StorageGB is a hard limit for databases and only informative otherwise.
-	// 0 means nothing is promised.
+	// StorageGB is a hard limit for the data of databases, the files that
+	// backends keep and the photos on landing pages. With 0 there is no room for
+	// any. See Deployment.StorageMB for the limit of one service.
 	StorageGB int      `json:"storage_gb" validate:"gte=0,lte=10000"`
 	RAMMB     int      `json:"ram_mb" validate:"gte=0,lte=1048576"`
 	CPU       float64  `json:"cpu" validate:"gte=0,lte=256"`
 	Items     []string `json:"items" validate:"max=20,dive,required,max=120"`
+	// ItemsEN is the English version of Items. Empty shows Items.
+	ItemsEN []string `json:"items_en" validate:"max=20,dive,required,max=120"`
 }
 
 const (
 	ProductLandingPage = "landing_page"
 	ProductBackend     = "backend"
-	// ProductDatabase is sold as an add-on to a backend.
+	// ProductDatabase is sold on its own, or as an add-on to a backend.
 	ProductDatabase = "database"
 	ProductBundle   = "bundle"
 )
@@ -110,7 +123,9 @@ type Package struct {
 	Product         string          `db:"product" json:"product"`
 	Slug            string          `db:"slug" json:"slug"`
 	Name            string          `db:"name" json:"name"`
+	NameEN          string          `db:"name_en" json:"name_en"` // empty shows Name
 	Description     string          `db:"description" json:"description"`
+	DescriptionEN   string          `db:"description_en" json:"description_en"`
 	PriceMonthlyIDR int64           `db:"price_monthly_idr" json:"price_monthly_idr"`
 	PriceYearlyIDR  int64           `db:"price_yearly_idr" json:"price_yearly_idr"`
 	Features        PackageFeatures `db:"features" json:"features"`
@@ -128,6 +143,8 @@ const (
 	FieldTextarea = "textarea"
 	FieldURL      = "url"
 	FieldList     = "list"
+	// FieldImage holds an uploaded photo as "/photos/<name>", or an https link.
+	FieldImage = "image"
 )
 
 // TemplateField is one value that clients fill in. HTML reads it by its key.
@@ -135,7 +152,7 @@ type TemplateField struct {
 	Key   string `json:"key" validate:"required,max=40"`
 	Label string `json:"label" validate:"required,max=120"`
 	Hint  string `json:"hint" validate:"max=200"`
-	Type  string `json:"type" validate:"required,oneof=text textarea url list"`
+	Type  string `json:"type" validate:"required,oneof=text textarea url list image"`
 	// Columns describes one row of a list, and is empty for other types.
 	Columns []TemplateField `json:"columns,omitempty" validate:"max=10,dive"`
 }
@@ -180,6 +197,9 @@ const (
 	TemplateGitApp = "git_app"
 	// TemplateZipApp is built on the node from an AppUpload.
 	TemplateZipApp = "zip_app"
+	// TemplateDatabase is a database without a backend. It has no website, and
+	// its ClientDatabase holds everything about it.
+	TemplateDatabase = "database"
 
 	SSLPending = "pending"
 	SSLActive  = "active"
@@ -187,34 +207,74 @@ const (
 )
 
 type Deployment struct {
-	ID             int64   `db:"id"`
-	UserID         int64   `db:"user_id"`
-	PackageID      int64   `db:"package_id"`
-	InvoiceID      *int64  `db:"invoice_id"` // the order that pays for it
-	NodeID         *int64  `db:"vps_node_id"`
-	PreviousNodeID *int64  `db:"previous_node_id"`
-	SiteName       string  `db:"site_name"`
-	Subdomain      *string `db:"subdomain"`
-	CustomDomain   *string `db:"custom_domain"` // only next to a Subdomain
-	DomainState    string  `db:"domain_state"`
-	DomainCheckAt  *int64  `db:"domain_checked_at"`
+	ID        int64 `db:"id"`
+	UserID    int64 `db:"user_id"`
+	PackageID int64 `db:"package_id"`
+	// ResizedFrom is the package that still runs while an upgrade is not deployed.
+	ResizedFrom *int64 `db:"resized_from"`
+	// StorageGB is what the package offered before it was lowered, ExtraStorageGB
+	// what the client bought on top. Read both through StorageMB.
+	StorageGB      int `db:"storage_gb"`
+	ExtraStorageGB int `db:"extra_storage_gb"`
+	// ExtraStorageEndsAt is set once a renewal without the extra storage is paid.
+	ExtraStorageEndsAt *int64  `db:"extra_storage_ends_at"`
+	InvoiceID          *int64  `db:"invoice_id"` // the order that pays for it
+	NodeID             *int64  `db:"vps_node_id"`
+	PreviousNodeID     *int64  `db:"previous_node_id"`
+	SiteName           string  `db:"site_name"`
+	Subdomain          *string `db:"subdomain"`
+	CustomDomain       *string `db:"custom_domain"` // only next to a Subdomain
+	DomainState        string  `db:"domain_state"`
+	DomainCheckAt      *int64  `db:"domain_checked_at"`
 	// HostsStale means the node still serves the previous hostnames.
-	HostsStale    bool             `db:"hosts_stale"`
-	TemplateType  string           `db:"template_type"`
-	TemplateID    *int64           `db:"template_id"` // set for TemplatePage
-	Content       Content          `db:"content"`
-	RepoOrImage   string           `db:"repo_or_image"`
-	UploadID      *int64           `db:"upload_id"` // set for TemplateZipApp
-	ContainerPort int              `db:"container_port"`
-	EncryptedEnv  *string          `db:"encrypted_env"`
-	Status        DeploymentStatus `db:"status"`
+	HostsStale    bool    `db:"hosts_stale"`
+	TemplateType  string  `db:"template_type"`
+	TemplateID    *int64  `db:"template_id"` // set for TemplatePage
+	Content       Content `db:"content"`
+	RepoOrImage   string  `db:"repo_or_image"`
+	UploadID      *int64  `db:"upload_id"` // set for TemplateZipApp
+	ContainerPort int     `db:"container_port"`
+	EncryptedEnv  *string `db:"encrypted_env"`
+	// StorageFolders are kept next to the automatic ones.
+	StorageFolders StringList `db:"storage_folders"`
+	// FilesNodeID is where the kept files live, nil while there are none. It
+	// differs from NodeID while a migration is unfinished.
+	FilesNodeID *int64 `db:"files_node_id"`
+	// FilesLimitMB is the limit that the node enforces now.
+	FilesLimitMB   int        `db:"files_limit_mb"`
+	FilesUsedMB    int        `db:"files_used_mb"`
+	FilesFolders   StringList `db:"files_folders"`
+	FilesCheckedAt *int64     `db:"files_checked_at"`
+	FilesCreatedAt *int64     `db:"files_created_at"`
+	// FilesRestore is set from the request until the backup is in place.
+	FilesRestore *Restore         `db:"files_restore"`
+	Status       DeploymentStatus `db:"status"`
 	// SuspendedUnpaid tells a missed renewal from a suspension by an admin.
-	SuspendedUnpaid bool   `db:"suspended_unpaid"`
+	SuspendedUnpaid bool `db:"suspended_unpaid"`
+	// SuspendedMining is a suspension by an admin because the service mined.
+	SuspendedMining bool   `db:"suspended_mining"`
 	SSLStatus       string `db:"ssl_status"`
 	DeployedAt      *int64 `db:"deployed_at"`
 	ExpiresAt       *int64 `db:"expires_at"`
 	CreatedAt       int64  `db:"created_at"`
 	UpdatedAt       int64  `db:"updated_at"`
+	// UpdateState is none, queued, running or failed. The status stays active.
+	UpdateState string `db:"update_state"`
+	// UpdateError tells the client why the last update failed.
+	UpdateError    *string `db:"update_error"`
+	UpdateUploadID *int64  `db:"update_upload_id"`
+}
+
+const (
+	UpdateNone    = "none"
+	UpdateQueued  = "queued"
+	UpdateRunning = "running"
+	UpdateFailed  = "failed"
+)
+
+// IsUpdating reports an update that has not finished.
+func (d Deployment) IsUpdating() bool {
+	return d.UpdateState == UpdateQueued || d.UpdateState == UpdateRunning
 }
 
 // Where the DNS of a custom domain leads. Only a connected one is served.
@@ -225,11 +285,30 @@ const (
 	DomainConnected = "connected"
 )
 
+// StorageDir is a kept folder that every application gets. Its path is also in
+// the variable STORAGE_DIR.
+const StorageDir = "/data"
+
 // IsApp tells a client's own application from a website.
 func (d Deployment) IsApp() bool { return IsAppType(d.TemplateType) }
 
+func (d Deployment) IsDatabase() bool { return d.TemplateType == TemplateDatabase }
+
 func IsAppType(templateType string) bool {
 	return templateType == TemplateDockerApp || templateType == TemplateGitApp || templateType == TemplateZipApp
+}
+
+// IncludedStorageGB is the storage that comes with the package. A client keeps
+// what was sold when the superadmin lowers a package, and gets more at once when
+// it is raised.
+func (d Deployment) IncludedStorageGB(pkg PackageFeatures) int {
+	return max(pkg.StorageGB, d.StorageGB)
+}
+
+// StorageMB is the limit for the files of an application, or for the photos on
+// a landing page.
+func (d Deployment) StorageMB(pkg PackageFeatures) int {
+	return (d.IncludedStorageGB(pkg) + d.ExtraStorageGB) * 1024
 }
 
 // AppUpload is a project that a client sent as a ZIP and that passed the checks.
@@ -300,11 +379,64 @@ func NewDatabaseLogin(engine, password string) DatabaseLogin {
 	return l
 }
 
+// Public turns the login into the one for a database without a backend, which
+// is reached over the internet and only with encryption.
+func (l DatabaseLogin) Public(engine, host string, port int) DatabaseLogin {
+	scheme, options, urlKey, prefix := "mysql", "?ssl-mode=REQUIRED", "DATABASE_URL", "DB"
+	switch engine {
+	case EnginePostgreSQL:
+		scheme, options = "postgresql", "?sslmode=require"
+	case EngineValkey:
+		scheme, options, urlKey, prefix = "rediss", "", "REDIS_URL", "REDIS"
+	}
+	l.Host, l.Port = host, port
+	l.URL = fmt.Sprintf("%s://%s:%s@%s:%d/%s%s", scheme, l.User, l.Password, host, port, l.Name, options)
+	env := slices.Clone(l.Env)
+	for i := range env {
+		switch env[i].Key {
+		case prefix + "_HOST":
+			env[i].Value = host
+		case prefix + "_PORT":
+			env[i].Value = strconv.Itoa(port)
+		case urlKey:
+			env[i].Value = l.URL
+		}
+	}
+	l.Env = env
+	return l
+}
+
+// Network is one address or range that may connect to a public database.
+type Network struct {
+	CIDR string `json:"cidr"`
+	Note string `json:"note"`
+}
+
+// NetworkList is a JSON column. Nil means that every address may connect, and
+// an empty list that none may.
+type NetworkList []Network
+
+func (l NetworkList) Value() (driver.Value, error) {
+	if l == nil {
+		return nil, nil
+	}
+	b, err := json.Marshal([]Network(l))
+	return string(b), err
+}
+
+func (l *NetworkList) Scan(src any) error {
+	if src == nil {
+		*l = nil
+		return nil
+	}
+	return scanJSON(src, l)
+}
+
 // ValkeyMaxMemoryMB is what fits in a Valkey database. It keeps all data in
 // RAM, and needs the other half to rewrite its file.
 func ValkeyMaxMemoryMB(ramMB int) int { return ramMB / 2 }
 
-// ClientDatabase is a private database server next to one backend.
+// ClientDatabase is a private database server, next to one backend or on its own.
 type ClientDatabase struct {
 	ID           int64 `db:"id"`
 	DeploymentID int64 `db:"deployment_id"`
@@ -312,8 +444,10 @@ type ClientDatabase struct {
 	InvoiceID    int64 `db:"invoice_id"`
 	// NodeID is where the data lives. It differs from the backend's node while
 	// a migration is unfinished.
-	NodeID                *int64 `db:"vps_node_id"`
-	Engine                string `db:"engine"`
+	NodeID *int64 `db:"vps_node_id"`
+	Engine string `db:"engine"`
+	// StorageGB is the least the client gets, see LimitMB of DatabaseRow.
+	StorageGB             int    `db:"storage_gb"`
 	Status                string `db:"status"`
 	EncryptedPassword     string `db:"encrypted_password"`
 	EncryptedRootPassword string `db:"encrypted_root_password"`
@@ -324,8 +458,22 @@ type ClientDatabase struct {
 	CreatedAt             int64  `db:"created_at"`
 	UpdatedAt             int64  `db:"updated_at"`
 	LiveDeploymentID      *int64 `db:"live_deployment_id"`
+	// The rest is only set for a database without a backend.
+	PublicPort      *int        `db:"public_port"`
+	AllowedNetworks NetworkList `db:"allowed_networks"`
+	// The node has the current list when both numbers are equal.
+	AccessRevision  int     `db:"access_revision"`
+	AppliedRevision int     `db:"applied_revision"`
+	TLSCA           *string `db:"tls_ca"`
+	TLSCertificate  *string `db:"tls_certificate"`
+	EncryptedTLSKey *string `db:"encrypted_tls_key"`
 	// Restore is set from the request until the backup is in the database.
 	Restore *Restore `db:"restore_request"`
+	// BackupDays is how long the client paid to keep daily backups. 0 without
+	// the add-on.
+	BackupDays int `db:"backup_days"`
+	// BackupEndsAt is when an add-on that is not renewed stops.
+	BackupEndsAt *int64 `db:"backup_ends_at"`
 }
 
 const (
@@ -344,11 +492,18 @@ type Invoice struct {
 	UserID        int64  `db:"user_id" json:"user_id"`
 	DeploymentID  int64  `db:"deployment_id" json:"deployment_id"`
 	// RenewalOf is the order whose services get another term. Nil on orders.
-	RenewalOf    *int64  `db:"renewal_of" json:"renewal_of"`
-	Description  string  `db:"description" json:"description"`
-	SubtotalIDR  int64   `db:"subtotal_idr" json:"subtotal_idr"`
-	DiscountIDR  int64   `db:"discount_idr" json:"discount_idr"`
-	AmountIDR    int64   `db:"amount_idr" json:"amount_idr"` // to pay, after the discount
+	RenewalOf *int64 `db:"renewal_of" json:"renewal_of"`
+	// UpgradeOf is the order whose services get a bigger package.
+	UpgradeOf   *int64 `db:"upgrade_of" json:"upgrade_of"`
+	Description string `db:"description" json:"description"`
+	// DescriptionEN is empty on invoices from before there was English.
+	DescriptionEN string `db:"description_en" json:"description_en"`
+	SubtotalIDR   int64  `db:"subtotal_idr" json:"subtotal_idr"`
+	DiscountIDR   int64  `db:"discount_idr" json:"discount_idr"` // of the voucher, or credit on a renewal
+	AmountIDR     int64  `db:"amount_idr" json:"amount_idr"`     // to pay, after the discount
+	// CreditIDR is what the client pays above the price, because the gateway takes
+	// no smaller amount. An order keeps the sum here until renewals gave it back.
+	CreditIDR    int64   `db:"credit_idr" json:"credit_idr"`
 	VoucherID    *int64  `db:"voucher_id" json:"voucher_id"`
 	VoucherCode  *string `db:"voucher_code" json:"voucher_code"`
 	BillingCycle string  `db:"billing_cycle" json:"billing_cycle"`
@@ -365,6 +520,8 @@ type Invoice struct {
 	PaidAt           *int64        `db:"paid_at" json:"paid_at"`
 	DueAt            int64         `db:"due_at" json:"due_at"`
 	CreatedAt        int64         `db:"created_at" json:"created_at"`
+	// Buyer is set once paid. Until then the invoice follows the account.
+	Buyer *Buyer `db:"buyer" json:"-"`
 }
 
 const (
@@ -416,11 +573,20 @@ func (l StringList) Value() (driver.Value, error) {
 	return string(b), err
 }
 
-func (l *StringList) Scan(src any) error { return scanJSON(src, l) }
+func (l *StringList) Scan(src any) error {
+	if src == nil {
+		*l = nil
+		return nil
+	}
+	return scanJSON(src, l)
+}
 
 func (f PackageFeatures) Value() (driver.Value, error) {
 	if f.Items == nil {
 		f.Items = []string{}
+	}
+	if f.ItemsEN == nil {
+		f.ItemsEN = []string{}
 	}
 	b, err := json.Marshal(f)
 	return string(b), err

@@ -2,12 +2,15 @@
 package sitepage
 
 import (
+	"crypto/sha256"
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -26,7 +29,40 @@ const (
 	keyWhatsApp = "whatsapp"
 )
 
-var keyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+// PhotoPrefix comes before the name of an uploaded photo, both in the content
+// and in the address on the client's site.
+const PhotoPrefix = "/photos/"
+
+var (
+	photoPattern = regexp.MustCompile(`^[A-Z2-7]{26}\.(jpg|png)$`)
+	keyPattern   = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+)
+
+// IsPhotoName keeps other files out of reach.
+func IsPhotoName(name string) bool { return photoPattern.MatchString(name) }
+
+// Photos lists the uploaded photos in cleaned content.
+func Photos(fields domain.TemplateFields, content domain.Content) []string {
+	out := []string{}
+	for _, f := range fields {
+		switch value := content[f.Key].(type) {
+		case string:
+			if name, uploaded := strings.CutPrefix(value, PhotoPrefix); f.Type == domain.FieldImage && uploaded && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		case []any:
+			for _, item := range value {
+				row, _ := item.(map[string]any)
+				for _, name := range Photos(f.Columns, row) {
+					if !slices.Contains(out, name) {
+						out = append(out, name)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
 
 // Clean checks content against the fields and returns it in canonical form:
 // every field present, unknown keys and empty rows dropped. Values that do not
@@ -60,11 +96,14 @@ func cleanValue(f domain.TemplateField, raw any) (any, error) {
 		return "", invalid(f, "must be text")
 	}
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
-	limit := map[string]int{domain.FieldText: maxText, domain.FieldTextarea: maxTextarea, domain.FieldURL: maxURL}[f.Type]
+	limit := map[string]int{domain.FieldText: maxText, domain.FieldTextarea: maxTextarea, domain.FieldURL: maxURL, domain.FieldImage: maxURL}[f.Type]
 	if utf8.RuneCountInString(s) > limit {
 		return "", invalid(f, "is too long")
 	}
-	if f.Type == domain.FieldURL && s != "" {
+	if name, uploaded := strings.CutPrefix(s, PhotoPrefix); f.Type == domain.FieldImage && uploaded && IsPhotoName(name) {
+		return s, nil
+	}
+	if (f.Type == domain.FieldURL || f.Type == domain.FieldImage) && s != "" {
 		if u, err := url.Parse(s); err != nil || u.Scheme != "https" || u.Host == "" {
 			return "", invalid(f, "must be an https:// link")
 		}
@@ -179,6 +218,14 @@ func validateFields(fields domain.TemplateFields, nested bool) error {
 
 func invalidField(format string, args ...any) error {
 	return domain.E(domain.KindInvalid, "invalid_template_field", format, args...)
+}
+
+// retiredCafe is the SHA-256 of the first café design, which was replaced.
+const retiredCafe = "725ac0946051c6f4e9b3b87732f8461e3c2a10c4d2374f74bd795ef5d4f1f9b1"
+
+// IsRetired reports a built-in page nobody has edited since it was replaced.
+func IsRetired(html string) bool {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(html))) == retiredCafe
 }
 
 //go:embed builtin

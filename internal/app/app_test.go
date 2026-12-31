@@ -39,9 +39,13 @@ type fakeExecutor struct {
 	calls    []string
 	page     string // last page deployed
 	site     orchestrator.Site
-	usage    int               // MB reported for every database
-	hold     chan struct{}     // keeps setups from finishing
+	usage    int           // MB reported for every database
+	hold     chan struct{} // keeps setups from finishing
+	updates  chan error    // when set, updates wait for their result here
+	versions orchestrator.Versions
 	data     map[string]string // node IP to the content of its database
+	files    map[string]string // node IP to the files of its application
+	filesMB  int               // reported for all files
 }
 
 func (f *fakeExecutor) record(name string, t orchestrator.Target) error {
@@ -94,10 +98,49 @@ func (f *fakeExecutor) Provision(ctx context.Context, t orchestrator.Target, s o
 			return err
 		}
 	}
+	if s.MoveFilesFrom != nil {
+		if err := f.record("move-files", *s.MoveFilesFrom); err != nil {
+			return err
+		}
+		f.setFiles(t.IP, f.getFiles(s.MoveFilesFrom.IP))
+	}
+	if s.RestoreFiles != nil {
+		stored, err := s.RestoreFiles(ctx)
+		if err != nil {
+			return err
+		}
+		defer stored.Close()
+		if err := f.ImportFiles(ctx, t, s.DeploymentID, s.Files.LimitMB, stored); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	f.page, f.site = s.Page, s
 	f.mu.Unlock()
 	return f.MockExecutor.Provision(ctx, t, s, log)
+}
+
+func (f *fakeExecutor) Update(ctx context.Context, t orchestrator.Target, s orchestrator.Site, log orchestrator.LogFunc) error {
+	if err := f.record("update", t); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.site = s
+	updates := f.updates
+	f.mu.Unlock()
+	if updates != nil {
+		select {
+		case err := <-updates:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func (f *fakeExecutor) CheckUpdate(_ context.Context, t orchestrator.Target, _ orchestrator.Site) (orchestrator.Versions, error) {
+	return f.versions, f.record("check", t)
 }
 
 func (f *fakeExecutor) Unsuspend(ctx context.Context, t orchestrator.Target, s orchestrator.Site, log orchestrator.LogFunc) error {
@@ -113,6 +156,16 @@ func (f *fakeExecutor) Teardown(_ context.Context, t orchestrator.Target, _ orch
 
 func (f *fakeExecutor) Configure(_ context.Context, t orchestrator.Target, s orchestrator.Site, _ bool, _ orchestrator.LogFunc) error {
 	if err := f.record("configure", t); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.site = s
+	return nil
+}
+
+func (f *fakeExecutor) ApplyAccess(_ context.Context, t orchestrator.Target, s orchestrator.Site, _ orchestrator.LogFunc) error {
+	if err := f.record("access", t); err != nil {
 		return err
 	}
 	f.mu.Lock()
@@ -159,6 +212,61 @@ func (f *fakeExecutor) Restart(_ context.Context, t orchestrator.Target, _ orche
 	return f.record("restart", t)
 }
 
+func (f *fakeExecutor) CheckFiles(_ context.Context, _ orchestrator.Target, ids []int64) ([]orchestrator.FilesUsage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []orchestrator.FilesUsage{}
+	for _, id := range ids {
+		out = append(out, orchestrator.FilesUsage{DeploymentID: id, UsedMB: f.filesMB, Folders: []string{"/data"}})
+	}
+	return out, nil
+}
+
+func (f *fakeExecutor) LimitFiles(_ context.Context, t orchestrator.Target, id int64, limitMB int) error {
+	return f.record(fmt.Sprintf("limit-files:%d:%d", id, limitMB), t)
+}
+
+func (f *fakeExecutor) FilesState(_ context.Context, t orchestrator.Target, _ int64) (string, error) {
+	return "state of " + f.getFiles(t.IP), f.record("files-state", t)
+}
+
+func (f *fakeExecutor) ExportFiles(_ context.Context, t orchestrator.Target, _ int64, w io.Writer) error {
+	if err := f.record("export-files", t); err != nil {
+		return err
+	}
+	z := gzip.NewWriter(w)
+	io.WriteString(z, f.getFiles(t.IP)) //nolint:errcheck
+	return z.Close()
+}
+
+func (f *fakeExecutor) ImportFiles(_ context.Context, t orchestrator.Target, _ int64, _ int, r io.Reader) error {
+	if err := f.record("import-files", t); err != nil {
+		return err
+	}
+	z, err := gzip.NewReader(r)
+	if err != nil {
+		return err
+	}
+	content, err := io.ReadAll(z)
+	f.setFiles(t.IP, string(content))
+	return err
+}
+
+func (f *fakeExecutor) setFiles(ip, content string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.files == nil {
+		f.files = map[string]string{}
+	}
+	f.files[ip] = content
+}
+
+func (f *fakeExecutor) getFiles(ip string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.files[ip]
+}
+
 func (f *fakeExecutor) setData(ip, content string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -187,6 +295,9 @@ type env struct {
 	exec  *fakeExecutor
 	app   *App
 	dsn   string
+	// backups is the folder of the stored backups.
+	backups string
+	codes   map[string][]string // recovery codes of staff by email
 }
 
 // newEnv runs the whole API on a throwaway database. TEST_DB_DSN needs the
@@ -216,7 +327,7 @@ func newEnvWith(t *testing.T, configure func(*App)) *env {
 	cfg := &config.Config{Env: "development", WebURL: "http://localhost:3000", SitesDomain: "heycloud.id", AllowedOrigins: []string{"http://localhost:3000"},
 		DBDSN: dsn.FormatDSN(), JWTSecret: bytes.Repeat([]byte("k"), 32), JWTTTL: time.Hour, EncryptionKey: bytes.Repeat([]byte{1}, 32),
 		SuperadminName: "Admin", SuperadminEmail: "admin@heycloud.id", SuperadminPassword: "admin-password", OrchestratorMode: "mock", DeployWorkers: 3, UploadDir: t.TempDir(),
-		BackupRetentionDays: 14, GoogleClientID: "test-client", GoogleClientSecret: "test-secret", GoogleRedirectURL: "http://localhost:8080" + config.GoogleCallbackPath}
+		BackupRetentionDays: 1, BackupFilesRetentionDays: 7, GoogleClientID: "test-client", GoogleClientSecret: "test-secret", GoogleRedirectURL: "http://localhost:8080" + config.GoogleCallbackPath}
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := repository.Migrate(cfg.DBDSN, migrations.FS); err != nil {
 		t.Fatal(err)
@@ -233,7 +344,8 @@ func newEnvWith(t *testing.T, configure func(*App)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Deployments.Backups, _ = backup.NewVault(backup.Dir(t.TempDir()), cfg.EncryptionKey, "test")
+	backups := t.TempDir()
+	a.Deployments.Backups, _ = backup.NewVault(backup.Dir(backups), cfg.EncryptionKey, "test")
 	exec := &fakeExecutor{}
 	a.Deployments.Executor, a.Nodes.Executor, a.Nodes.Monitor, a.Monitoring.Monitor = exec, exec, exec, exec
 	configure(a)
@@ -249,7 +361,7 @@ func newEnvWith(t *testing.T, configure func(*App)) *env {
 		admin.Exec("DROP DATABASE " + name) //nolint:errcheck
 		admin.Close()
 	})
-	return &env{t: t, url: srv.URL, store: store, exec: exec, app: a, dsn: cfg.DBDSN}
+	return &env{t: t, url: srv.URL, store: store, exec: exec, app: a, dsn: cfg.DBDSN, backups: backups, codes: map[string][]string{}}
 }
 
 type session struct {
@@ -265,9 +377,7 @@ func (e *env) anonymous() *session {
 }
 
 func (e *env) admin() *session {
-	s := e.anonymous()
-	s.want(200, "POST", "/auth/login", object{"email": "ADMIN@heycloud.id", "password": "admin-password"})
-	return s
+	return e.login("admin@heycloud.id", "admin-password")
 }
 
 func (e *env) client(email string) *session {
@@ -624,7 +734,7 @@ func TestOrderValidationAndExpiry(t *testing.T) {
 		{422, "app_required", merge(landing(object{"subdomain": "tokoa"}), object{"package_id": 4})},
 		{422, "site_required", merge(app(nil), object{"package_id": 1})},
 		{422, "app_required", merge(landing(object{"subdomain": "tokoa"}), object{"package_id": 10})},
-		{422, "wrong_product", merge(app(nil), object{"package_id": 7})},
+		{422, "database_required", merge(app(nil), object{"package_id": 7})},
 		{422, "wrong_product", merge(app(nil), object{"database_package_id": 5})},
 		{422, "wrong_product", merge(landing(object{"subdomain": "tokoa"}), object{"database_package_id": 7})},
 	} {

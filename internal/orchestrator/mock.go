@@ -3,9 +3,13 @@ package orchestrator
 import (
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/rendratry/heycloud-backend/internal/domain"
 )
 
 // MockExecutor simulates provisioning so the full flow runs without a VPS.
@@ -43,6 +47,10 @@ func (m MockExecutor) Probe(ctx context.Context, t Target) (NodeSpecs, error) {
 	}, nil
 }
 
+func (m MockExecutor) ApplyAccess(ctx context.Context, t Target, s Site, log LogFunc) error {
+	return m.play(ctx, log, mockStep{fmt.Sprintf("[mock] gate hc-gate-%d reloaded on %s: open %t, networks %v", s.DeploymentID, t.IP, s.Database.Public.Open, s.Database.Public.Networks), false})
+}
+
 func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFunc) error {
 	steps := []mockStep{
 		{"Menghubungkan ke server", true},
@@ -58,6 +66,23 @@ func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFu
 	}
 	if s.RestoreDatabase != nil {
 		steps = append(steps, mockStep{"Memulihkan database dari cadangan", true})
+	}
+	if s.isDatabase() {
+		return m.play(ctx, log, append(steps, mockStep{"Menjalankan database", true},
+			mockStep{fmt.Sprintf("[mock] container hc-gate-%d started on port %d", s.DeploymentID, s.Database.Public.Port), false})...)
+	}
+	if s.MoveFilesFrom != nil {
+		steps = append(steps, mockStep{"Memindahkan berkas aplikasi", true},
+			mockStep{fmt.Sprintf("[mock] files copied from %s", s.MoveFilesFrom.IP), false})
+	}
+	if s.RestoreFiles != nil {
+		steps = append(steps, mockStep{"Memulihkan berkas dari cadangan", true})
+	}
+	if s.Files != nil {
+		steps = append(steps, mockStep{fmt.Sprintf("[mock] %d MB for files in %v", s.Files.LimitMB, s.Files.Folders), false})
+	}
+	if len(s.Photos) > 0 {
+		steps = append(steps, mockStep{fmt.Sprintf("[mock] %d photos copied", len(s.Photos)), false})
 	}
 	running := "Menjalankan website"
 	if s.isApp() {
@@ -75,6 +100,31 @@ func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFu
 	)...)
 }
 
+func (m MockExecutor) Update(ctx context.Context, _ Target, s Site, log LogFunc) error {
+	steps := []mockStep{{"Menyiapkan versi baru", true}}
+	if source, _ := s.source(); source == "build" {
+		steps = append(steps, mockStep{s.building(), true})
+	}
+	return m.play(ctx, log, append(steps,
+		mockStep{fmt.Sprintf("[mock] container hc-site-%d-next started", s.DeploymentID), false},
+		mockStep{stepCheck, true}, mockStep{stepSwitch, true},
+		mockStep{fmt.Sprintf("[mock] container hc-site-%d replaced", s.DeploymentID), false})...)
+}
+
+// CheckUpdate finds a new version in every odd minute, to show both answers.
+func (m MockExecutor) CheckUpdate(ctx context.Context, _ Target, s Site) (Versions, error) {
+	version := func(n int64) string {
+		sum := sha256.Sum256(fmt.Appendf(nil, "%s %d", s.RepoOrImage, n))
+		if s.Template == domain.TemplateDockerApp {
+			return "sha256:" + hex.EncodeToString(sum[:])
+		}
+		return hex.EncodeToString(sum[:20])
+	}
+	minute := time.Now().Unix() / 60
+	v := Versions{Current: version(minute / 2), Latest: version((minute + 1) / 2)}
+	return v, m.play(ctx, func(string, string, bool) {}, mockStep{})
+}
+
 func (m MockExecutor) CheckDatabases(_ context.Context, _ Target, limits []DatabaseLimit) ([]DatabaseUsage, error) {
 	out := []DatabaseUsage{}
 	for _, l := range limits {
@@ -90,6 +140,31 @@ func (m MockExecutor) ExportDatabase(_ context.Context, _ Target, deploymentID i
 }
 
 func (m MockExecutor) ImportDatabase(_ context.Context, _ Target, _ int64, r io.Reader) error {
+	_, err := io.Copy(io.Discard, r)
+	return err
+}
+
+func (m MockExecutor) CheckFiles(_ context.Context, _ Target, deploymentIDs []int64) ([]FilesUsage, error) {
+	out := []FilesUsage{}
+	for _, id := range deploymentIDs {
+		out = append(out, FilesUsage{DeploymentID: id, UsedMB: 48, Folders: []string{"/app/storage/app", domain.StorageDir}})
+	}
+	return out, nil
+}
+
+func (m MockExecutor) LimitFiles(context.Context, Target, int64, int) error { return nil }
+
+func (m MockExecutor) FilesState(_ context.Context, _ Target, deploymentID int64) (string, error) {
+	return fmt.Sprintf("simulated files of %d", deploymentID), nil
+}
+
+func (m MockExecutor) ExportFiles(_ context.Context, _ Target, deploymentID int64, w io.Writer) error {
+	z := gzip.NewWriter(w)
+	fmt.Fprintf(z, "simulated files of hc-site-%d\n", deploymentID) //nolint:errcheck // Close reports it
+	return z.Close()
+}
+
+func (m MockExecutor) ImportFiles(_ context.Context, _ Target, _ int64, _ int, r io.Reader) error {
 	_, err := io.Copy(io.Discard, r)
 	return err
 }

@@ -18,7 +18,7 @@ func (s *Store) UploadByID(ctx context.Context, id int64) (u domain.AppUpload, e
 	return u, s.get(ctx, &u, `SELECT * FROM app_uploads WHERE id = ?`, id)
 }
 
-const unusedUploads = `SELECT u.* FROM app_uploads u WHERE NOT EXISTS (SELECT 1 FROM deployments d WHERE d.upload_id = u.id)`
+const unusedUploads = `SELECT u.* FROM app_uploads u WHERE NOT EXISTS (SELECT 1 FROM deployments d WHERE d.upload_id = u.id OR d.update_upload_id = u.id)`
 
 // UnusedUploads lists uploads from before a time that no service uses.
 func (s *Store) UnusedUploads(ctx context.Context, before int64) (out []domain.AppUpload, err error) {

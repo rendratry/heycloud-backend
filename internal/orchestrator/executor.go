@@ -34,9 +34,11 @@ type Site struct {
 	Port         int
 	WhatsApp     string
 	// Page is the rendered index.html, empty when content comes from elsewhere.
-	Page  string
-	RAMMB int
-	CPU   float64
+	Page string
+	// Photos are shown on Page, at /photos/<name>.
+	Photos []Photo
+	RAMMB  int
+	CPU    float64
 	// Env is set in the container next to PORT and the database login.
 	Env      []EnvVar
 	Database *Database
@@ -44,8 +46,20 @@ type Site struct {
 	MoveDatabaseFrom *Target
 	// RestoreDatabase opens the backup that the database starts with.
 	RestoreDatabase func(ctx context.Context) (io.ReadCloser, error)
+	// Files is what the application may keep on disk, nil for nothing.
+	Files *Files
+	// MoveFilesFrom is the node that still holds the files.
+	MoveFilesFrom *Target
+	// RestoreFiles opens the backup that the application starts with.
+	RestoreFiles func(ctx context.Context) (io.ReadCloser, error)
 	// Project is the checked .tar.gz of a TemplateZipApp, only for Provision.
 	Project io.Reader
+}
+
+type Photo struct {
+	Name string
+	Size int64
+	Open func() (io.ReadCloser, error)
 }
 
 type EnvVar struct{ Key, Value string }
@@ -58,6 +72,23 @@ type Database struct {
 	RAMMB        int
 	CPU          float64
 	LimitMB      int
+	// Public is only set for a database without a backend.
+	Public *PublicAccess
+}
+
+// Files are the folders of an application that outlive its container.
+type Files struct {
+	LimitMB int
+	// Folders start with "+" to be kept in any case, or with "?" to be kept when
+	// the image has them. Relative ones are in the working folder of the image.
+	Folders []string
+}
+
+type FilesUsage struct {
+	DeploymentID int64
+	UsedMB       int
+	// Folders are the kept ones, as absolute paths in the container.
+	Folders []string
 }
 
 type DatabaseLimit struct {
@@ -88,6 +119,13 @@ type NodeSpecs struct {
 	CaddyAvailable bool `json:"caddy_available"`
 }
 
+// Versions are commits of a Git repository or digests of a Docker image.
+type Versions struct {
+	// Current is empty when it is not known.
+	Current string
+	Latest  string
+}
+
 // LogFunc records one line. Lines with clientVisible set are shown to the
 // client in Indonesian, or as raw "output" lines; the rest are for the superadmin.
 type LogFunc func(level, message string, clientVisible bool)
@@ -97,6 +135,12 @@ type LogFunc func(level, message string, clientVisible bool)
 type NodeExecutor interface {
 	Probe(ctx context.Context, t Target) (NodeSpecs, error)
 	Provision(ctx context.Context, t Target, s Site, log LogFunc) error
+	// Update brings a running application to the newest version of its source
+	// with the settings in s. The old version serves visitors until the new one
+	// works, and stays when it does not.
+	Update(ctx context.Context, t Target, s Site, log LogFunc) error
+	// CheckUpdate looks up the newest version of a Docker image or Git repository.
+	CheckUpdate(ctx context.Context, t Target, s Site) (Versions, error)
 	Restart(ctx context.Context, t Target, s Site, log LogFunc) error
 	Suspend(ctx context.Context, t Target, s Site, log LogFunc) error
 	Unsuspend(ctx context.Context, t Target, s Site, log LogFunc) error
@@ -111,6 +155,22 @@ type NodeExecutor interface {
 	// ImportDatabase stops the application and replaces its data with a dump
 	// from ExportDatabase. Restart brings the application back.
 	ImportDatabase(ctx context.Context, t Target, deploymentID int64, r io.Reader) error
+	// CheckFiles measures the files of applications on one node. Those that
+	// cannot be measured are left out.
+	CheckFiles(ctx context.Context, t Target, deploymentIDs []int64) ([]FilesUsage, error)
+	// LimitFiles changes how much an application may store while it runs. Files
+	// above a lower limit stay.
+	LimitFiles(ctx context.Context, t Target, deploymentID int64, limitMB int) error
+	// FilesState returns a value that changes whenever the files do.
+	FilesState(ctx context.Context, t Target, deploymentID int64) (string, error)
+	// ExportFiles writes a .tar.gz while the application keeps running.
+	ExportFiles(ctx context.Context, t Target, deploymentID int64, w io.Writer) error
+	// ImportFiles stops the application and replaces its files with those from
+	// ExportFiles. Restart brings the application back.
+	ImportFiles(ctx context.Context, t Target, deploymentID int64, limitMB int, r io.Reader) error
+	// ApplyAccess replaces the list of addresses that may reach a public
+	// database, also while it is suspended.
+	ApplyAccess(ctx context.Context, t Target, s Site, log LogFunc) error
 	// CheckSSL reports whether the node serves a trusted certificate for host.
 	CheckSSL(ctx context.Context, ip, host string) error
 }

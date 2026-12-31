@@ -44,6 +44,9 @@ func (s *Deployments) setSource(ctx context.Context, d *domain.Deployment, in Ap
 	if in.SourceType == domain.TemplateGitApp && !repoPattern.MatchString(source) {
 		return domain.E(domain.KindInvalid, "invalid_repo", "repo_or_image must be a public https Git repository URL")
 	}
+	if domain.NamesMiner(source) {
+		return errMining
+	}
 	d.TemplateType, d.RepoOrImage, d.ContainerPort = in.SourceType, source, in.ContainerPort
 	return nil
 }
@@ -51,7 +54,11 @@ func (s *Deployments) setSource(ctx context.Context, d *domain.Deployment, in Ap
 type AppInput struct {
 	AppSource
 	Env []domain.EnvVar `json:"env" validate:"max=100,dive"`
+	// StorageFolders are kept between deployments, next to the automatic ones.
+	StorageFolders []string `json:"storage_folders" validate:"max=20"`
 }
+
+var errMining = domain.E(domain.KindInvalid, "mining_not_allowed", "mining cryptocurrency is not allowed")
 
 var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -62,6 +69,9 @@ func checkEnv(env []domain.EnvVar) error {
 			return domain.E(domain.KindInvalid, "invalid_env", "%q is not a usable variable name: use letters, digits and underscores, each name once, and not PORT", v.Key)
 		}
 		seen[v.Key] = true
+		if domain.NamesPool(v.Value) {
+			return errMining
+		}
 		if strings.ContainsFunc(v.Value, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\r' }) {
 			return domain.E(domain.KindInvalid, "invalid_env", "the value of %q contains control characters", v.Key)
 		}
@@ -91,12 +101,20 @@ func (s *Deployments) SaveApp(ctx context.Context, d domain.Deployment, in AppIn
 	if d.Status != domain.StatusPendingPayment && d.Status != domain.StatusActive && d.Status != domain.StatusFailed {
 		return domain.E(domain.KindConflict, "invalid_state", "the settings of a %s deployment cannot be changed", d.Status)
 	}
+	if d.IsUpdating() {
+		return errUpdating
+	}
 	if err := s.setSource(ctx, &d, in.AppSource); err != nil {
 		return err
 	}
 	if err := checkEnv(in.Env); err != nil {
 		return err
 	}
+	folders, err := cleanFolders(in.StorageFolders)
+	if err != nil {
+		return err
+	}
+	d.StorageFolders = folders
 	d.EncryptedEnv = nil
 	if len(in.Env) > 0 {
 		raw, err := json.Marshal(in.Env)
@@ -115,10 +133,14 @@ func (s *Deployments) SaveApp(ctx context.Context, d domain.Deployment, in AppIn
 	if d.Status == domain.StatusPendingPayment {
 		return nil
 	}
+	if d.Status == domain.StatusActive {
+		return s.queueUpdate(ctx, d.ID, nil)
+	}
 	return s.Provision(ctx, d.ID)
 }
 
-// Redeploy lets a client publish a new commit or image.
+// Redeploy installs the application again from scratch, with a short
+// interruption. See Update for the way without one.
 func (s *Deployments) Redeploy(ctx context.Context, d domain.Deployment) error {
 	if !d.IsApp() {
 		return domain.E(domain.KindConflict, "not_an_app", "this service is not a backend")
@@ -165,6 +187,11 @@ func (s *Deployments) attachDatabase(ctx context.Context, d domain.Deployment, s
 	if config.RootPassword, err = s.Nodes.Cipher.Decrypt(db.EncryptedRootPassword); err != nil {
 		return nil, err
 	}
+	if d.IsDatabase() {
+		if config.Public, err = s.publicAccess(db.ClientDatabase); err != nil {
+			return nil, err
+		}
+	}
 	site.Database = config
 	if db.NodeID != nil && *db.NodeID != *d.NodeID {
 		_, from, err := s.target(ctx, *db.NodeID)
@@ -186,9 +213,11 @@ type databaseCheck struct {
 
 // recheckDatabases makes a paid database writable without waiting for the next
 // interval.
-func (s *Deployments) recheckDatabases() {
+func (s *Deployments) recheckDatabases() { recheck(s.databasesDue) }
+
+func recheck(due chan struct{}) {
 	select {
-	case s.databasesDue <- struct{}{}:
+	case due <- struct{}{}:
 	default: // One is already waiting.
 	}
 }

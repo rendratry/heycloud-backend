@@ -24,7 +24,7 @@ func (a *API) googleStart(w http.ResponseWriter, r *http.Request) error {
 	if a.Google == nil {
 		return domain.NotFound("route")
 	}
-	address, flow, err := a.Google.Begin(r.URL.Query().Get("next"))
+	address, flow, err := a.Google.Begin(r.URL.Query().Get("next"), r.URL.Query().Get("connect") == "1")
 	if err != nil {
 		return err
 	}
@@ -40,7 +40,7 @@ func (a *API) googleCallback(w http.ResponseWriter, r *http.Request) error {
 		return domain.NotFound("route")
 	}
 	query, flow := r.URL.Query(), a.cookieValue(r, googleFlowCookie)
-	next := a.Google.Next(flow)
+	next, connect := a.Google.Next(flow)
 	a.setCookie(w, googleFlowCookie, "", -1)
 	a.setCookie(w, googleProfileCookie, "", -1)
 	finish := func(page, outcome string) error {
@@ -57,6 +57,9 @@ func (a *API) googleCallback(w http.ResponseWriter, r *http.Request) error {
 		}
 		redirect(w, r, target)
 		return nil
+	}
+	if connect {
+		return a.googleConnected(w, r, flow)
 	}
 	failed := func(err error) error {
 		slog.WarnContext(r.Context(), "google sign-in failed", "request_id", requestID(r.Context()), "error", err)
@@ -76,6 +79,13 @@ func (a *API) googleCallback(w http.ResponseWriter, r *http.Request) error {
 	}
 	switch outcome {
 	case service.GoogleSignedIn:
+		stage, err := a.beginTwoStep(w, r, u)
+		if err != nil {
+			return failed(err)
+		}
+		if stage != service.StageNone {
+			return finish("/login", string(service.GoogleTwoStep))
+		}
 		if err := a.openSession(w, u); err != nil {
 			return failed(err)
 		}
@@ -91,6 +101,29 @@ func (a *API) googleCallback(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	return finish("/login", string(outcome))
+}
+
+// googleConnected ends a trip that started on the settings page. It never signs
+// anyone in: the client confirms the link there with the password.
+func (a *API) googleConnected(w http.ResponseWriter, r *http.Request, flow string) error {
+	query, outcome := r.URL.Query(), "connect"
+	if query.Get("error") == "access_denied" {
+		outcome = "cancelled"
+	} else {
+		profile, err := a.Google.Finish(r.Context(), flow, query.Get("state"), query.Get("code"))
+		var token string
+		if err == nil {
+			token, err = a.Google.SignProfile(profile)
+		}
+		if err != nil {
+			slog.WarnContext(r.Context(), "google account not connected", "request_id", requestID(r.Context()), "error", err)
+			outcome = string(service.GoogleFailed)
+		} else {
+			a.setCookie(w, googleProfileCookie, token, int(service.GoogleStepTTL/time.Second))
+		}
+	}
+	redirect(w, r, a.Config.WebURL+settingsPage+"?google="+outcome)
+	return nil
 }
 
 func (a *API) googleProfile(r *http.Request) (service.GoogleProfile, error) {
@@ -126,7 +159,7 @@ func (a *API) googleRegister(w http.ResponseWriter, r *http.Request) error {
 	return a.startSession(w, http.StatusCreated, u)
 }
 
-// linkGoogle completes GoogleLink after a password login.
+// linkGoogle completes GoogleLink after a complete password login.
 func (a *API) linkGoogle(w http.ResponseWriter, r *http.Request, u domain.User) error {
 	p, err := a.googleProfile(r)
 	if err != nil {

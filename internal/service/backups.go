@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/rendratry/heycloud-backend/internal/backup"
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
 	"github.com/rendratry/heycloud-backend/internal/repository"
@@ -38,7 +40,7 @@ func lastBackupTime(now time.Time) time.Time {
 	return at
 }
 
-// LateBefore is the limit for the age of the newest backup of a database.
+// LateBefore is the limit for the age of the newest backup.
 func LateBefore() int64 { return time.Now().Add(-lateAfter).UnixMilli() }
 
 func (s *Deployments) startBackups(ctx context.Context) error {
@@ -73,9 +75,11 @@ func (s *Deployments) startBackups(ctx context.Context) error {
 
 // PlanBackups queues the daily backups and deletes the old ones.
 func (s *Deployments) PlanBackups(ctx context.Context) error {
-	now := time.Now()
-	err := s.Store.QueueDueBackups(ctx, lastBackupTime(now).UnixMilli())
-	old, listErr := s.Store.OldBackups(ctx, now.AddDate(0, 0, -s.RetentionDays).UnixMilli())
+	if err := s.Store.EndBackupAddons(ctx); err != nil {
+		return err
+	}
+	err := s.Store.QueueDueBackups(ctx, lastBackupTime(time.Now()).UnixMilli())
+	old, listErr := s.Store.OldBackups(ctx, s.RetentionDays, s.FilesRetentionDays)
 	for _, b := range old {
 		if b.StorageKey != "" {
 			if err := s.Backups.Delete(ctx, b.StorageKey); err != nil {
@@ -134,7 +138,7 @@ func (s *Deployments) RunNextBackup(ctx context.Context) (bool, error) {
 	}()
 	defer lock(&s.dataLocks, b.DeploymentID)()
 	// A restore may have started before the lock was free.
-	if ok, err := s.Store.CanBackUp(ctx, b.DatabaseID); err != nil || !ok {
+	if ok, err := s.Store.CanBackUp(ctx, b.DeploymentID, b.Content); err != nil || !ok {
 		return false, err
 	}
 	d, err := s.Store.DeploymentByID(ctx, b.DeploymentID)
@@ -142,34 +146,51 @@ func (s *Deployments) RunNextBackup(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if err := s.backUp(ctx, d, b.NodeID, b.Backup); err != nil && ctx.Err() == nil {
-		s.logger(ctx, d.ID, &b.NodeID, domain.ActionBackup)(domain.LevelWarn, "database backup failed: "+err.Error(), false)
+		s.logger(ctx, d.ID, &b.NodeID, domain.ActionBackup)(domain.LevelWarn, b.Content+" backup failed: "+err.Error(), false)
 	}
 	return ctx.Err() == nil, nil
 }
 
-// backUp fills one backup record. The caller holds the data lock.
+// backUp fills one backup record, or drops a scheduled one when the files are
+// still the same as in the latest backup. The caller holds the data lock.
 func (s *Deployments) backUp(ctx context.Context, d domain.Deployment, nodeID int64, b domain.Backup) error {
+	timed, cancel := context.WithTimeout(ctx, backupTimeout)
+	defer cancel()
+	_, target, err := s.target(timed, nodeID)
+	state := ""
+	if err == nil && b.Content == domain.ContentFiles {
+		state, err = s.Executor.FilesState(timed, target, d.ID)
+	}
+	if err == nil && state != "" && b.Kind == domain.BackupScheduled {
+		latest, err := s.Store.LatestBackup(ctx, d.ID, b.Content)
+		if err == nil && latest.Fingerprint == state {
+			return s.Store.BackupUnchanged(ctx, latest.ID, b.ID)
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
 	folder := fmt.Sprint(d.ID)
 	if d.Subdomain != nil {
 		folder += "-" + *d.Subdomain
 	}
-	key := s.Backups.Key(folder, time.Now())
+	key := s.Backups.Key(b.Content, folder, time.Now())
 	if err := s.Store.BackupStarted(ctx, b.ID, key); err != nil {
 		return err
 	}
-	timed, cancel := context.WithTimeout(ctx, backupTimeout)
-	defer cancel()
-	_, target, err := s.target(timed, nodeID)
 	var size int64
 	if err == nil {
 		size, err = s.Backups.Save(timed, key, func(ctx context.Context, w io.Writer) error {
+			if b.Content == domain.ContentFiles {
+				return s.Executor.ExportFiles(ctx, target, d.ID, w)
+			}
 			return s.Executor.ExportDatabase(ctx, target, d.ID, w)
 		})
 	}
 	// The outcome matters also when the process is shutting down.
 	saved := context.WithoutCancel(ctx)
 	if err == nil {
-		if err = s.Store.BackupFinished(saved, b.ID, size); err == nil {
+		if err = s.Store.BackupFinished(saved, b.ID, size, state); err == nil {
 			return nil
 		}
 	}
@@ -180,41 +201,147 @@ func (s *Deployments) backUp(ctx context.Context, d domain.Deployment, nodeID in
 	return err
 }
 
-// installedDatabase returns the installed database of a deployment.
-func installedDatabase(ctx context.Context, store *repository.Store, deploymentID int64) (repository.DatabaseRow, error) {
-	db, err := store.DatabaseOf(ctx, deploymentID)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && db.Status != domain.DatabaseActive {
-		return db, domain.NotFound("database")
-	}
-	return db, err
+// protected is data of a deployment that can be restored: its installed
+// database or its files.
+type protected struct {
+	content string
+	nodeID  int64
+	restore *domain.Restore
 }
 
-// ListBackups returns the backups of a deployment's database.
-func (s *Deployments) ListBackups(ctx context.Context, deploymentID int64, readyOnly bool) ([]domain.Backup, error) {
-	db, err := installedDatabase(ctx, s.Store, deploymentID)
+// protectedData lists what a deployment has. It is empty until the first
+// deployment is done.
+func protectedData(ctx context.Context, store *repository.Store, d domain.Deployment) (out []protected, err error) {
+	db, err := store.DatabaseOf(ctx, d.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if err == nil && db.Status == domain.DatabaseActive {
+		out = append(out, protected{domain.ContentDatabase, *db.NodeID, db.Restore})
+	}
+	if d.FilesNodeID != nil {
+		out = append(out, protected{domain.ContentFiles, *d.FilesNodeID, d.FilesRestore})
+	}
+	return out, nil
+}
+
+// ListBackups returns the backups of a deployment's database and files.
+func (s *Deployments) ListBackups(ctx context.Context, deploymentID int64) ([]domain.Backup, error) {
+	d, err := s.Store.DeploymentByID(ctx, deploymentID)
+	if err != nil {
+		return nil, orNotFound(err, "deployment")
+	}
+	data, err := protectedData(ctx, s.Store, d)
 	if err != nil {
 		return nil, err
 	}
-	return s.Store.Backups(ctx, db.ID, readyOnly)
+	if len(data) == 0 {
+		return nil, domain.NotFound("database or files")
+	}
+	return s.Store.Backups(ctx, deploymentID)
 }
 
-// RequestBackup queues a backup next to the daily ones.
+// ClientBackups is what a client sees of their backups.
+type ClientBackups struct {
+	// DatabaseDays is how long the add-on keeps the backups of the database. 0
+	// means that the client did not buy it, and null that there is no database.
+	DatabaseDays *int
+	Backups      []domain.Backup
+}
+
+func (s *Deployments) ClientBackups(ctx context.Context, d domain.Deployment) (out ClientBackups, err error) {
+	db, err := s.Store.DatabaseOf(ctx, d.ID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return out, err
+	}
+	if err == nil && db.Status == domain.DatabaseActive {
+		out.DatabaseDays = &db.BackupDays
+	} else if d.FilesNodeID == nil {
+		return out, domain.NotFound("database or files")
+	}
+	out.Backups, err = s.Store.ClientBackups(ctx, d.ID, out.DatabaseDays != nil && *out.DatabaseDays > 0)
+	return out, err
+}
+
+var errNoBackupAddOn = domain.E(domain.KindForbidden, "backup_addon_required", "backups of the database need the backup add-on")
+
+// clientBackup returns one of ClientBackups.
+func (s *Deployments) clientBackup(ctx context.Context, d domain.Deployment, id int64) (domain.Backup, repository.DatabaseRow, error) {
+	var db repository.DatabaseRow
+	b, err := s.Store.BackupByID(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (b.DeploymentID != d.ID || b.Status != domain.BackupReady) {
+		err = domain.NotFound("backup")
+	}
+	if err != nil || b.Content != domain.ContentDatabase {
+		return b, db, err
+	}
+	if db, err = s.Store.DatabaseOf(ctx, d.ID); err != nil {
+		return b, db, orNotFound(err, "database")
+	}
+	if db.BackupDays == 0 {
+		err = errNoBackupAddOn
+	}
+	return b, db, err
+}
+
+// RestoreForClient always keeps a copy of the current data. Only staff can skip
+// that, or choose the node.
+func (s *Deployments) RestoreForClient(ctx context.Context, d domain.Deployment, backupID int64) error {
+	if s.Backups == nil {
+		return errBackupsOff
+	}
+	if _, _, err := s.clientBackup(ctx, d, backupID); err != nil {
+		return err
+	}
+	return s.Restore(ctx, d.ID, RestoreInput{BackupID: backupID})
+}
+
+// OpenBackup returns a dump of the database as a gzipped file, and a name for it.
+// Reading fails at the point of the damage when the stored file is not complete.
+func (s *Deployments) OpenBackup(ctx context.Context, d domain.Deployment, backupID int64) (name string, content io.ReadCloser, err error) {
+	if s.Backups == nil {
+		return "", nil, errBackupsOff
+	}
+	b, db, err := s.clientBackup(ctx, d, backupID)
+	if err != nil {
+		return "", nil, err
+	}
+	if b.Content != domain.ContentDatabase {
+		return "", nil, domain.NotFound("backup")
+	}
+	extension := ".sql.gz"
+	if db.Engine == domain.EngineValkey {
+		extension = ".rdb.gz"
+	}
+	name = "database"
+	if d.Subdomain != nil {
+		name = *d.Subdomain
+	}
+	name += time.UnixMilli(*b.StartedAt).In(wib).Format("-2006-01-02-1504") + extension
+	content, err = s.Backups.Open(ctx, b.StorageKey)
+	if err == nil && (db.Engine == domain.EngineMySQL || db.Engine == domain.EngineMariaDB) {
+		content = backup.Portable(content)
+	}
+	return name, content, err
+}
+
+// RequestBackup queues backups of everything a deployment has, next to the
+// daily ones.
 func (s *Deployments) RequestBackup(ctx context.Context, deploymentID int64) error {
 	if s.Backups == nil {
 		return errBackupsOff
 	}
-	db, err := installedDatabase(ctx, s.Store, deploymentID)
-	if err != nil {
+	if _, err := s.ListBackups(ctx, deploymentID); err != nil {
 		return err
 	}
-	if ok, err := s.Store.CanBackUp(ctx, db.ID); err != nil {
+	if ok, err := s.Store.CanBackUp(ctx, deploymentID, ""); err != nil {
 		return err
 	} else if !ok {
-		return domain.E(domain.KindConflict, "invalid_state", "the database is not running")
+		return domain.E(domain.KindConflict, "invalid_state", "the backend is not running")
 	}
-	ok, err := s.Store.QueueManualBackup(ctx, db.ID)
+	ok, err := s.Store.QueueManualBackups(ctx, deploymentID)
 	if err == nil && !ok {
-		err = domain.E(domain.KindConflict, "backup_running", "a backup of this database is already waiting or running")
+		err = domain.E(domain.KindConflict, "backup_running", "a backup of this backend is already waiting or running")
 	}
 	return err
 }
@@ -228,8 +355,9 @@ type RestoreInput struct {
 	WithoutCopy bool `json:"without_copy"`
 }
 
-// Restore replaces a database with one of its backups, in the background. The
-// request is stored, so it survives a restart of this process.
+// Restore replaces the database or the files of a backend with one of their
+// backups, in the background. The request is stored, so it survives a restart
+// of this process.
 func (s *Deployments) Restore(ctx context.Context, deploymentID int64, in RestoreInput) error {
 	if s.Backups == nil {
 		return errBackupsOff
@@ -239,7 +367,7 @@ func (s *Deployments) Restore(ctx context.Context, deploymentID int64, in Restor
 		if err != nil {
 			return orNotFound(err, "deployment")
 		}
-		db, err := installedDatabase(ctx, tx, deploymentID)
+		all, err := protectedData(ctx, tx, d)
 		if err != nil {
 			return err
 		}
@@ -247,23 +375,29 @@ func (s *Deployments) Restore(ctx context.Context, deploymentID int64, in Restor
 		if err != nil {
 			return orNotFound(err, "backup")
 		}
-		if b.DatabaseID != db.ID || b.Status != domain.BackupReady {
+		i := slices.IndexFunc(all, func(p protected) bool { return p.content == b.Content })
+		if b.DeploymentID != d.ID || b.Status != domain.BackupReady || i < 0 {
 			return domain.NotFound("backup")
 		}
 		if d.Status != domain.StatusActive && d.Status != domain.StatusFailed {
-			return domain.E(domain.KindConflict, "invalid_state", "the database of a %s deployment cannot be restored", d.Status)
+			return domain.E(domain.KindConflict, "invalid_state", "the data of a %s deployment cannot be restored", d.Status)
 		}
 		request := domain.Restore{BackupID: b.ID, Redeploy: d.Status == domain.StatusFailed, WithoutCopy: in.WithoutCopy,
-			// Choosing another backup does not repair a half replaced database.
-			Importing: db.Restore != nil && db.Restore.Importing}
+			// Choosing another backup does not repair half replaced data.
+			Importing: all[i].restore != nil && all[i].restore.Importing}
 		if in.NodeID != nil {
 			moved, err := changeNode(ctx, tx, d, *in.NodeID)
 			if err != nil {
 				return err
 			}
 			request.Redeploy = request.Redeploy || moved
+			if in.WithoutCopy {
+				if err := restoreRest(ctx, tx, d.ID, *in.NodeID, slices.Delete(all, i, i+1)); err != nil {
+					return err
+				}
+			}
 		}
-		if err := tx.SetRestore(ctx, db.ID, &request); err != nil {
+		if err := tx.SetRestore(ctx, d.ID, b.Content, &request); err != nil {
 			return err
 		}
 		_, err = tx.Transition(ctx, deploymentID, d.Status, domain.StatusQueued)
@@ -275,36 +409,115 @@ func (s *Deployments) Restore(ctx context.Context, deploymentID int64, in Restor
 	return err
 }
 
-// restore carries out the stored request as part of a provisioning run. It
+// restoreRest prepares the other data of a backend whose node is lost. It comes
+// from its latest backup too, because nobody can read it from the node.
+func restoreRest(ctx context.Context, tx *repository.Store, deploymentID, nodeID int64, rest []protected) error {
+	for _, p := range rest {
+		if p.nodeID == nodeID || p.restore != nil && p.restore.WithoutCopy {
+			continue
+		}
+		latest, err := tx.LatestBackup(ctx, deploymentID, p.content)
+		if errors.Is(err, sql.ErrNoRows) {
+			if p.content == domain.ContentDatabase {
+				return domain.E(domain.KindConflict, "no_backup", "the database of this backend has no backup, so it cannot leave its node without a copy")
+			}
+			// Without files the application still works.
+			if err := tx.ForgetFiles(ctx, deploymentID); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := tx.SetRestore(ctx, deploymentID, p.content, &domain.Restore{BackupID: latest.ID, Redeploy: true, WithoutCopy: true}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// restoreAll carries out the stored requests as part of a provisioning run. It
 // reports true when the backend runs again and nothing else is left to do.
 // The caller holds the data lock.
-func (s *Deployments) restore(parent context.Context, d domain.Deployment, db *repository.DatabaseRow, site *orchestrator.Site) (done bool, err error) {
-	request := *db.Restore
+func (s *Deployments) restoreAll(ctx context.Context, d domain.Deployment, db *repository.DatabaseRow, site *orchestrator.Site) (done bool, err error) {
+	requests := []protected{}
+	if db != nil && db.Restore != nil {
+		requests = append(requests, protected{domain.ContentDatabase, *db.NodeID, db.Restore})
+	}
+	if d.FilesRestore != nil {
+		requests = append(requests, protected{domain.ContentFiles, *d.FilesNodeID, d.FilesRestore})
+	}
+	redeploy, stopped := false, false
+	for _, p := range requests {
+		imported, err := s.restore(ctx, d, p, site)
+		if err != nil {
+			return false, err
+		}
+		stopped = stopped || imported
+		redeploy = redeploy || p.restore.Redeploy || p.nodeID != *d.NodeID
+	}
+	if redeploy {
+		return false, nil
+	}
+	log := s.logger(ctx, d.ID, d.NodeID, domain.ActionRestore)
+	if stopped {
+		timed, cancel := context.WithTimeout(ctx, actionTimeout)
+		defer cancel()
+		_, target, err := s.target(timed, *d.NodeID)
+		if err != nil {
+			return false, err
+		}
+		if err := s.Executor.Restart(timed, target, *site, log); err != nil {
+			return false, err
+		}
+	}
+	if _, err := s.Store.Transition(ctx, d.ID, domain.StatusProvisioning, domain.StatusActive); err != nil {
+		return false, err
+	}
+	if stopped {
+		log(domain.LevelInfo, noun(d)+" aktif kembali", true)
+	}
+	return true, nil
+}
+
+// restore replaces data in place and reports whether it did, which leaves the
+// application stopped. For data that moves to another node it only tells the
+// site where to get it.
+func (s *Deployments) restore(parent context.Context, d domain.Deployment, p protected, site *orchestrator.Site) (imported bool, err error) {
+	request := *p.restore
+	subject := "database"
+	if p.content == domain.ContentFiles {
+		subject = "berkas aplikasi"
+	}
 	log := s.logger(parent, d.ID, d.NodeID, domain.ActionRestore)
 	ctx, cancel := context.WithTimeout(parent, restoreTimeout)
 	defer cancel()
-	inPlace := *db.NodeID == *d.NodeID
+	inPlace := p.nodeID == *d.NodeID
 
-	key, err := s.prepareRestore(ctx, d, db, request, log)
+	key, err := s.prepareRestore(ctx, d, p, log)
 	if err != nil {
 		// Elsewhere the old copy stays untouched, and a retry repeats the restore.
 		if parent.Err() != nil || request.Importing || !inPlace {
 			return false, err
 		}
 		log(domain.LevelError, err.Error(), false)
-		if err := s.Store.SetRestore(parent, db.ID, nil); err != nil {
+		if err := s.Store.SetRestore(parent, d.ID, p.content, nil); err != nil {
 			return false, err
 		}
-		log(domain.LevelError, "Database belum dipulihkan karena cadangan tidak bisa disiapkan. Data Anda tidak berubah.", true)
+		log(domain.LevelError, upperFirst(subject)+" belum dipulihkan karena cadangan tidak bisa disiapkan. Data Anda tidak berubah.", true)
 		if request.Redeploy {
 			return false, errors.New("the restore was cancelled before it changed anything")
 		}
-		_, err = s.Store.Transition(parent, d.ID, domain.StatusProvisioning, domain.StatusActive)
-		return true, err
+		return false, nil
 	}
 	open := func(ctx context.Context) (io.ReadCloser, error) { return s.Backups.Open(ctx, key) }
 	if !inPlace {
-		site.MoveDatabaseFrom, site.RestoreDatabase = nil, open
+		if p.content == domain.ContentFiles {
+			site.MoveFilesFrom, site.RestoreFiles = nil, open
+		} else {
+			site.MoveDatabaseFrom, site.RestoreDatabase = nil, open
+		}
 		return false, nil
 	}
 
@@ -313,38 +526,36 @@ func (s *Deployments) restore(parent context.Context, d domain.Deployment, db *r
 		return false, err
 	}
 	request.Importing = true
-	if err := s.Store.SetRestore(ctx, db.ID, &request); err != nil {
+	if err := s.Store.SetRestore(ctx, d.ID, p.content, &request); err != nil {
 		return false, err
 	}
-	log(domain.LevelInfo, "Memulihkan database dari cadangan", true)
-	dump, err := open(ctx)
+	log(domain.LevelInfo, "Memulihkan "+subject+" dari cadangan", true)
+	stored, err := open(ctx)
 	if err != nil {
 		return false, err
 	}
-	defer dump.Close()
-	if err := s.Executor.ImportDatabase(ctx, target, d.ID, dump); err != nil {
-		return false, fmt.Errorf("restore the database: %w", err)
+	defer stored.Close()
+	if p.content == domain.ContentFiles {
+		err = s.Executor.ImportFiles(ctx, target, d.ID, site.Files.LimitMB, stored)
+	} else {
+		err = s.Executor.ImportDatabase(ctx, target, d.ID, stored)
 	}
-	if err := s.Store.SetRestore(ctx, db.ID, nil); err != nil {
+	if err != nil {
+		return false, fmt.Errorf("restore the %s: %w", p.content, err)
+	}
+	if err := s.Store.SetRestore(ctx, d.ID, p.content, nil); err != nil {
 		return false, err
 	}
-	log(domain.LevelInfo, "Database sudah dipulihkan", true)
-	if request.Redeploy {
-		return false, nil
-	}
-	if err := s.Executor.Restart(ctx, target, *site, log); err != nil {
-		return false, err
-	}
-	if _, err := s.Store.Transition(ctx, d.ID, domain.StatusProvisioning, domain.StatusActive); err != nil {
-		return false, err
-	}
-	log(domain.LevelInfo, noun(d)+" aktif kembali", true)
+	log(domain.LevelInfo, upperFirst(subject)+" sudah dipulihkan", true)
 	return true, nil
 }
 
+func upperFirst(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
+
 // prepareRestore does everything that can fail before data is replaced: it
 // reads the whole backup once and saves the current data.
-func (s *Deployments) prepareRestore(ctx context.Context, d domain.Deployment, db *repository.DatabaseRow, request domain.Restore, log orchestrator.LogFunc) (key string, err error) {
+func (s *Deployments) prepareRestore(ctx context.Context, d domain.Deployment, p protected, log orchestrator.LogFunc) (key string, err error) {
+	request := *p.restore
 	if s.Backups == nil {
 		return "", errBackupsOff
 	}
@@ -360,11 +571,11 @@ func (s *Deployments) prepareRestore(ctx context.Context, d domain.Deployment, d
 		return b.StorageKey, nil
 	}
 	log(domain.LevelInfo, "Menyimpan data saat ini sebelum diganti", true)
-	current := domain.Backup{DatabaseID: db.ID, Kind: domain.BackupBeforeRestore, Status: domain.BackupRunning}
+	current := domain.Backup{DeploymentID: d.ID, Content: p.content, Kind: domain.BackupBeforeRestore, Status: domain.BackupRunning}
 	if err := s.Store.CreateBackup(ctx, &current); err != nil {
 		return "", err
 	}
-	if err := s.backUp(ctx, d, *db.NodeID, current); err != nil {
+	if err := s.backUp(ctx, d, p.nodeID, current); err != nil {
 		return "", fmt.Errorf("save the current data: %s", strings.TrimSpace(err.Error()))
 	}
 	return b.StorageKey, nil

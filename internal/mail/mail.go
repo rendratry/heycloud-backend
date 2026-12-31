@@ -14,12 +14,16 @@ import (
 	"time"
 
 	gomail "github.com/wneessen/go-mail"
+
+	"github.com/rendratry/heycloud-backend/internal/format"
 )
 
 // Message is the content of one email. The layout is the same for all of them,
 // so that callers only write text. Everything is escaped.
 type Message struct {
-	Subject string `json:"subject"`
+	// Language is that of the texts below. The fixed parts of the layout follow it.
+	Language format.Language `json:"language,omitempty"`
+	Subject  string          `json:"subject"`
 	// Heading is the title inside the email. Empty repeats the subject.
 	Heading string `json:"heading,omitempty"`
 	// Greeting is the reader's name. Empty leaves the greeting out.
@@ -59,6 +63,17 @@ func (m Message) normalized() Message {
 	return m
 }
 
+// Hello, ButtonHelp and Footer are the fixed parts of the layout.
+func (m Message) Hello() string { return m.Language.Pick("Halo", "Hello") }
+
+func (m Message) ButtonHelp() string {
+	return m.Language.Pick("Tombol tidak bisa dibuka? Salin alamat ini ke browser:", "Button not working? Copy this address into your browser:")
+}
+
+func (m Message) Footer() string {
+	return m.Language.Pick("Email otomatis dari Hey Cloud.", "Automatic email from Hey Cloud.")
+}
+
 var linkLike = regexp.MustCompile(`[/:@]|\.\S`)
 
 // safeName drops names that may hold a link. Anyone can register someone else's
@@ -80,7 +95,7 @@ func (m Message) text() string {
 	m = m.normalized()
 	var parts []string
 	if m.Greeting != "" {
-		parts = append(parts, "Halo "+m.Greeting+",")
+		parts = append(parts, m.Hello()+" "+m.Greeting+",")
 	}
 	parts = append(parts, m.Lines...)
 	if len(m.Facts) > 0 {

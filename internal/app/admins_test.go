@@ -13,12 +13,6 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/domain"
 )
 
-func (e *env) login(email, password string) *session {
-	s := e.anonymous()
-	s.want(200, "POST", "/auth/login", object{"email": email, "password": password})
-	return s
-}
-
 func staff(email string, extra object, features ...string) object {
 	o := object{"name": "Sari", "email": email, "password": "kata-sandi-sari", "permissions": features, "is_active": true}
 	for k, v := range extra {
@@ -109,7 +103,7 @@ func TestConsoleRoutesAreGuarded(t *testing.T) {
 	}
 	superadminOnly := []string{"/admins"}
 	// The path does not name the feature here.
-	named := map[string]string{"invoices": "orders", "analytics": "overview", "tickets": "support"}
+	named := map[string]string{"invoices": "orders", "analytics": "overview", "tickets": "support", "addons": "packages"}
 
 	const prefix = "/api/v1/admin"
 	call := func(path string) string { return "/admin" + strings.ReplaceAll(path, "{id}", "999999") }

@@ -2,7 +2,7 @@
 # "prepare" turns a fresh server into a node. Everything else needs Docker with
 # the compose plugin, and write access to /opt/heycloud.
 #
-# Exit codes 20 to 24 are problems the client can solve, and 30 to 33 problems
+# Exit codes 20 to 29 are problems the client can solve, and 30 to 34 problems
 # the superadmin can solve. ssh.go and setup.go explain them.
 set -eu
 
@@ -12,8 +12,19 @@ CMD=$1
 ID=${2:-0}
 DIR=$ROOT/sites/$ID
 CONF=$ROOT/caddy/sites/$ID.caddy
+# The file system tools are not in the path of every SSH user.
+PATH=$PATH:/usr/sbin:/sbin
 
-compose() { docker compose --ansi never --progress plain -f "$DIR/compose.yml" "$@" 2>&1; }
+# "update" sets FILE while the new version is not the current one yet.
+FILE=$DIR/compose.yml
+# files.yml adds the kept folders. See keep_files.
+compose() {
+  kept=
+  if [ -f "$DIR/files.yml" ]; then kept="-f $DIR/files.yml"; fi
+  docker compose --ansi never --progress plain -f "$FILE" $kept "$@" 2>&1
+}
+
+as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi; }
 
 reload_caddy() { docker exec "$CADDY" caddy reload --config /etc/caddy/Caddyfile 2>&1; }
 
@@ -41,11 +52,37 @@ ensure_caddy() {
 
 ensure_network() {
   docker network inspect "hc-net-$ID" >/dev/null 2>&1 || docker network create --subnet "$1" "hc-net-$ID" >/dev/null
+  has_web || return 0
   # Fails when already connected, which is fine; wait_ready catches real problems.
   docker network connect "hc-net-$ID" "$CADDY" 2>/dev/null || true
 }
 
 has_db() { grep -q "container_name: hc-db-$ID\$" "$DIR/compose.yml"; }
+
+has_web() { grep -q "container_name: hc-site-$ID\$" "$DIR/compose.yml"; }
+
+# The service that uses the database: the client's application, or the gate that
+# lets in connections from the internet.
+front() { if has_web; then echo web; else echo gate; fi; }
+
+# A stopped gate reads the list when it starts.
+gate_reload() {
+  [ "$(docker inspect -f '{{.State.Running}}' "hc-gate-$ID" 2>/dev/null)" = true ] || return 0
+  docker exec "hc-gate-$ID" nginx -c /gate/nginx.conf -s reload 2>&1
+}
+
+wait_gate() {
+  n=0
+  until docker exec "hc-gate-$ID" nc -z -w 2 127.0.0.1 7000 >/dev/null 2>&1; do
+    n=$((n + 1))
+    if [ "$n" -ge 20 ]; then
+      echo "the gate of the database did not start; last output:"
+      docker logs --tail 20 "hc-gate-$ID" 2>&1 || true
+      return 1
+    fi
+    sleep 1
+  done
+}
 
 # Runs a command and passes its output on to the client, line by line.
 shown() {
@@ -68,7 +105,7 @@ db_answers() { # <id>
   case $(db_engine "$1") in
     postgresql) docker exec "hc-db-$1" pg_isready -q -h 127.0.0.1 -U postgres ;;
     valkey) [ "$(docker exec "hc-db-$1" sh -c 'REDISCLI_AUTH=$APP_PASSWORD valkey-cli ping')" = PONG ] ;;
-    mariadb) docker exec "hc-db-$1" sh -c 'MYSQL_PWD=$MYSQL_PASSWORD exec mariadb-admin ping -h127.0.0.1 -u"$MYSQL_USER" --silent' ;;
+    mariadb) docker exec "hc-db-$1" sh -c 'MYSQL_PWD=$MYSQL_PASSWORD exec mariadb-admin ping --skip-ssl-verify-server-cert -h127.0.0.1 -u"$MYSQL_USER" --silent' ;;
     *) docker exec "hc-db-$1" sh -c 'MYSQL_PWD=$MYSQL_PASSWORD exec mysqladmin ping -h127.0.0.1 -u"$MYSQL_USER" --silent' ;;
   esac >/dev/null 2>&1
 }
@@ -241,11 +278,219 @@ SQL
   fi
 }
 
+# Files of an application live in a file system of its own, inside one file on
+# the server: files/<id>.img, mounted at files/<id>. So a full one can harm
+# nobody else, and the application can still delete to make room. Each kept
+# folder is one entry at the top, named after its path with "%" for "/". The
+# container sees only what is inside those entries and can never replace one
+# with a link to somewhere else on the server.
+
+mount_files() ( # <id>
+  image=$ROOT/files/$1.img
+  [ -f "$image" ] || exit 0
+  exec 8>"$ROOT/files/.lock"
+  flock 8
+  mountpoint -q "$ROOT/files/$1" || as_root mount -t ext4 -o loop,noatime,nosuid,nodev,discard "$image" "$ROOT/files/$1"
+)
+
+# Mounts everything before Docker starts the containers after a reboot.
+install_mount_unit() {
+  unit=/etc/systemd/system/heycloud-files.service
+  if [ ! -d /run/systemd/system ] || [ -f "$unit" ]; then return 0; fi
+  as_root tee "$unit" >/dev/null <<UNIT
+[Unit]
+Description=Hey Cloud application files
+Before=docker.service
+RequiresMountsFor=$ROOT
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for i in $ROOT/files/*.img; do d=\$\${i%%.img}; [ ! -f "\$\$i" ] || mountpoint -q "\$\$d" || mount -t ext4 -o loop,noatime,nosuid,nodev,discard "\$\$i" "\$\$d" || true; done'
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  as_root systemctl daemon-reload
+  quiet as_root systemctl enable heycloud-files.service
+}
+
+# Creates the file system, or gives it another limit while the application runs.
+# It gets larger, but never smaller: what is above the limit is taken by a file
+# of root instead. "+" is never part of a kept folder's name. The image only
+# takes the space that is used.
+ensure_files() { # <mb>
+  mkdir -p "$ROOT/files/$ID"
+  # A little more, because the file system needs some for itself.
+  size=$(($1 + $1 / 16 + 32))
+  image=$ROOT/files/$ID.img
+  if [ ! -f "$image" ]; then
+    rm -f "$image.new"
+    truncate -s "${size}M" "$image.new"
+    quiet mkfs.ext4 -q -F -m 0 "$image.new"
+    mv "$image.new" "$image"
+    install_mount_unit
+  elif [ "$(stat -c %s "$image")" -lt $((size * 1048576)) ]; then
+    truncate -s "${size}M" "$image"
+  fi
+  mount_files "$ID"
+  # Does nothing when the size is right, and repeats an interrupted change.
+  device=$(findmnt -no SOURCE "$ROOT/files/$ID")
+  as_root losetup -c "$device"
+  quiet as_root resize2fs "$device"
+  reserved=$ROOT/files/$ID/hc+reserved
+  as_root rm -f "$reserved"
+  extra=$(($(stat -c %s "$image") / 1048576 - size))
+  # Files above the limit stay, so only what is free can be taken.
+  free=$(df -Pm "$ROOT/files/$ID" | awk 'NR == 2 {print $4}')
+  if [ "$extra" -gt "$free" ]; then extra=$free; fi
+  if [ "$extra" -gt 0 ]; then quiet as_root fallocate -l "${extra}M" "$reserved" || true; fi
+}
+
+# Runs a script in a throwaway container that sees only these files, at /to:
+# root on the server must not follow links that the application made.
+in_files() { docker run --rm -i --network none -v "$ROOT/files/$ID:/to" caddy:2-alpine sh -euc "$@"; }
+
+# Decides which folders outlive a deployment, and writes them to files.yml.
+# "+<folder>" is always kept, "?<folder>" when the image or an earlier version
+# has it. Relative ones are in the working folder of the image. Folders that the
+# image declares as VOLUME are kept too.
+keep_files() { # <mb> <folder>...
+  ensure_files "$1"
+  shift
+  image=$(sed -n 's/^    image: "\(.*\)"$/\1/p' "$FILE")
+  workdir=$(docker image inspect -f '{{.Config.WorkingDir}}' "$image")
+  workdir=/$(echo "$workdir" | sed 's|^/*||; s|/*$||')
+  # Never started, only read from.
+  docker rm -fv "hc-look-$ID" >/dev/null 2>&1 || true
+  docker create --name "hc-look-$ID" --network none "$image" x >/dev/null
+  {
+    printf '%s\n' "$@"
+    docker image inspect -f '{{range $path, $_ := .Config.Volumes}}!{{$path}}{{"\n"}}{{end}}' "$image" | head -n 10
+  } >"$DIR/folders"
+  printf 'services:\n  web:\n    volumes:\n' >"$DIR/files.new"
+  failed=0
+  while read -r spec; do
+    [ -n "$spec" ] || continue
+    path=${spec#?}
+    keep_folder "${spec%"$path"}" "$path" </dev/null || { failed=$? && break; }
+  done <"$DIR/folders"
+  docker rm -fv "hc-look-$ID" >/dev/null 2>&1 || true
+  rm -f "$DIR/folders"
+  [ "$failed" = 0 ] || exit "$failed"
+  if grep -q source: "$DIR/files.new"; then mv "$DIR/files.new" "$DIR/files.yml"; else rm -f "$DIR/files.new" "$DIR/files.yml"; fi
+}
+
+keep_folder() { # <+|?|!> <folder>
+  path=$2
+  case $path in
+    /*) ;;
+    *)
+      # Nobody chose the root folder as the place for a project.
+      if [ "$workdir" = / ] && [ "$1" = '?' ]; then return 0; fi
+      path=${workdir%/}/$path
+      ;;
+  esac
+  path=${path%/}
+  case $path/ in
+    *[!A-Za-z0-9._/-]* | *//* | */../* | */./* | / | /bin/* | /dev/* | /etc/* | /lib/* | /lib64/* | /proc/* | /run/* | /sbin/* | /sys/* | /tmp/* | /var/run/*) return 0 ;;
+  esac
+  # A new version would never arrive in a kept folder that holds the code.
+  if [ "$1" = + ]; then
+    case $workdir/ in "$path"/*)
+      echo "@client Folder $path berisi kode aplikasi, jadi tidak bisa disimpan. Pilih folder di dalamnya."
+      return 28 ;;
+    esac
+  fi
+  if grep -qxF "        target: \"$path\"" "$DIR/files.new"; then return 0; fi
+  name=$(echo "${path#/}" | sed 's|/|%|g')
+  if [ "$1" = '?' ] && [ ! -d "$ROOT/files/$ID/$name" ] && ! docker cp "hc-look-$ID:$path" - >/dev/null 2>&1; then return 0; fi
+  # What the image has is added, but what is there already always wins.
+  { docker cp "hc-look-$ID:$path" - 2>/dev/null || true; } | in_files '
+    merge() {
+      local f t
+      for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        t=$2/${f##*/}
+        if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi
+        if [ ! -e "$t" ] && [ ! -L "$t" ]; then mv "$f" "$t"
+        elif [ -d "$f" ] && [ ! -L "$f" ] && [ -d "$t" ] && [ ! -L "$t" ]; then merge "$f" "$t"; fi
+      done
+    }
+    rm -rf /to/.new; mkdir /to/.new
+    trap "rm -rf /to/.new" EXIT
+    cat >/to/.new/tar || exit 26
+    if [ -s /to/.new/tar ]; then
+      mkdir /to/.new/x; tar -xpf /to/.new/tar -C /to/.new/x || exit 26
+      rm /to/.new/tar
+    fi
+    from=/to/.new/x/${1##*%}
+    if [ -L "$from" ] || [ -e "$from" ] && [ ! -d "$from" ]; then exit 27; fi
+    if [ -d "/to/$1" ]; then
+      [ ! -d "$from" ] || merge "$from" "/to/$1"
+    elif [ -d "$from" ]; then
+      mv "$from" "/to/$1"
+      # STORAGE_DIR is promised to be writable, whoever owns it in the image.
+      [ "$1" != data ] || chmod 777 /to/data
+    else mkdir -m 777 "/to/$1"; fi
+  ' sh "$name" >"$DIR/keep.log" 2>&1 || {
+    s=$?
+    case $1$s in
+      +27)
+        echo "@client $path adalah berkas, bukan folder. Tulis folder tempat berkas itu berada."
+        s=28 ;;
+      ?27) s=0 ;;
+      *) cat "$DIR/keep.log" ;;
+    esac
+    rm -f "$DIR/keep.log"
+    return "$s"
+  }
+  rm -f "$DIR/keep.log"
+  cat >>"$DIR/files.new" <<YAML
+      - type: bind
+        source: "$ROOT/files/$ID/$name"
+        target: "$path"
+        bind:
+          create_host_path: false
+YAML
+}
+
+# Prints the use in MB and the kept folders. A container that started without
+# its files, because the server was still starting, is started again.
+files_check() { # <id>
+  [ -f "$ROOT/files/$1.img" ] || return 1
+  if ! mountpoint -q "$ROOT/files/$1"; then
+    mount_files "$1" || return 1
+    docker start "hc-site-$1" >/dev/null 2>&1 || true
+  fi
+  used=$(df -Pm "$ROOT/files/$1" | awk 'NR == 2 {print $3}')
+  case $used in '' | *[!0-9]*) return 1 ;; esac
+  used=$((used - $(stat -c %b "$ROOT/files/$1/hc+reserved" 2>/dev/null || echo 0) / 2048))
+  echo "files $1 $used $(sed -n 's/^        target: "\(.*\)"$/\1/p' "$ROOT/sites/$1/files.yml" 2>/dev/null | tr '\n' ' ')"
+}
+
+# A gzipped tar on stdout. Exit code 1 means that files changed meanwhile, which
+# is normal while the application runs.
+files_dump() {
+  mount_files "$ID" >&2
+  as_root tar -C "$ROOT/files/$ID" --format=gnu --numeric-owner --exclude=./lost+found --exclude=./hc+reserved --exclude=./.new -I 'gzip -1' -cf - . || [ $? = 1 ]
+}
+
+files_load() { # <mb>
+  ensure_files "$1" </dev/null >&2
+  in_files 'find /to -mindepth 1 -maxdepth 1 ! -name lost+found ! -name hc+reserved -exec rm -rf {} +; tar -xpzf - -C /to' >&2
+}
+
 clone() { # <git url> <target folder in $DIR>
   rm -rf "$DIR/$2"
   shown docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GIT_TERMINAL_PROMPT=0 -v "$DIR:/out" \
     alpine/git clone --quiet --depth 1 -- "$1" "/out/$2" || exit 21
+  docker run --rm --network none --user "$(id -u):$(id -g)" -v "$DIR:/out" alpine/git -C "/out/$2" rev-parse HEAD >"$DIR/version.new"
   rm -rf "$DIR/$2/.git"
+  # The same words that refuse a ZIP. guard.sh finds what this cannot see.
+  if grep -rIlqiE 'stratum\+(tcp|ssl)://|xmrig|coinhive' "$DIR/$2"; then
+    rm -rf "$DIR/$2"
+    exit 25
+  fi
 }
 
 # Builds run the client's code, so every build gets a BuildKit of its own. The
@@ -273,13 +518,58 @@ build_image() {
   if [ "$s" != 0 ]; then exit 22; fi
 }
 
-wait_ready() {
+# Gets the image of an application: "image" pulls it, "build" makes it from the
+# repository, or from the project that "unpack" left. Also notes which version
+# this is; "update-check" compares it with the newest one.
+fetch_app() { # <image|build> <git url or empty>
+  rm -f "$DIR/version.new"
+  if [ "$1" = build ]; then
+    [ -z "$2" ] || clone "$2" src
+    [ -f "$DIR/src/Dockerfile" ] && [ ! -L "$DIR/src/Dockerfile" ] || exit 20
+    build_image
+  else
+    shown compose pull --quiet web || exit 24
+    image=$(compose config --images web)
+    docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | sed -n 's/.*@//p' >"$DIR/version.new"
+  fi
+}
+
+# The fetched version is now the one that runs.
+keep_version() {
+  if [ -f "$DIR/version.new" ]; then mv "$DIR/version.new" "$DIR/version"; else rm -f "$DIR/version"; fi
+}
+
+prune_images() { docker image prune -f --filter "label=hc-site=$ID" >/dev/null 2>&1 || true; }
+
+web_containers() { docker ps -aq --no-trunc --filter "label=com.docker.compose.project=hc-site-$ID" --filter "label=com.docker.compose.service=web"; }
+
+# Prints the status code that a container answers a visitor with, or nothing.
+# nc and not wget, because a redirect could lead to another client's site. The
+# sleep keeps the connection open, as some servers give up when it half closes.
+http_status() { # <address> <port> <host>
+  { printf 'GET / HTTP/1.1\r\nHost: %s\r\nX-Forwarded-Proto: https\r\nUser-Agent: HeyCloud-Check\r\nConnection: close\r\n\r\n' "$3"; sleep 5; } |
+    docker exec -i "$CADDY" nc -w 10 "$1" "$2" 2>/dev/null | head -n 1 | tr -d '\r' | sed -n 's|^HTTP/[0-9.]* \([0-9][0-9][0-9]\).*|\1|p'
+}
+
+# Undoes an update that did not make it. The old version never stopped.
+drop_next() {
+  docker rm -f "hc-site-$ID-next" >/dev/null 2>&1 || true
+  # Otherwise the name of the image would belong to a version that never ran.
+  if [ "$1" = build ] && [ -n "$old_image" ]; then docker tag "$old_image" "hc-app-$ID" || true; fi
+  rm -f "$DIR/compose.new.yml" "$DIR/compose.next.yml" "$DIR/version.new" "$CONF.new" "$CONF.final"
+  rm -rf "$DIR/src" "$DIR/build.env"
+  if [ -f "$DIR/files.old" ]; then mv "$DIR/files.old" "$DIR/files.yml"; fi
+  prune_images
+}
+
+wait_ready() { # <port> [container]
+  web=${2:-hc-site-$ID}
   n=0
-  until docker exec "$CADDY" nc -z -w 2 "hc-site-$ID" "$1" >/dev/null 2>&1; do
+  until docker exec "$CADDY" nc -z -w 2 "$web" "$1" >/dev/null 2>&1; do
     n=$((n + 1))
     if [ "$n" -ge 90 ]; then
       echo "the container did not open port $1 in time"
-      shown docker logs --tail 50 "hc-site-$ID" || true
+      shown docker logs --tail 50 "$web" || true
       exit 23
     fi
     sleep 1
@@ -336,7 +626,7 @@ install_docker() {
     # A new server often still runs its first automatic updates, so wait.
     apt="$SUDO env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -q -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold"
     quiet $apt update
-    quiet $apt install -y ca-certificates curl util-linux
+    quiet $apt install -y ca-certificates curl util-linux e2fsprogs
     $SUDO install -m 0755 -d /etc/apt/keyrings
     $SUDO curl -fsSL "https://download.docker.com/linux/$distro/gpg" -o /etc/apt/keyrings/docker.asc
     $SUDO chmod a+r /etc/apt/keyrings/docker.asc
@@ -349,7 +639,7 @@ install_docker() {
       fedora | rhel) distro=$ID ;;
       *) distro=centos ;; # AlmaLinux and Rocky Linux use the CentOS packages.
     esac
-    quiet $SUDO dnf -y install curl util-linux
+    quiet $SUDO dnf -y install curl util-linux e2fsprogs
     $SUDO curl -fsSL "https://download.docker.com/linux/$distro/docker-ce.repo" -o /etc/yum.repos.d/docker-ce.repo
     quiet $SUDO dnf -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   else
@@ -383,7 +673,7 @@ check_ports() {
 
 # Client containers can reach Caddy, so its metrics need a password.
 caddy_metrics() {
-  mkdir -p "$ROOT/monitoring" "$ROOT/caddy/metrics"
+  mkdir -p "$ROOT/monitoring" "$ROOT/caddy/metrics" "$ROOT/caddy/visits"
   [ -s "$ROOT/monitoring/caddy-token" ] || od -An -N24 -tx1 /dev/urandom | tr -d ' \n' >"$ROOT/monitoring/caddy-token"
   # Prometheus runs as another user.
   chmod 644 "$ROOT/monitoring/caddy-token"
@@ -425,8 +715,8 @@ start_monitoring() {
   mon="docker compose --ansi never --progress plain -f $ROOT/monitoring/compose.yml"
   $mon pull --quiet
   $mon up -d --remove-orphans 2>&1
-  # Prometheus only reads its configuration at the start.
-  $mon restart prometheus 2>&1
+  # These only read their configuration at the start.
+  $mon restart prometheus visits 2>&1
   n=0
   until docker exec heycloud-prometheus wget -q -O /dev/null http://127.0.0.1:19090/-/ready 2>/dev/null; do
     n=$((n + 1))
@@ -454,6 +744,9 @@ case $CMD in
       # Older servers may have Docker without its plugins.
       start_docker </dev/null || { (install_docker) </dev/null && start_docker </dev/null; }
     fi
+    # For the files of applications, see mount_files.
+    [ -e /dev/loop-control ] || $SUDO modprobe loop </dev/null || exit 34
+    installed mkfs.ext4 || exit 34
     $SUDO mkdir -p "$ROOT"
     if [ -n "$SUDO" ]; then
       $SUDO chown "$(id -u):$(id -g)" "$ROOT"
@@ -469,6 +762,7 @@ case $CMD in
     reload_caddy </dev/null
     ;;
   monitoring) start_monitoring </dev/null ;;
+  visits) docker exec heycloud-visits cat /state/report.json </dev/null ;;
   probe)
     echo "cpu=$(nproc)"
     awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{printf "ram_total=%d\nram_used=%d\n", t/1024, (t-a)/1024}' /proc/meminfo
@@ -478,12 +772,43 @@ case $CMD in
     fi
     if [ "$(docker inspect -f '{{.State.Running}}' "$CADDY" 2>/dev/null)" = true ]; then echo "caddy=1"; fi
     ;;
+  guard) # looks for miners and blocks mining pools, see guard.sh
+    (
+      PATH=$PATH:/usr/sbin:/sbin
+      SUDO=
+      [ "$(id -u)" = 0 ] || SUDO="sudo -n"
+      cd "$ROOT/guard"
+      exec 9>.lock
+      flock -w 60 9
+      if ! installed nft; then
+        if installed apt-get; then
+          apt="$SUDO env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -q -o DPkg::Lock::Timeout=60"
+          { quiet $apt update && quiet $apt install -y nftables; } || true
+        else
+          quiet $SUDO dnf -y install nftables || true
+        fi
+      fi
+      docker ps --no-trunc --filter name=^hc-site- --format '{{.ID}} {{.Names}}' >containers
+      $SUDO sh ./guard.sh
+    ) </dev/null
+    ;;
   unpack) # <id>, reads the project as a .tar.gz from stdin
     rm -rf "$DIR/src"
     mkdir -p "$DIR/src"
     tar -xzf - -C "$DIR/src" --no-same-owner
     ;;
-  provision) # <id> <subnet> <port> <image|files|build> <git url or empty>
+  photos) # <id>, lists the photos of a page with their sizes
+    [ ! -d "$DIR/public/photos" ] || find "$DIR/public/photos" -type f -printf '%f %s\n'
+    ;;
+  photos-add) # <id>, reads new ones as a .tar from stdin
+    (umask 022 && mkdir -p "$DIR/public/photos")
+    tar -xf - -C "$DIR/public/photos" --no-same-owner
+    ;;
+  photos-drop) # <id> <name>...
+    shift 2
+    for name in "$@"; do rm -f "$DIR/public/photos/$name"; done
+    ;;
+  provision) # <id> <subnet> <port> <image|files|build> <git url or empty> [<mb for files> <folder>...]
     ensure_caddy
     ensure_network "$3"
     case $5 in
@@ -495,38 +820,144 @@ case $CMD in
         fi
         compose pull --quiet web
         ;;
-      build)
-        # Uploaded projects were put there by "unpack".
-        [ -z "$6" ] || clone "$6" src
-        [ -f "$DIR/src/Dockerfile" ] && [ ! -L "$DIR/src/Dockerfile" ] || exit 20
-        # The running version stays up until the new image is ready.
-        build_image
-        ;;
-      *) shown compose pull --quiet web || exit 24 ;;
+      # The running version stays up until the new image is ready.
+      *) fetch_app "$5" "$6" ;;
     esac
+    port=$4 source=$5
+    shift 6
+    if [ "$#" -gt 0 ]; then keep_files "$@" </dev/null; fi
     if has_db; then start_db; fi
     compose up -d --no-deps --force-recreate --remove-orphans web
-    wait_ready "$4"
+    wait_ready "$port"
     activate_config
-    if [ "$5" = build ]; then
-      docker image prune -f --filter "label=hc-site=$ID" >/dev/null 2>&1 || true
-    fi
+    keep_version
+    if [ "$source" = build ]; then prune_images; fi
     ;;
+  update) # <id> <port> <image|build> <git url or empty> <host> [<mb for files> <folder>...], reads compose.new.yml
+    # Runs the new version next to the old one, and only switches once it works.
+    # A run whose connection broke may still be busy.
+    exec 8>"$DIR/.update.lock"
+    flock 8
+    site=hc-site-$ID
+    # A run that stopped halfway through the switch had already removed the old one.
+    if ! docker inspect "$site" >/dev/null 2>&1; then docker rename "$site-next" "$site" 2>/dev/null || true; fi
+    old=$(docker inspect -f '{{.Id}}' "$site" 2>/dev/null || true)
+    old_image=$(docker inspect -f '{{.Image}}' "$site" 2>/dev/null || true)
+    for c in $(web_containers); do [ "$c" = "$old" ] || docker rm -f "$c" >/dev/null; done
+
+    rm -f "$DIR/files.old"
+    trap 'drop_next "$4"' EXIT
+    # A subshell, because build_image has an EXIT trap of its own.
+    FILE=$DIR/compose.new.yml
+    (fetch_app "$4" "$5")
+    # Both versions use the same folders for a moment. The new one may keep others.
+    cp -p "$DIR/files.yml" "$DIR/files.old" 2>/dev/null || rm -f "$DIR/files.old"
+    if [ "$#" -gt 6 ]; then (shift 6 && keep_files "$@") </dev/null; fi
+    # Two containers of one service cannot share a fixed name. Compose makes the
+    # second one, so that it also treats it as its own later.
+    (umask 077 && sed "/container_name: $site\$/d" "$DIR/compose.new.yml" >"$DIR/compose.next.yml")
+    count=1
+    [ -z "$old" ] || count=2
+    FILE=$DIR/compose.next.yml
+    compose up -d --no-deps --no-recreate --scale "web=$count" web
+    new=
+    for c in $(web_containers); do [ "$c" = "$old" ] || new=$c; done
+    docker rename "$new" "$site-next"
+    echo "@step check"
+    wait_ready "$3" "$site-next"
+    status=$(http_status "$site-next" "$3" "$6")
+    case $status in
+      '' | 5*)
+        # Fine only if the old version is no better.
+        before=$(http_status "$site" "$3" "$6")
+        case $before in
+          '' | 5*) ;;
+          *)
+            echo "the new version answers \"$status\", the old one $before"
+            shown docker logs --tail 50 "$new" || true
+            exit 29
+            ;;
+        esac
+        ;;
+    esac
+    # http_status took five seconds, enough for a crash right after the start.
+    if [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "$new")" != "true 0" ]; then
+      shown docker logs --tail 50 "$new" || true
+      exit 27
+    fi
+
+    echo "@step switch"
+    # By address, because the name changes in a moment.
+    ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"hc-net-$ID\").IPAddress}}" "$new")
+    cp "$CONF.new" "$CONF.final"
+    sed "s/reverse_proxy $site:/reverse_proxy $ip:/" "$CONF.final" >"$CONF.new"
+    activate_config
+    # From here on visitors use the new version, so nothing is undone any more.
+    trap - EXIT
+    FILE=$DIR/compose.yml
+    mv "$DIR/compose.new.yml" "$FILE"
+    rm -f "$DIR/compose.next.yml" "$DIR/files.old"
+    keep_version
+    if [ -n "$old" ]; then
+      # Requests that the old version is still answering get time to finish.
+      sleep 5
+      docker stop -t 30 "$old" >/dev/null
+      docker rm -f "$old" >/dev/null
+    fi
+    docker rename "$new" "$site"
+    mv "$CONF.final" "$CONF.new"
+    activate_config
+    if [ "$4" = build ]; then prune_images; fi
+    ;;
+  update-check) # <id> <image|build> <image or git url>
+    if [ "$3" = build ]; then
+      latest=$(docker run --rm -e GIT_TERMINAL_PROMPT=0 alpine/git ls-remote -- "$4" HEAD | cut -f 1) || exit 21
+      [ -n "$latest" ] || exit 21
+    else
+      latest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$4") || exit 24
+    fi
+    current=$(head -n 1 "$DIR/version" 2>/dev/null || true)
+    # An image can be known under several digests.
+    if grep -qxF "$latest" "$DIR/version" 2>/dev/null; then current=$latest; fi
+    echo "current=$current"
+    echo "latest=$latest"
+    ;;
+  db-provision) # <id> <subnet>, for a database without a backend
+    ensure_network "$3"
+    start_db
+    compose pull --quiet gate || true
+    compose up -d --no-deps gate
+    wait_gate
+    gate_reload
+    ;;
+  db-access) gate_reload ;; # <id>, after a new list of addresses was uploaded
   restart) # <id> <port>
     if has_db; then
       compose restart db
       start_db
     fi
+    if ! has_web; then
+      compose restart --no-deps gate
+      wait_gate
+      exit 0
+    fi
+    mount_files "$ID"
     compose restart --no-deps web
     wait_ready "$3"
     ;;
   configure) activate_config ;; # <id>
   suspend)
-    activate_config
+    if has_web; then activate_config; fi
     compose stop
     ;;
   unsuspend) # <id> <port>
     if has_db; then start_db; fi
+    if ! has_web; then
+      compose start gate
+      wait_gate
+      exit 0
+    fi
+    mount_files "$ID"
     compose start web
     wait_ready "$3"
     activate_config
@@ -535,24 +966,28 @@ case $CMD in
     rm -f "$CONF" "$CONF.new"
     reload_caddy || true
     [ -f "$DIR/compose.yml" ] && compose down --volumes
+    if mountpoint -q "$ROOT/files/$ID"; then as_root umount "$ROOT/files/$ID"; fi
+    rm -f "$ROOT/files/$ID.img" "$ROOT/files/$ID.img.new"
+    # Only the empty folder it was mounted on.
+    [ ! -d "$ROOT/files/$ID" ] || rmdir "$ROOT/files/$ID"
     docker network disconnect "hc-net-$ID" "$CADDY" 2>/dev/null || true
     docker network rm "hc-net-$ID" >/dev/null 2>&1 || true
     docker image rm -f "hc-app-$ID" >/dev/null 2>&1 || true
     rm -rf "$DIR"
     ;;
   db-start) # <id> <subnet>
-    ensure_caddy
+    if has_web; then ensure_caddy; fi
     ensure_network "$3"
     start_db
     ;;
   db-export) # <id>, writes the dump to stdout
     start_db >&2
     # No writes may happen after the copy starts.
-    compose stop web >&2
+    compose stop "$(front)" >&2
     db_dump
     ;;
   db-import) # <id>, reads the dump from stdin
-    compose stop web </dev/null >&2 || true
+    compose stop "$(front)" </dev/null >&2 || true
     db_load
     ;;
   db-backup) # <id>, writes a gzipped dump to stdout while the site keeps running
@@ -560,11 +995,31 @@ case $CMD in
     ;;
   db-restore) # <id>, reads a gzipped dump from stdin
     # A backend that was never installed here has no container to stop.
-    compose stop web </dev/null >&2 || true
+    compose stop "$(front)" </dev/null >&2 || true
     db_load
     ;;
   web-start) # <id>
-    compose start web
+    compose start "$(front)"
+    ;;
+  files-check) # <id>...
+    shift
+    for i in "$@"; do
+      (files_check "$i") || echo "files of $i could not be measured"
+    done
+    ;;
+  files-limit) ensure_files "$3" ;; # <id> <mb>
+  files-state) # <id>, prints a value that changes with the files
+    mount_files "$ID"
+    as_root find "$ROOT/files/$ID" -mindepth 1 \( -path "$ROOT/files/$ID/lost+found" -o -path "$ROOT/files/$ID/hc+reserved" \) -prune -o -printf '%P\0%y %s %T@ %U %G %m %l\0' | sort -z | sha256sum
+    ;;
+  files-export) # <id>, writes the files to stdout and stops the site first
+    compose stop web >&2
+    files_dump
+    ;;
+  files-backup) files_dump ;; # <id>, the same while the site keeps running
+  files-import) # <id> <mb>, replaces the files with those from stdin
+    if [ -f "$DIR/compose.yml" ]; then compose stop web </dev/null >&2 || true; fi
+    files_load "$3"
     ;;
   db-check) # <id>:<limit mb> ...
     shift

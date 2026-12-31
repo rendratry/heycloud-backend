@@ -1,0 +1,42 @@
+# The only way into this database from outside. The database itself has no
+# published port, so an address that is refused here never reaches it.
+worker_processes 1;
+pid /tmp/nginx.pid;
+error_log /dev/stderr error;
+# A new list of addresses also ends the connections made under the old one.
+worker_shutdown_timeout 5s;
+
+events {
+	worker_connections 1024;
+}
+
+stream {
+	# The name is looked up again after the database container was replaced.
+	resolver 127.0.0.11 valid=5s ipv6=off;
+	# The server takes 60 connections. One address alone must not use them up.
+	limit_conn_zone $binary_remote_addr zone=address:1m;
+	limit_conn address 50;
+{{- if .Open}}
+	allow all;
+{{- else}}
+{{- range .Networks}}
+	allow {{.}};
+{{- end}}
+	deny all;
+{{- end}}
+
+	server {
+		listen 7000{{if .TerminateTLS}} ssl{{end}} so_keepalive=on;
+{{- if .TerminateTLS}}
+		# Valkey itself listens without encryption, on the private network only.
+		ssl_certificate /tls/server.crt;
+		ssl_certificate_key /tls/server.key;
+		ssl_protocols TLSv1.2 TLSv1.3;
+{{- end}}
+		set $database {{.Host}}:{{.Port}};
+		proxy_pass $database;
+		proxy_connect_timeout 5s;
+		proxy_timeout 8h;
+		proxy_socket_keepalive on;
+	}
+}

@@ -12,7 +12,12 @@ import (
 // DeploymentRow adds the joined columns that lists and detail views show.
 type DeploymentRow struct {
 	domain.Deployment
-	PackageName  string  `db:"package_name"`
+	PackageName   string `db:"package_name"`
+	PackageNameEN string `db:"package_name_en"`
+	// Features are the limits of the package.
+	Features domain.PackageFeatures `db:"features"`
+	// PhotoBytes is the size of the photos on a landing page.
+	PhotoBytes   int64   `db:"photo_bytes"`
 	TemplateName *string `db:"template_name"`
 	UserName     string  `db:"user_name"`
 	UserEmail    string  `db:"user_email"`
@@ -20,8 +25,9 @@ type DeploymentRow struct {
 	NodeIP       *string `db:"node_ip"`
 }
 
-const deploymentRows = `SELECT d.*, p.name AS package_name, t.name AS template_name, u.name AS user_name, u.email AS user_email,
-	n.name AS node_name, n.ip_address AS node_ip
+const deploymentRows = `SELECT d.*, p.name AS package_name, p.name_en AS package_name_en, p.features, t.name AS template_name, u.name AS user_name, u.email AS user_email,
+	n.name AS node_name, n.ip_address AS node_ip,
+	(SELECT CAST(COALESCE(SUM(f.size_bytes), 0) AS SIGNED) FROM site_photos f WHERE f.deployment_id = d.id) AS photo_bytes
 	FROM deployments d
 	JOIN packages p ON p.id = d.package_id
 	JOIN users u ON u.id = d.user_id
@@ -95,10 +101,15 @@ func (s *Store) DeploymentsByInvoice(ctx context.Context, invoiceID int64) (out 
 	return out, s.list(ctx, &out, `SELECT * FROM deployments WHERE invoice_id = ? ORDER BY id FOR UPDATE`, invoiceID)
 }
 
+// DeploymentsOfOrder is DeploymentsByInvoice without the lock.
+func (s *Store) DeploymentsOfOrder(ctx context.Context, invoiceID int64) (out []domain.Deployment, err error) {
+	return out, s.list(ctx, &out, `SELECT * FROM deployments WHERE invoice_id = ? ORDER BY id`, invoiceID)
+}
+
 // SaveApp stores where a client's application comes from and its settings.
 func (s *Store) SaveApp(ctx context.Context, d domain.Deployment) error {
-	_, err := s.exec(ctx, `UPDATE deployments SET template_type = ?, repo_or_image = ?, upload_id = ?, container_port = ?, encrypted_env = ?, updated_at = ?
-		WHERE id = ?`, d.TemplateType, d.RepoOrImage, d.UploadID, d.ContainerPort, d.EncryptedEnv, Now(), d.ID)
+	_, err := s.exec(ctx, `UPDATE deployments SET template_type = ?, repo_or_image = ?, upload_id = ?, container_port = ?, encrypted_env = ?, storage_folders = ?, updated_at = ?
+		WHERE id = ?`, d.TemplateType, d.RepoOrImage, d.UploadID, d.ContainerPort, d.EncryptedEnv, d.StorageFolders, Now(), d.ID)
 	return err
 }
 
@@ -204,7 +215,8 @@ func (s *Store) SaveContent(ctx context.Context, id int64, c domain.Content) err
 
 func (s *Store) MarkDeployed(ctx context.Context, id int64, ssl string) error {
 	now := Now()
-	_, err := s.exec(ctx, `UPDATE deployments SET status = 'active', ssl_status = ?, deployed_at = ?, updated_at = ?
+	_, err := s.exec(ctx, `UPDATE deployments SET status = 'active', ssl_status = ?, deployed_at = ?, updated_at = ?,
+		update_error = NULL, update_state = IF(update_state = 'failed', 'none', update_state)
 		WHERE id = ? AND status = 'provisioning'`, ssl, now, now, id)
 	return err
 }
@@ -225,9 +237,14 @@ func (s *Store) QueuedDeployments(ctx context.Context) (ids []int64, err error) 
 	return ids, s.list(ctx, &ids, `SELECT id FROM deployments WHERE status = 'queued' ORDER BY updated_at LIMIT 100`)
 }
 
-// RequeueInterrupted recovers work a previous process did not finish.
+// RequeueInterrupted recovers work a previous process did not finish, also an
+// upgrade that was paid but not deployed.
 func (s *Store) RequeueInterrupted(ctx context.Context) (int64, error) {
-	return s.exec(ctx, `UPDATE deployments SET status = 'queued', updated_at = ? WHERE status = 'provisioning'`, Now())
+	if _, err := s.exec(ctx, `UPDATE deployments SET update_state = 'queued' WHERE update_state = 'running'`); err != nil {
+		return 0, err
+	}
+	return s.exec(ctx, `UPDATE deployments SET status = 'queued', updated_at = ?
+		WHERE status = 'provisioning' OR status = 'active' AND resized_from IS NOT NULL`, Now())
 }
 
 func (s *Store) AwaitingSSL(ctx context.Context) ([]DeploymentRow, error) {

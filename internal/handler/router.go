@@ -25,15 +25,19 @@ type API struct {
 	// Google is nil when Google sign-in is not configured.
 	Google      *service.Google
 	Passwords   *service.Passwords
+	TwoStep     *service.TwoStep
+	Accounts    *service.Accounts
 	Nodes       *service.Nodes
 	Deployments *service.Deployments
 	Uploads     *service.Uploads
+	Photos      *service.Photos
 	Billing     *service.Billing
 	Templates   *service.Templates
 	Vouchers    *service.Vouchers
 	Admins      *service.Admins
 	Monitoring  *service.Monitoring
 	Alerts      *service.Alerts
+	Mining      *service.Mining
 	Analytics   *service.Analytics
 	Tickets     *service.Tickets
 	Registrar   registrar.Registrar
@@ -83,6 +87,9 @@ func (a *API) Routes() (http.Handler, error) {
 	r.Route("/api/v1", func(r chi.Router) {
 		get(r, "/packages", a.listPackages)
 		get(r, "/backup-policy", a.backupPolicy)
+		get(r, "/avatars/{key}", a.getAvatar)
+		get(r, "/photos/{name}", a.getPhoto)
+		get(r, "/addons", a.listAddons)
 		get(r, "/templates", a.listTemplates)
 		get(r, "/templates/{id}/preview", a.previewTemplate)
 		r.Group(func(r chi.Router) {
@@ -96,6 +103,23 @@ func (a *API) Routes() (http.Handler, error) {
 			post(r, "/auth/login", a.login)
 			post(r, "/auth/password/forgot", a.forgotPassword)
 			post(r, "/auth/password/reset", a.resetPassword)
+			post(r, "/auth/email/confirm", a.confirmEmail)
+		})
+		r.Group(func(r chi.Router) {
+			// TwoStep limits the wrong codes of an account by itself.
+			r.Use(limit(20, time.Minute))
+			post(r, "/auth/two-step/verify", a.twoStepVerify)
+			get(r, "/auth/two-step/setup", a.twoStepSetup)
+			post(r, "/auth/two-step/enable", a.twoStepEnable)
+			post(r, "/auth/two-step/unlock", a.twoStepUnlock)
+			r.Group(func(r chi.Router) {
+				r.Use(a.requireUser)
+				get(r, "/auth/two-step", a.twoStepStatus)
+				post(r, "/auth/two-step/recovery-codes", a.twoStepRenewCodes)
+				post(r, "/auth/two-step/replace", a.twoStepReplace)
+				post(r, "/auth/two-step/start", a.twoStepStart)
+				post(r, "/auth/two-step/disable", a.twoStepDisable)
+			})
 		})
 		post(r, "/auth/logout", a.logout)
 		get(r, "/auth/providers", a.authProviders)
@@ -111,6 +135,35 @@ func (a *API) Routes() (http.Handler, error) {
 		r.Group(func(r chi.Router) {
 			r.Use(a.requireUser)
 			get(r, "/auth/me", a.me)
+			r.Method(http.MethodPut, "/auth/me/language", endpoint(a.setLanguage))
+			r.Route("/account", func(r chi.Router) {
+				r.Use(requireClient)
+				get(r, "/", a.getAccount)
+				r.Method(http.MethodDelete, "/avatar", endpoint(a.deleteAvatar))
+				r.Method(http.MethodPut, "/billing", accountChange(a, func(r *http.Request, u domain.User, in service.BillingInput) error {
+					return a.Accounts.SaveBilling(r.Context(), u.ID, in)
+				}))
+				r.Method(http.MethodPut, "/emails", accountChange(a, func(r *http.Request, u domain.User, in service.EmailChoicesInput) error {
+					return a.Accounts.SaveEmailChoices(r.Context(), u.ID, in)
+				}))
+				r.Group(func(r chi.Router) {
+					// These check the password, or cost much work.
+					r.Use(limit(10, time.Minute))
+					r.Method(http.MethodPut, "/profile", accountChange(a, func(r *http.Request, u domain.User, in service.ProfileInput) error {
+						return a.Accounts.SaveProfile(r.Context(), u, in)
+					}))
+					r.Method(http.MethodPut, "/avatar", endpoint(a.saveAvatar))
+					r.Method(http.MethodPut, "/password", endpoint(a.changePassword))
+					post(r, "/email", a.requestEmail)
+					post(r, "/sessions/end-others", a.endOtherSessions)
+					post(r, "/google", a.connectGoogle)
+					post(r, "/google/disconnect", accountChange(a, func(r *http.Request, u domain.User, in service.PasswordInput) error {
+						return a.Accounts.DisconnectGoogle(r.Context(), u, in)
+					}))
+					get(r, "/export", a.exportAccount)
+					post(r, "/delete", a.deleteAccount)
+				})
+			})
 			// One budget for everything that accepts a voucher code, so that
 			// codes cannot be guessed.
 			r.Group(func(r chi.Router) {
@@ -125,16 +178,39 @@ func (a *API) Routes() (http.Handler, error) {
 			get(r, "/deployments/{id}", a.getDeployment)
 			r.Method(http.MethodPatch, "/deployments/{id}", endpoint(a.updateDeployment))
 			get(r, "/deployments/{id}/logs", a.deploymentLogs)
+			get(r, "/deployments/{id}/visits", a.deploymentVisits)
+			// These read from the node.
+			r.With(limit(60, time.Minute)).Method(http.MethodGet, "/deployments/{id}/usage", endpoint(a.deploymentUsage))
 			get(r, "/deployments/{id}/content", a.getContent)
 			r.Method(http.MethodPut, "/deployments/{id}/content", endpoint(a.updateContent))
+			r.With(limit(60, time.Minute)).Method(http.MethodPost, "/deployments/{id}/photos", endpoint(a.savePhoto))
+			get(r, "/deployments/{id}/storage", a.getStorage)
 			get(r, "/deployments/{id}/app", a.getApp)
 			r.Method(http.MethodPut, "/deployments/{id}/app", endpoint(a.updateApp))
 			post(r, "/deployments/{id}/redeploy", a.redeploy)
+			// Asks the Docker registry or Git server, through the node.
+			r.With(limit(20, time.Minute)).Method(http.MethodGet, "/deployments/{id}/update", endpoint(a.checkUpdate))
+			post(r, "/deployments/{id}/update", a.updateToLatest)
 			get(r, "/deployments/{id}/database", a.getDatabase)
+			r.With(limit(30, time.Minute)).Method(http.MethodPut, "/deployments/{id}/database/access", endpoint(a.setDatabaseAccess))
 			post(r, "/deployments/{id}/renewal", a.renew(a.ownDeployment, false))
 			post(r, "/deployments/{id}/database/renewal", a.renew(a.ownDeployment, true))
+			get(r, "/deployments/{id}/upgrade", a.upgrades(false))
+			get(r, "/deployments/{id}/database/upgrade", a.upgrades(true))
+			r.Group(func(r chi.Router) {
+				// Each of these can create an invoice and an email.
+				r.Use(limit(20, time.Minute))
+				post(r, "/deployments/{id}/upgrade", a.upgrade(false))
+				post(r, "/deployments/{id}/database/upgrade", a.upgrade(true))
+				post(r, "/deployments/{id}/storage", a.addStorage)
+				r.Method(http.MethodPut, "/deployments/{id}/storage/renewal", endpoint(a.keepStorage))
+				post(r, "/deployments/{id}/backups/addon", a.buyBackups)
+				r.Method(http.MethodPut, "/deployments/{id}/backups/addon/renewal", endpoint(a.keepBackups))
+			})
 			get(r, "/deployments/{id}/backups", a.listBackups)
-			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/deployments/{id}/restore", endpoint(a.restoreDatabase))
+			get(r, "/deployments/{id}/backups/addon", a.backupPlan)
+			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/deployments/{id}/restore", endpoint(a.restoreBackup))
+			r.With(limit(10, time.Minute)).Method(http.MethodGet, "/deployments/{id}/backups/{backup}/download", endpoint(a.downloadBackup))
 			r.Group(func(r chi.Router) {
 				// These cause DNS lookups.
 				r.Use(limit(30, time.Minute))
@@ -170,6 +246,7 @@ func (a *API) Routes() (http.Handler, error) {
 				monitoring := feature(domain.FeatureMonitoring)
 				deployments := feature(domain.FeatureDeployments)
 				backups := feature(domain.FeatureBackups)
+				security := feature(domain.FeatureSecurity)
 				orders := feature(domain.FeatureOrders)
 				customers := feature(domain.FeatureCustomers)
 				packages := feature(domain.FeaturePackages)
@@ -181,12 +258,14 @@ func (a *API) Routes() (http.Handler, error) {
 				post(r, "/admins", a.adminCreateAdmin)
 				r.Method(http.MethodPut, "/admins/{id}", endpoint(a.adminUpdateAdmin))
 				r.Method(http.MethodDelete, "/admins/{id}", endpoint(a.adminDeleteAdmin))
+				r.Method(http.MethodDelete, "/admins/{id}/two-step", endpoint(a.adminResetTwoStep))
 
 				get(overview, "/overview", a.adminOverview)
 				get(overview, "/analytics", a.adminAnalytics)
 
 				get(customers, "/customers", a.adminListCustomers)
 				get(customers, "/customers/{id}", a.adminGetCustomer)
+				post(customers, "/customers/{id}/two-step-unlock", a.adminSendTwoStepUnlock)
 
 				get(admin.With(allow(domain.FeatureNodes, domain.FeatureMonitoring, domain.FeatureDeployments, domain.FeatureBackups)), "/nodes", a.adminListNodes)
 				post(nodes, "/nodes", a.adminCreateNode)
@@ -215,16 +294,26 @@ func (a *API) Routes() (http.Handler, error) {
 					post(deployments, "/deployments/{id}/"+action, a.adminAction(action))
 				}
 
-				get(backups, "/backups", a.adminListDatabases)
+				get(backups, "/backups", a.adminListProtected)
 				get(backups, "/backups/summary", a.adminBackupSummary)
 				post(backups, "/backups/check", a.adminCheckStorage)
 				get(backups, "/backups/{id}", a.adminListBackups)
 				post(backups, "/backups/{id}/run", a.adminRunBackup)
-				post(backups, "/backups/{id}/restore", a.adminRestoreDatabase)
+				post(backups, "/backups/{id}/restore", a.adminRestoreBackup)
+
+				get(security, "/security/mining", a.adminMining)
+				get(security, "/security/mining/summary", a.adminMiningSummary)
+				post(security, "/security/mining/{id}/suspend", a.decideMining(a.Mining.Suspend))
+				post(security, "/security/mining/{id}/safe", a.decideMining(a.Mining.MarkSafe))
+				post(security, "/security/mining/{id}/restore", a.decideMining(a.Mining.Restore))
 
 				get(packages, "/packages", a.adminListPackages)
 				post(packages, "/packages", a.adminCreatePackage)
 				packages.Method(http.MethodPut, "/packages/{id}", endpoint(a.adminUpdatePackage))
+
+				get(packages, "/addons", a.adminListAddons)
+				post(packages, "/addons", a.adminCreateAddon)
+				packages.Method(http.MethodPut, "/addons/{id}", endpoint(a.adminUpdateAddon))
 
 				get(templates, "/templates", a.adminListTemplates)
 				post(templates, "/templates", a.adminCreateTemplate)
