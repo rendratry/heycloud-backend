@@ -388,6 +388,15 @@ case $CMD in
     compose stop web >&2 || true
     { echo "DROP DATABASE IF EXISTS app; CREATE DATABASE app; USE app;"; cat; } | db_sql "$ID"
     ;;
+  db-backup) # <id>, writes a gzipped dump to stdout while the site keeps running
+    # bash, because a failed dump must not look like a short one.
+    docker exec "hc-db-$ID" bash -c 'set -o pipefail; MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysqldump -uroot --single-transaction --routines --events --triggers --set-gtid-purged=OFF --max-allowed-packet=1G app | gzip'
+    ;;
+  db-restore) # <id>, reads a gzipped dump from stdin
+    # A backend that was never installed here has no container to stop.
+    compose stop web </dev/null >&2 || true
+    docker exec -i "hc-db-$ID" bash -c 'set -o pipefail; { echo "DROP DATABASE IF EXISTS app; CREATE DATABASE app; USE app;"; gunzip; } | MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -uroot --max-allowed-packet=1G'
+    ;;
   web-start) # <id>
     compose start web
     ;;

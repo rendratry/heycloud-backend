@@ -104,7 +104,7 @@ func TestConsoleRoutesAreGuarded(t *testing.T) {
 	sari := e.login("sari@heycloud.id", "kata-sandi-sari")
 	// Reads that a second feature needs to show its own page.
 	shared := map[string][]string{
-		"GET /nodes":            {"deployments", "monitoring", "nodes"},
+		"GET /nodes":            {"backups", "deployments", "monitoring", "nodes"},
 		"GET /deployments/{id}": {"deployments", "monitoring"},
 	}
 	superadminOnly := []string{"/admins"}

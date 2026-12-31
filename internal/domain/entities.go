@@ -262,6 +262,8 @@ type ClientDatabase struct {
 	CreatedAt             int64  `db:"created_at"`
 	UpdatedAt             int64  `db:"updated_at"`
 	LiveDeploymentID      *int64 `db:"live_deployment_id"`
+	// Restore is set from the request until the backup is in the database.
+	Restore *Restore `db:"restore_request"`
 }
 
 const (
@@ -302,6 +304,8 @@ const (
 	ActionUnsuspend   = "unsuspend"
 	ActionMigrate     = "migrate"
 	ActionHealthCheck = "health_check"
+	ActionBackup      = "backup"
+	ActionRestore     = "restore"
 
 	LevelInfo  = "info"
 	LevelWarn  = "warn"

@@ -8,7 +8,8 @@ import (
 func setValid(t *testing.T) {
 	for k, v := range map[string]string{"DB_DSN": "x", "JWT_SECRET": strings.Repeat("a", 32), "ENCRYPTION_MASTER_KEY": strings.Repeat("ab", 32),
 		"APP_ENV": "development", "ORCHESTRATOR_MODE": "mock", "IPAYMU_VA": "", "IPAYMU_API_KEY": "", "CLOUDFLARE_API_TOKEN": "", "CLOUDFLARE_ZONE_ID": "", "SUPERADMIN_EMAIL": "", "SUPERADMIN_PASSWORD": "",
-		"GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "GOOGLE_REDIRECT_URL": ""} {
+		"GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "GOOGLE_REDIRECT_URL": "", "BACKUP_S3_ENDPOINT": "", "BACKUP_S3_REGION": "",
+		"BACKUP_S3_BUCKET": "", "BACKUP_S3_ACCESS_KEY_ID": "", "BACKUP_S3_SECRET_ACCESS_KEY": "", "BACKUP_RETENTION_DAYS": ""} {
 		t.Setenv(k, v)
 	}
 }
@@ -70,5 +71,25 @@ func TestLoadCloudflare(t *testing.T) {
 	t.Setenv("ORCHESTRATOR_MODE", "live")
 	if _, err := Load(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLoadBackup(t *testing.T) {
+	setValid(t)
+	t.Setenv("ORCHESTRATOR_MODE", "live")
+	t.Setenv("BACKUP_S3_ENDPOINT", "https://s3.example.com/my-bucket")
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "must be set together") || !strings.Contains(err.Error(), "without the bucket") {
+		t.Errorf("got %v", err)
+	}
+	for k, v := range map[string]string{"ENDPOINT": "https://s3.example.com", "BUCKET": "b", "ACCESS_KEY_ID": "id", "SECRET_ACCESS_KEY": "secret"} {
+		t.Setenv("BACKUP_S3_"+k, v)
+	}
+	if c, err := Load(); err != nil || c.BackupRetentionDays != 14 {
+		t.Errorf("got %v", err)
+	}
+	t.Setenv("ORCHESTRATOR_MODE", "mock")
+	if _, err := Load(); err == nil {
+		t.Error("simulated databases must not reach real storage")
 	}
 }

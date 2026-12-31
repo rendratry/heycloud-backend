@@ -3,12 +3,16 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/rendratry/heycloud-backend/internal/backup"
 	"github.com/rendratry/heycloud-backend/internal/config"
 	"github.com/rendratry/heycloud-backend/internal/crypto"
 	"github.com/rendratry/heycloud-backend/internal/dns"
@@ -66,6 +70,9 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	monitoring := &service.Monitoring{Store: store, Nodes: nodes, Monitor: executor, SitesDomain: cfg.SitesDomain}
 	deployments := &service.Deployments{Store: store, Nodes: nodes, Executor: executor, DNS: records,
 		SitesDomain: cfg.SitesDomain, Workers: cfg.DeployWorkers, SSLAttempts: 6, SSLWait: 5 * time.Second}
+	if err := addBackups(deployments, cfg); err != nil {
+		return nil, err
+	}
 	if live {
 		// Not the resolver of the C library, which hides the CNAME of a name.
 		deployments.Resolver = &net.Resolver{PreferGo: true}
@@ -83,6 +90,22 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 		Registrar: domains, Mock: mock}
 	routes, err := api.Routes()
 	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Deployments: deployments}, err
+}
+
+func addBackups(d *service.Deployments, cfg *config.Config) (err error) {
+	var storage backup.Storage = backup.Dir(filepath.Join(os.TempDir(), "heycloud-simulated-backups"))
+	if cfg.OrchestratorMode == config.ModeLive {
+		if cfg.Backup.Endpoint == "" {
+			slog.Warn("BACKUP_S3_ENDPOINT is not set: client databases are not backed up")
+			return nil
+		}
+		if storage, err = backup.NewS3(cfg.Backup); err != nil {
+			return fmt.Errorf("backup storage: %w", err)
+		}
+	}
+	d.RetentionDays = cfg.BackupRetentionDays
+	d.Backups, err = backup.NewVault(storage, cfg.EncryptionKey, cfg.Env)
+	return err
 }
 
 // Start runs the background work until ctx is cancelled.
