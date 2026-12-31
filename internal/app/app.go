@@ -33,6 +33,7 @@ type App struct {
 	Monitoring  *service.Monitoring
 	Mail        *service.Mail
 	Deployments *service.Deployments
+	Alerts      *service.Alerts
 	wg          sync.WaitGroup
 }
 
@@ -44,6 +45,10 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	} = orchestrator.MockExecutor{StepDelay: 700 * time.Millisecond}
 	if live {
 		executor = orchestrator.SSHExecutor{ACMEEmail: cfg.ACMEEmail}
+	}
+	var health orchestrator.HealthChecker = orchestrator.AlwaysUp{}
+	if live {
+		health = orchestrator.NetChecker{}
 	}
 	var gateway payment.PaymentGateway
 	var mock *payment.MockGateway
@@ -86,17 +91,19 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	}
 	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, Mail: mailer, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
 
+	alerts := &service.Alerts{Store: store, Checker: health, Mail: mailer, SitesDomain: cfg.SitesDomain, Recipients: cfg.AlertEmails}
+
 	var google *service.Google
 	if cfg.GoogleClientID != "" {
 		google = service.NewGoogle(auth, cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
 	}
 
 	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Passwords: &service.Passwords{Auth: auth, Mail: mailer}, Nodes: nodes, Deployments: deployments, Billing: billing,
-		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring,
+		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring, Alerts: alerts,
 		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store, Mail: mailer},
 		Registrar: domains, Mock: mock}
 	routes, err := api.Routes()
-	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Mail: mailer, Deployments: deployments}, err
+	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Mail: mailer, Deployments: deployments, Alerts: alerts}, err
 }
 
 // NewSender returns nil when no mail service is configured.
@@ -138,6 +145,7 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	a.wg.Go(func() { a.Billing.Run(ctx) })
 	a.wg.Go(func() { a.Monitoring.Run(ctx) })
+	a.wg.Go(func() { a.Alerts.Run(ctx) })
 	a.wg.Go(func() { a.Mail.Run(ctx) })
 	return nil
 }

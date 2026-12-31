@@ -76,3 +76,19 @@ func (a *API) adminSiteSeries(w http.ResponseWriter, r *http.Request) error {
 	}
 	return ok(w, http.StatusOK, series)
 }
+
+func (a *API) adminIncidents(w http.ResponseWriter, r *http.Request) error {
+	report, err := a.Alerts.Report(r.Context())
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, report)
+}
+
+func (a *API) adminTestAlert(w http.ResponseWriter, r *http.Request) error {
+	to, err := a.Alerts.SendTest(r.Context())
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusAccepted, map[string]any{"recipients": to})
+}

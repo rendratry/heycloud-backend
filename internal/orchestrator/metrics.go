@@ -189,8 +189,10 @@ func (p prometheus) series(ctx context.Context, metrics []metric, r Range) (Seri
 
 const (
 	requestCount = "caddy_http_request_duration_seconds_count"
+	// The checks of NetChecker are HEAD requests, not visitors.
+	visitors = `method!="HEAD"`
 	// Caddy answers http:// with a redirect. The visit itself is the next request.
-	noRedirect = `code!="308"`
+	noRedirect = visitors + `,code!="308"`
 	// orZero tells a quiet period from one that was not measured.
 	orZero    = ` or 0 * max(up{job="websites"})`
 	publicNet = `{device!~"lo|docker.*|br-.*|veth.*|ifb.*"}`
@@ -256,8 +258,8 @@ func (SSHExecutor) SitesUsage(ctx context.Context, t Target, sites []SiteRef, r 
 	}
 	query := union([]metric{
 		{"requests", `sum by (host) (increase(` + requestCount + `{` + noRedirect + `}[` + period + `]))`},
-		{"errors", `sum by (host) (increase(` + requestCount + `{code=~"5.."}[` + period + `]))`},
-		{"bytes", `sum by (host) (increase(caddy_http_response_size_bytes_sum[` + period + `]))`},
+		{"errors", `sum by (host) (increase(` + requestCount + `{` + visitors + `,code=~"5.."}[` + period + `]))`},
+		{"bytes", `sum by (host) (increase(caddy_http_response_size_bytes_sum{` + visitors + `}[` + period + `]))`},
 		{"p95", `1000 * histogram_quantile(0.95, sum by (host, le) (increase(caddy_http_request_duration_seconds_bucket{` + noRedirect + `}[` + period + `])))`},
 		// Averages only the time a container existed, unlike a rate over the period.
 		{"cpu", `sum by (name) (avg_over_time(rate(container_cpu_usage_seconds_total` + containers + `[` + r.window() + `])[` + period + `:` + seconds(r.Step) + `]))`},
@@ -314,9 +316,9 @@ func siteMetrics(site SiteRef, window string) []metric {
 	}
 	return []metric{
 		{"requests_ok", perMinute(`code=~"[123]..",` + noRedirect)},
-		{"requests_client_error", perMinute(`code=~"4.."`)},
-		{"requests_server_error", perMinute(`code=~"5.."`)},
-		{"bytes_out_per_second", `sum(rate(caddy_http_response_size_bytes_sum{` + host + `}[` + window + `]))` + orZero},
+		{"requests_client_error", perMinute(`code=~"4..",` + visitors)},
+		{"requests_server_error", perMinute(`code=~"5..",` + visitors)},
+		{"bytes_out_per_second", `sum(rate(caddy_http_response_size_bytes_sum{` + host + `,` + visitors + `}[` + window + `]))` + orZero},
 		{"p95_ms", `1000 * histogram_quantile(0.95, sum by (le) (rate(caddy_http_request_duration_seconds_bucket{` + host + `,` + noRedirect + `}[` + window + `])))`},
 		{"cpu_cores", `sum(rate(container_cpu_usage_seconds_total` + containers + `[` + window + `]))`},
 		{"ram_mb", `sum(container_memory_working_set_bytes` + containers + `) / 1048576`},

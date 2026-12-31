@@ -242,6 +242,21 @@ They listen on `127.0.0.1` only (ports 19090, 19100, 19101 and 19180). The API q
 
 Visits to `http://` addresses are counted once, after the redirect. A site that moves to another node starts with an empty history there.
 
+## Outage alerts
+
+Every minute the API checks each server and each live website from outside, and emails staff when one stops answering and again when it is back. `/admin/monitoring` lists current and past outages, and has a button that sends a test email.
+
+- **Server:** down when neither its SSH port nor port 443 accepts a connection. Its websites are then not reported one by one.
+- **Website or app:** down when `https://` on the node fails, has no valid certificate, or answers with a 5xx status. Every other answer counts as up, also 404.
+- **Three checks in a row** must agree, so an alert comes 2 to 3 minutes after the start, and a restart alerts nobody. Everything that one round finds goes into one email.
+- **Not checked:** servers in maintenance or offline with their websites, and services that are suspended, being deployed, or without a certificate yet. Set a server to maintenance before planned work.
+- When a server fails while the API has no internet access itself (1.1.1.1 and 8.8.8.8 do not answer either), the round is skipped.
+- Checks are `HEAD` requests, which the traffic figures leave out. An application that answers `HEAD` with an error is asked again with `GET`.
+
+`ALERT_EMAILS` names the recipients. While it is empty, every superadmin gets the emails. Without a mail service the outages are only listed in the console. With `ORCHESTRATOR_MODE=mock` everything counts as up.
+
+The API cannot report its own outage. Let an external uptime service watch `/healthz` as well.
+
 ## Automatic DNS
 
 With `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` set, the API manages one record per free subdomain:
@@ -314,7 +329,8 @@ Keep in mind:
 - **No image uploads.** Photos in page templates are links to images hosted elsewhere.
 - **Backups cover client databases only**, not the API's own MySQL (see *Database backups*).
 - **No activity log** of what each admin changed.
-- **No alerts.** Monitoring shows problems in the console but sends no messages.
+- **No alerts about load.** A full disk or busy server is shown in the console, but only outages send emails.
+- **Outage checks skip DNS.** They ask the node directly, so a wrong DNS record goes unnoticed.
 - **Disk use per site is not measured**, only per server.
 
 ## Tests
@@ -338,7 +354,7 @@ internal/app            wiring, full-flow tests
 internal/config         environment
 internal/domain         entities, errors
 internal/repository     MySQL queries
-internal/service        auth, orders, billing, routing, node setup, monitoring, deployment workers
+internal/service        auth, orders, billing, routing, node setup, monitoring, outage alerts, deployment workers
 internal/handler        HTTP handlers and middleware
 internal/sitepage       page templates: checks, rendering, built-ins
 internal/orchestrator   SSHExecutor, MockExecutor

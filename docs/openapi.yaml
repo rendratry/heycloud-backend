@@ -2326,6 +2326,58 @@ paths:
           $ref: '#/components/responses/Error'
         '502':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/monitoring/incidents:
+    get:
+      x-features:
+      - monitoring
+      tags:
+      - Admin monitoring
+      summary: Servers and websites that are down, and the latest 50 outages that ended
+      operationId: getAdminMonitoringIncidents
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/IncidentReport'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/monitoring/alerts/test:
+    post:
+      x-features:
+      - monitoring
+      tags:
+      - Admin monitoring
+      summary: Send a test email to everyone who gets outage alerts
+      description: 'Errors: email_unavailable (503).'
+      operationId: postAdminMonitoringAlertsTest
+      responses:
+        '202':
+          description: The email is queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      recipients:
+                        type: array
+                        items:
+                          type: string
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/monitoring/sites:
     get:
       x-features:
@@ -4208,6 +4260,59 @@ components:
         ram_limit_mb:
           type: number
           description: 0 while the service is stopped.
+    Incident:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        vps_node_id:
+          type: integer
+          format: int64
+        node_name:
+          type: string
+        deployment_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: "null when the whole server was down."
+        site_name:
+          type:
+          - string
+          - 'null'
+        reason:
+          type: string
+          description: Indonesian, for staff.
+        started_at:
+          type: integer
+          format: int64
+        ended_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        is_recovered:
+          type: boolean
+          description: false when it ended because it was no longer watched, for example after a suspension.
+    IncidentReport:
+      type: object
+      properties:
+        open:
+          type: array
+          items:
+            $ref: '#/components/schemas/Incident'
+        ended:
+          type: array
+          items:
+            $ref: '#/components/schemas/Incident'
+        recipients:
+          type: array
+          items:
+            type: string
+        email_ready:
+          type: boolean
+          description: false when no mail service is configured, so nobody gets an email.
     SiteLoads:
       type: object
       properties:

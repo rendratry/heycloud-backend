@@ -32,6 +32,7 @@ type API struct {
 	Vouchers    *service.Vouchers
 	Admins      *service.Admins
 	Monitoring  *service.Monitoring
+	Alerts      *service.Alerts
 	Analytics   *service.Analytics
 	Tickets     *service.Tickets
 	Registrar   registrar.Registrar
@@ -197,6 +198,8 @@ func (a *API) Routes() (http.Handler, error) {
 				get(monitoring, "/monitoring/nodes/{id}", a.adminNodeSeries)
 				get(monitoring, "/monitoring/sites", a.adminSiteUsage)
 				get(monitoring, "/monitoring/sites/{id}", a.adminSiteSeries)
+				get(monitoring, "/monitoring/incidents", a.adminIncidents)
+				post(monitoring, "/monitoring/alerts/test", a.adminTestAlert)
 
 				get(deployments, "/deployments", a.adminListDeployments)
 				get(admin.With(allow(domain.FeatureDeployments, domain.FeatureMonitoring)), "/deployments/{id}", a.adminGetDeployment)
