@@ -707,6 +707,56 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
       security: []
+  /api/v1/photos/{name}:
+    get:
+      tags:
+      - Public
+      summary: A photo on a landing page
+      operationId: getApiV1PhotosName
+      description: >-
+        Values of image fields such as /photos/abc.jpg are paths below /api/v1. The published page serves its own copies. Needs no session, because the names cannot be guessed.
+      parameters:
+      - name: name
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '404':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/addons:
+    get:
+      tags:
+      - Public
+      summary: What can be bought on top of a package
+      operationId: getApiV1Addons
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Addon'
+                required:
+                - data
+      security: []
   /api/v1/account:
     get:
       tags:
@@ -2252,6 +2302,180 @@ paths:
                 properties:
                   data:
                     $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/photos:
+    post:
+      tags:
+      - Client
+      summary: Upload a photo for a landing page
+      operationId: postApiV1DeploymentsByidPhotos
+      description: >-
+        Takes the image as the body, at most 15 MB, and stores a smaller copy. Put the returned value in an image field and save the content. A photo that the page does not show is deleted after a day. Errors: invalid_photo, photo_too_large, upload_interrupted, no_content, invalid_state, storage_full, photos_after_payment.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          image/*:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      value:
+                        type: string
+                    required:
+                    - value
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/storage:
+    get:
+      tags:
+      - Client
+      summary: The storage of a service and what can be added
+      operationId: getApiV1DeploymentsByidStorage
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/StoragePlan'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Get or create the invoice for extra storage
+      operationId: postApiV1DeploymentsByidStorage
+      description: >-
+        Charges the price for the rest of the term, and the whole price with every renewal. The storage grows once the invoice is paid, without a restart. Errors: invalid_state, renewal_first, upgrade_unavailable, storage_unused, storage_ending, addon_unavailable, storage_no_room.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                addon_id:
+                  type: integer
+                  format: int64
+              required:
+              - addon_id
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/storage/renewal:
+    put:
+      tags:
+      - Client
+      summary: Keep the extra storage, or stop it at the end of the term
+      operationId: putApiV1DeploymentsByidStorageRenewal
+      description: >-
+        Replaces a renewal invoice that is still open. Errors: no_extra_storage.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                renew:
+                  type: boolean
+              required:
+              - renew
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/StoragePlan'
                 required:
                 - data
         '401':
@@ -4630,6 +4854,106 @@ paths:
           $ref: '#/components/responses/Error'
         '422':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/addons:
+    get:
+      x-features:
+      - packages
+      tags:
+      - Admin billing
+      summary: All add-ons, including inactive ones
+      operationId: getApiV1AdminAddons
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Addon'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      x-features:
+      - packages
+      tags:
+      - Admin billing
+      summary: Add an add-on
+      operationId: postApiV1AdminAddons
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddonInput'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Addon'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/addons/{id}:
+    put:
+      x-features:
+      - packages
+      tags:
+      - Admin billing
+      summary: Change an add-on
+      operationId: putApiV1AdminAddonsByid
+      description: >-
+        What clients already bought keeps its size and price. The kind never changes.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddonInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Addon'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/packages:
     get:
       x-features:
@@ -6612,7 +6936,7 @@ components:
       properties:
         storage_gb:
           type: integer
-          description: The hard limit of a database, or of the files that a backend keeps. 0 for landing pages.
+          description: The hard limit of a database, of the files that a backend keeps, or of the photos on a landing page. At least 1, and 0 for bundles. Raising it applies to existing services at once, lowering it only to new orders.
         ram_mb:
           type: integer
         cpu:
@@ -6793,7 +7117,8 @@ components:
           - textarea
           - url
           - list
-          description: Limits are 200 characters for text, 5000 for textarea and 100 rows for list. url must be https.
+          - image
+          description: Limits are 200 characters for text, 5000 for textarea and 100 rows for list. url must be https. image holds an uploaded photo as /photos/<name>, or an https link.
         columns:
           type: array
           maxItems: 10
@@ -7500,6 +7825,161 @@ components:
       - available
       - current_version
       - latest_version
+    AddonInput:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum:
+          - storage
+        amount:
+          type: integer
+          description: The size. GB for storage.
+        price_monthly_idr:
+          type: integer
+          format: int64
+        price_yearly_idr:
+          type: integer
+          format: int64
+        is_active:
+          type: boolean
+      required:
+      - kind
+      - amount
+      - price_monthly_idr
+      - price_yearly_idr
+      - is_active
+    Addon:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        kind:
+          type: string
+          enum:
+          - storage
+        amount:
+          type: integer
+          description: The size. GB for storage.
+        price_monthly_idr:
+          type: integer
+          format: int64
+        price_yearly_idr:
+          type: integer
+          format: int64
+        is_active:
+          type: boolean
+        created_at:
+          type: integer
+          format: int64
+        updated_at:
+          type: integer
+          format: int64
+      required:
+      - id
+      - kind
+      - amount
+      - price_monthly_idr
+      - price_yearly_idr
+      - is_active
+      - created_at
+      - updated_at
+    StoragePlan:
+      type: object
+      properties:
+        included_gb:
+          type: integer
+          description: What comes with the package. A client keeps it when the package is lowered.
+        extra_gb:
+          type: integer
+        extra_price_idr:
+          type: integer
+          format: int64
+          description: Per term, for all extra storage.
+        extra_ends:
+          type: boolean
+          description: The extra storage stops at the end of the term.
+        extra_ends_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Set once the next term was paid without the extra storage, which can no longer be kept then. Unix epoch milliseconds (UTC)
+        renewal_idr:
+          type: integer
+          format: int64
+          description: What the whole order costs per term from the next one on.
+        billing_cycle:
+          type: string
+        expires_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        days_left:
+          type: integer
+        blocked:
+          type: string
+          description: Why nothing can be bought now. Empty when it can.
+          enum:
+          - ''
+          - invalid_state
+          - renewal_first
+          - upgrade_unavailable
+          - storage_unused
+          - storage_ending
+        options:
+          type: array
+          items:
+            type: object
+            properties:
+              addon_id:
+                type: integer
+                format: int64
+              storage_gb:
+                type: integer
+              price_idr:
+                type: integer
+                format: int64
+                description: What every later term costs for it.
+              amount_idr:
+                type: integer
+                format: int64
+                description: What the rest of the current term costs, to pay now.
+              credit_idr:
+                type: integer
+                format: int64
+                description: The part of amount_idr above the price, as in BackupPlan.
+              has_room:
+                type: boolean
+                description: False when the disk of the server is too small.
+            required:
+            - addon_id
+            - storage_gb
+            - price_idr
+            - amount_idr
+            - credit_idr
+            - has_room
+        invoice:
+          description: The unpaid purchase, if there is one.
+          anyOf:
+          - $ref: '#/components/schemas/Invoice'
+          - type: 'null'
+      required:
+      - included_gb
+      - extra_gb
+      - extra_price_idr
+      - extra_ends
+      - extra_ends_at
+      - renewal_idr
+      - billing_cycle
+      - expires_at
+      - days_left
+      - blocked
+      - options
+      - invoice
     Storage:
       type: object
       properties:
@@ -7509,12 +7989,12 @@ components:
         used_mb:
           type: integer
         folders:
-          description: Absolute paths in the container. Empty until the first deployment.
+          description: Absolute paths in the container of a backend. Empty until the first deployment.
           type: array
           items:
             type: string
         checked_at:
-          description: When the use was measured.
+          description: When the use was measured. Null for landing pages, whose use is always exact.
           type:
           - integer
           - 'null'
@@ -7545,7 +8025,7 @@ components:
           - string
           - 'null'
         storage:
-          description: The files that a backend keeps between deployments. Null for other services.
+          description: The files that a backend keeps between deployments, or the photos on a landing page. The limit includes extra storage. Null when the service keeps nothing.
           anyOf:
           - $ref: '#/components/schemas/Storage'
           - type: 'null'

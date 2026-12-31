@@ -665,7 +665,7 @@ func (b *Billing) ExpireOverdue(ctx context.Context) error {
 // Run closes overdue invoices and renews services until ctx is cancelled.
 func (b *Billing) Run(ctx context.Context) {
 	every(ctx, 5*time.Minute, func(ctx context.Context) error {
-		return errors.Join(b.ExpireOverdue(ctx), b.RenewServices(ctx))
+		return errors.Join(b.ExpireOverdue(ctx), b.RenewServices(ctx), b.EndStorage(ctx))
 	})
 }
 

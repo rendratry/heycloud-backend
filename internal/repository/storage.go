@@ -62,6 +62,23 @@ func (s *Store) SetExtraStorage(ctx context.Context, orderID int64, product stri
 	return err
 }
 
+// EndExtraStorage keeps what was paid for until the term is over.
+func (s *Store) EndExtraStorage(ctx context.Context, orderID int64, product string, at int64) error {
+	_, err := s.exec(ctx, `UPDATE deployments SET extra_storage_ends_at = ?, updated_at = ?
+		WHERE invoice_id = ? AND (template_type IN ('docker_app','git_app','zip_app')) = ?`, at, Now(), orderID, product == domain.ItemAppStorage)
+	return err
+}
+
+func (s *Store) EndedStorage(ctx context.Context, now int64) (ids []int64, err error) {
+	return ids, s.list(ctx, &ids, `SELECT id FROM deployments WHERE extra_storage_ends_at <= ?`, now)
+}
+
+// DropExtraStorage reports whether there was any to drop.
+func (s *Store) DropExtraStorage(ctx context.Context, id, now int64) (bool, error) {
+	n, err := s.exec(ctx, `UPDATE deployments SET extra_storage_gb = 0, extra_storage_ends_at = NULL, updated_at = ? WHERE id = ? AND extra_storage_ends_at <= ?`, now, id, now)
+	return n > 0, err
+}
+
 func (s *Store) CreatePhoto(ctx context.Context, p domain.Photo) error {
 	_, err := s.exec(ctx, `INSERT INTO site_photos (name, deployment_id, size_bytes, created_at) VALUES (?, ?, ?, ?)`, p.Name, p.DeploymentID, p.SizeBytes, Now())
 	return err

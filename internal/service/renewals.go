@@ -169,7 +169,7 @@ func (b *Billing) settleRenewal(ctx context.Context, tx *repository.Store, inv d
 	if err := tx.AddCredit(ctx, order.ID, -inv.DiscountIDR); err != nil {
 		return err
 	}
-	if err := endAddons(ctx, tx, order.ID, inv); err != nil {
+	if err := endAddons(ctx, tx, order.ID, inv, *term); err != nil {
 		return err
 	}
 	inv.PeriodStart, inv.PeriodEnd = new(start.UnixMilli()), &end

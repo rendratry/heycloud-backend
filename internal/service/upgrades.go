@@ -447,6 +447,9 @@ func (b *Billing) settleUpgrade(ctx context.Context, tx *repository.Store, inv d
 		if err := apply(ctx, tx, inv, target, items[order.ID]); err != nil {
 			return nil, err
 		}
+		if err := tx.AddCredit(ctx, order.ID, inv.CreditIDR); err != nil {
+			return nil, err
+		}
 		return nil, b.Mail.paymentReceived(ctx, tx, inv, provider, now, false)
 	}
 	if err := tx.ReplaceOrderItem(ctx, order.ID, target); err != nil {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rendratry/heycloud-backend/internal/backup"
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
 	"github.com/rendratry/heycloud-backend/internal/repository"
@@ -318,6 +319,9 @@ func (s *Deployments) OpenBackup(ctx context.Context, d domain.Deployment, backu
 	}
 	name += time.UnixMilli(*b.StartedAt).In(wib).Format("-2006-01-02-1504") + extension
 	content, err = s.Backups.Open(ctx, b.StorageKey)
+	if err == nil && (db.Engine == domain.EngineMySQL || db.Engine == domain.EngineMariaDB) {
+		content = backup.Portable(content)
+	}
 	return name, content, err
 }
 

@@ -248,18 +248,15 @@ func keepBackups(ctx context.Context, tx *repository.Store, inv domain.Invoice, 
 	if err := tx.SetBackupDays(ctx, order, bought.Amount, nil); err != nil {
 		return err
 	}
-	if err := tx.AddCredit(ctx, order, inv.CreditIDR); err != nil {
-		return err
-	}
 	return tx.AddLog(ctx, &domain.DeploymentLog{DeploymentID: inv.DeploymentID, Action: domain.ActionBackup, Level: domain.LevelInfo,
 		Message: fmt.Sprintf("Pembayaran diterima, cadangan database disimpan %d hari", bought.Amount), IsClientVisible: true})
 }
 
-// endBackups lets the add-on run until the end of the term before the paid one.
-func endBackups(ctx context.Context, tx *repository.Store, orderID int64, days int, paid domain.Invoice) error {
-	if err := tx.SetBackupDays(ctx, orderID, days, paid.PeriodStart); err != nil {
+// endBackups lets the add-on run until at, the end of the term that was paid with it.
+func endBackups(ctx context.Context, tx *repository.Store, orderID int64, days int, deploymentID, at int64) error {
+	if err := tx.SetBackupDays(ctx, orderID, days, &at); err != nil {
 		return err
 	}
-	return tx.AddLog(ctx, &domain.DeploymentLog{DeploymentID: paid.DeploymentID, Action: domain.ActionBackup, Level: domain.LevelInfo,
+	return tx.AddLog(ctx, &domain.DeploymentLog{DeploymentID: deploymentID, Action: domain.ActionBackup, Level: domain.LevelInfo,
 		Message: "Add-on cadangan database tidak diperpanjang, sesuai permintaan Anda", IsClientVisible: true})
 }

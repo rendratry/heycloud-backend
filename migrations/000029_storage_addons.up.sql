@@ -27,6 +27,8 @@ ALTER TABLE deployments
   -- this and the package counts.
   ADD COLUMN storage_gb INT UNSIGNED NOT NULL DEFAULT 0 AFTER resized_from,
   ADD COLUMN extra_storage_gb INT UNSIGNED NOT NULL DEFAULT 0 AFTER storage_gb,
+  -- The client gave the extra storage back, and paid for it until then.
+  ADD COLUMN extra_storage_ends_at BIGINT NULL AFTER extra_storage_gb,
   -- The limit that the node enforces now. 0 means unknown.
   ADD COLUMN files_limit_mb INT UNSIGNED NOT NULL DEFAULT 0 AFTER files_node_id;
 

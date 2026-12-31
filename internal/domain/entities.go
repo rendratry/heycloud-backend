@@ -211,16 +211,18 @@ type Deployment struct {
 	ResizedFrom *int64 `db:"resized_from"`
 	// StorageGB is what the package offered before it was lowered, ExtraStorageGB
 	// what the client bought on top. Read both through StorageMB.
-	StorageGB      int     `db:"storage_gb"`
-	ExtraStorageGB int     `db:"extra_storage_gb"`
-	InvoiceID      *int64  `db:"invoice_id"` // the order that pays for it
-	NodeID         *int64  `db:"vps_node_id"`
-	PreviousNodeID *int64  `db:"previous_node_id"`
-	SiteName       string  `db:"site_name"`
-	Subdomain      *string `db:"subdomain"`
-	CustomDomain   *string `db:"custom_domain"` // only next to a Subdomain
-	DomainState    string  `db:"domain_state"`
-	DomainCheckAt  *int64  `db:"domain_checked_at"`
+	StorageGB      int `db:"storage_gb"`
+	ExtraStorageGB int `db:"extra_storage_gb"`
+	// ExtraStorageEndsAt is set once a renewal without the extra storage is paid.
+	ExtraStorageEndsAt *int64  `db:"extra_storage_ends_at"`
+	InvoiceID          *int64  `db:"invoice_id"` // the order that pays for it
+	NodeID             *int64  `db:"vps_node_id"`
+	PreviousNodeID     *int64  `db:"previous_node_id"`
+	SiteName           string  `db:"site_name"`
+	Subdomain          *string `db:"subdomain"`
+	CustomDomain       *string `db:"custom_domain"` // only next to a Subdomain
+	DomainState        string  `db:"domain_state"`
+	DomainCheckAt      *int64  `db:"domain_checked_at"`
 	// HostsStale means the node still serves the previous hostnames.
 	HostsStale    bool    `db:"hosts_stale"`
 	TemplateType  string  `db:"template_type"`

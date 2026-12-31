@@ -33,6 +33,13 @@ func (e *env) recheck() {
 	}
 }
 
+func (e *env) endStorage() {
+	e.t.Helper()
+	if err := e.app.Billing.EndStorage(e.t.Context()); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func (e *env) usedMB(mb int) {
 	e.exec.mu.Lock()
 	defer e.exec.mu.Unlock()
@@ -143,7 +150,9 @@ func TestExtraStorage(t *testing.T) {
 		t.Fatalf("unexpected plan %v", p)
 	}
 	replaced := budi.want(200, "GET", fmt.Sprintf("/invoices/%d", num(budi.renewal(id)["invoice_id"])), nil)
-	if num(replaced["amount_idr"]) != 128_000 || replaced["due_at"] != due["due_at"] || num(replaced["id"]) == open {
+	// The first purchase cost less than the least payment. The rest is taken off.
+	credit := num(due["discount_idr"])
+	if credit <= 0 || num(replaced["amount_idr"]) != 128_000-credit || replaced["due_at"] != due["due_at"] || num(replaced["id"]) == open {
 		t.Fatalf("unexpected renewal %v, was %v", replaced, due)
 	}
 	if p := keep(true); p["extra_ends"] != false || num(p["renewal_idr"]) != want {
@@ -156,6 +165,14 @@ func TestExtraStorage(t *testing.T) {
 	}
 	e.usedMB(3000)
 	budi.pay(last)
+	// Paid early, so the term that included it still runs for some days.
+	e.endStorage()
+	if p := budi.storagePlan(path); budi.limitMB(path) != 36*1024 || p["extra_ends_at"] == nil || p["blocked"] != "storage_ending" || num(p["renewal_idr"]) != 128_000 {
+		t.Fatalf("the extra storage is paid for until the old end: %v", p)
+	}
+	budi.want(409, "PUT", path+"/storage/renewal", object{"renew": true})
+	e.backdate(`UPDATE deployments SET extra_storage_ends_at = 1 WHERE id = ?`, id)
+	e.endStorage()
 	if budi.limitMB(path) != 1024 || num(budi.storagePlan(path)["extra_gb"]) != 0 {
 		t.Fatalf("the extra storage must be gone: %v", budi.storagePlan(path))
 	}
@@ -194,6 +211,8 @@ func TestStorageStopsAfterThePaidTerm(t *testing.T) {
 		t.Fatalf("unexpected renewal %v", bill)
 	}
 	budi.pay(num(bill["id"]))
+	e.backdate(`UPDATE deployments SET extra_storage_ends_at = 1 WHERE extra_storage_ends_at IS NOT NULL`)
+	e.endStorage()
 	if budi.limitMB(path) != 1024 {
 		t.Fatal("the storage must end")
 	}
