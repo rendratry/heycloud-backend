@@ -109,7 +109,8 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 		google = service.NewGoogle(auth, cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
 	}
 
-	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Passwords: &service.Passwords{Auth: auth, Mail: mailer}, Nodes: nodes, Deployments: deployments, Billing: billing,
+	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Passwords: &service.Passwords{Auth: auth, Mail: mailer},
+		TwoStep: &service.TwoStep{Auth: auth, Cipher: cipher, Mail: mailer}, Nodes: nodes, Deployments: deployments, Billing: billing,
 		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring, Alerts: alerts, Uploads: uploads,
 		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store, Mail: mailer},
 		Registrar: domains, Mock: mock}

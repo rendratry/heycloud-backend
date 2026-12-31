@@ -54,7 +54,7 @@ func (p *Passwords) SendReset(ctx context.Context, in ForgotPasswordInput) error
 	now := time.Now()
 	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{jwt.RegisteredClaims{
 		Issuer: resetIssuer, Subject: strconv.FormatInt(u.ID, 10), ExpiresAt: jwt.NewNumericDate(now.Add(resetTTL)),
-	}, passwordMark(u)}).SignedString(p.Auth.Secret)
+	}, passwordMark(u), ""}).SignedString(p.Auth.Secret)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,8 @@ func (p *Passwords) SendReset(ctx context.Context, in ForgotPasswordInput) error
 }
 
 // Reset sets a new password, which ends every open session. The link works
-// once, because it is tied to the password it replaces.
+// once, because it is tied to the password it replaces. It opens no session, so
+// staff still needs the second step.
 func (p *Passwords) Reset(ctx context.Context, in ResetPasswordInput) error {
 	expired := domain.E(domain.KindUnauthorized, "reset_link_invalid", "the link was used before or is too old")
 	var claims sessionClaims

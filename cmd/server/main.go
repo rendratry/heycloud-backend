@@ -6,6 +6,8 @@
 //	server backup-key  print the passphrase of the database backups
 //	server test-email you@example.com
 //	                   send one email with the SMTP settings and exit
+//	server reset-two-step you@example.com
+//	                   let an admin or superadmin set up two-step login again
 package main
 
 import (
@@ -56,7 +58,7 @@ func run() error {
 		command = os.Args[1]
 	}
 	switch command {
-	case "", "migrate", "seed":
+	case "", "migrate", "seed", "reset-two-step":
 	case "test-email":
 		return testEmail(ctx, cfg, os.Args[2:])
 	case "backup-key":
@@ -67,7 +69,7 @@ func run() error {
 		}
 		return err
 	default:
-		return errors.New("unknown command: use migrate, seed, test-email, backup-key or no argument")
+		return errors.New("unknown command: use migrate, seed, test-email, backup-key, reset-two-step or no argument")
 	}
 
 	store, err := repository.Open(ctx, cfg.DBDSN)
@@ -84,6 +86,9 @@ func run() error {
 	cipher, err := crypto.New(cfg.EncryptionKey)
 	if err != nil {
 		return err
+	}
+	if command == "reset-two-step" {
+		return resetTwoStep(ctx, cfg, store, cipher, os.Args[2:])
 	}
 	if err := service.Seed(ctx, cfg, store, cipher); err != nil {
 		return err
@@ -119,6 +124,20 @@ func testEmail(ctx context.Context, cfg *config.Config, args []string) error {
 		slog.Info("email accepted by the mail server", "to", args[0])
 	}
 	return err
+}
+
+func resetTwoStep(ctx context.Context, cfg *config.Config, store *repository.Store, cipher *crypto.Cipher, args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: server reset-two-step you@example.com")
+	}
+	// The running API delivers the email that this queues.
+	mailer := &service.Mail{Store: store, Cipher: cipher, Sender: app.NewSender(cfg), WebURL: cfg.WebURL}
+	twoStep := &service.TwoStep{Auth: &service.Auth{Store: store}, Cipher: cipher, Mail: mailer}
+	if err := twoStep.ResetByEmail(ctx, args[0]); err != nil {
+		return err
+	}
+	slog.Info("two-step login reset: the next login sets it up again", "email", args[0])
+	return nil
 }
 
 func serve(ctx context.Context, srv *http.Server) error {

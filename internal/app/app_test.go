@@ -187,6 +187,7 @@ type env struct {
 	exec  *fakeExecutor
 	app   *App
 	dsn   string
+	codes map[string][]string // recovery codes of staff by email
 }
 
 // newEnv runs the whole API on a throwaway database. TEST_DB_DSN needs the
@@ -249,7 +250,7 @@ func newEnvWith(t *testing.T, configure func(*App)) *env {
 		admin.Exec("DROP DATABASE " + name) //nolint:errcheck
 		admin.Close()
 	})
-	return &env{t: t, url: srv.URL, store: store, exec: exec, app: a, dsn: cfg.DBDSN}
+	return &env{t: t, url: srv.URL, store: store, exec: exec, app: a, dsn: cfg.DBDSN, codes: map[string][]string{}}
 }
 
 type session struct {
@@ -265,9 +266,7 @@ func (e *env) anonymous() *session {
 }
 
 func (e *env) admin() *session {
-	s := e.anonymous()
-	s.want(200, "POST", "/auth/login", object{"email": "ADMIN@heycloud.id", "password": "admin-password"})
-	return s
+	return e.login("admin@heycloud.id", "admin-password")
 }
 
 func (e *env) client(email string) *session {

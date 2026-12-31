@@ -123,7 +123,7 @@ How it works:
 - **Once per event.** An email with a `Key` that was used before is dropped. If the API stops in the middle of sending, that one email can arrive twice.
 - **Adding one.** Write a `mail.Message` in `internal/service/notices.go`. All emails share one layout, `internal/mail/message.html`.
 
-**Password reset.** The link works once, for an hour, and one account gets at most one every 5 minutes. A new password ends all open sessions. Admins and superadmins can use it too. Without SMTP the website hides it.
+**Password reset.** The link works once, for an hour, and one account gets at most one every 5 minutes. A new password ends all open sessions. Admins and superadmins can use it too, and still need their second step. Without SMTP the website hides it.
 
 ## ZIP uploads
 
@@ -183,6 +183,30 @@ The superadmin creates admins at `/admin/admins` and picks the console features 
 Changes apply to an admin's next request. Deactivating an admin or setting a new password ends their open sessions.
 
 To add a feature: add its constant to `domain.Features`, register its routes with `feature(domain.FeatureX)`, and add it to `Feature` in the OpenAPI file and to `src/lib/features.ts` in the frontend.
+
+## Two-step login
+
+Superadmins and admins need a code from an authenticator app after their password, at every login. It cannot be switched off. The first login shows a QR code to connect the app, and then ten recovery codes, each of which works once.
+
+**Recovery**, from the first that applies:
+
+1. Phone lost: sign in with a recovery code and connect the new phone at `/admin/security`.
+2. Recovery codes lost too, as an admin: a superadmin presses **Atur ulang** at `/admin/admins`.
+3. Recovery codes lost too, as a superadmin: run this on the API server. The next login with the password connects a new phone.
+
+   ```sh
+   docker exec heycloud-api /server reset-two-step you@heycloud.id
+   ```
+
+   So whoever can sign in to that server can always get back in. If the password is lost as well, reset it by email.
+
+How it works:
+
+- A correct password only gives a cookie for the second step (`internal/service/two_step.go`). `Auth.Authenticate` refuses every staff session that did not pass that step, whichever way it was opened. A password reset opens no session, so it does not get around the code.
+- Five wrong codes in a row pause the account for 15 minutes, and the owner gets an email. A code never works twice.
+- Another phone, new recovery codes and a reset need a code or a superadmin. Connecting a phone or a reset ends all older sessions.
+- Keys and recovery codes are encrypted with `ENCRYPTION_MASTER_KEY`. If that key is lost, use step 3.
+- Codes depend on the time, so keep the clock of the server synchronized (the default on Ubuntu and Debian).
 
 ## Vouchers
 
@@ -351,7 +375,7 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
    Docker reads `--env-file` literally, so write values without quotes there, also those with spaces.
 4. Put a reverse proxy with HTTPS in front as `api.heycloud.id`. With Caddy: `api.heycloud.id { reverse_proxy 127.0.0.1:8080 }`.
 5. Deploy the website (see its README) with `NEXT_PUBLIC_API_URL=https://api.heycloud.id`.
-6. Sign in at `/admin`, set the real prices at `/admin/packages`, and add the first nodes with the tags `umkm-shared` and `high-cpu`.
+6. Sign in at `/admin`, connect an authenticator app, save the recovery codes, set the real prices at `/admin/packages`, and add the first nodes with the tags `umkm-shared` and `high-cpu`.
 
 To update, back up the database and the uploads volume, build again and replace the container. Deploy the API and the website together. `golang-migrate` skips a migration whose number is lower than one already applied, so a new migration always takes the next free number (000006 is unused on purpose).
 

@@ -101,7 +101,7 @@ paths:
       - Auth
       summary: Sign in
       operationId: postApiV1AuthLogin
-      description: 'Sets the session cookie. Errors: invalid_credentials, account_disabled (403).'
+      description: 'Clients get the session cookie. Superadmins and admins get 202 and a cookie for the second step, which is valid for 10 minutes and opens nothing else: verify asks for a code, setup connects an authenticator app first. Errors: invalid_credentials, account_disabled (403).'
       requestBody:
         required: true
         content:
@@ -118,6 +118,25 @@ paths:
                 properties:
                   data:
                     $ref: '#/components/schemas/User'
+                required:
+                - data
+        '202':
+          description: The password is right, the second step follows
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      two_step:
+                        type: string
+                        enum:
+                        - verify
+                        - setup
+                    required:
+                    - two_step
                 required:
                 - data
         '401':
@@ -349,6 +368,195 @@ paths:
         '429':
           $ref: '#/components/responses/Error'
       security: []
+  /api/v1/auth/two-step/verify:
+    post:
+      tags:
+      - Auth
+      summary: Finish a staff login with a code
+      operationId: postApiV1AuthTwoStepVerify
+      description: 'Takes the code of the authenticator app or a recovery code, each of which works once. Sets the session cookie. Five wrong codes in a row pause the account for 15 minutes. Errors: two_step_expired (401), two_step_locked (403), two_step_code_invalid.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoStepCodeInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/User'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/two-step/setup:
+    get:
+      tags:
+      - Auth
+      summary: The key to add to an authenticator app
+      operationId: getApiV1AuthTwoStepSetup
+      description: 'After a login with the answer setup, or after /auth/two-step/replace. Errors: two_step_expired (401).'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TwoStepSetup'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/two-step/enable:
+    post:
+      tags:
+      - Auth
+      summary: Finish the setup with the first code
+      operationId: postApiV1AuthTwoStepEnable
+      description: 'Sets the session cookie and ends all other sessions of the account. The recovery codes are not shown again. Errors: two_step_expired (401), two_step_code_invalid.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoStepCodeInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      user:
+                        $ref: '#/components/schemas/User'
+                      recovery_codes:
+                        type: array
+                        items:
+                          type: string
+                    required:
+                    - user
+                    - recovery_codes
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/auth/two-step:
+    get:
+      tags:
+      - Auth
+      summary: Two-step login of the signed-in admin
+      operationId: getApiV1AuthTwoStep
+      description: 'Clients have none and get 404.'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TwoStepStatus'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/two-step/recovery-codes:
+    post:
+      tags:
+      - Auth
+      summary: Replace the recovery codes
+      operationId: postApiV1AuthTwoStepRecoveryCodes
+      description: 'Errors: two_step_locked (403), two_step_code_invalid.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoStepCodeInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      recovery_codes:
+                        type: array
+                        items:
+                          type: string
+                    required:
+                    - recovery_codes
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/auth/two-step/replace:
+    post:
+      tags:
+      - Auth
+      summary: Start connecting another phone
+      operationId: postApiV1AuthTwoStepReplace
+      description: 'Continue with /auth/two-step/setup and /auth/two-step/enable. The current phone works until then. Errors: two_step_locked (403), two_step_code_invalid.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TwoStepCodeInput'
+      responses:
+        '204':
+          description: The setup can start
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
   /api/v1/auth/me:
     get:
       tags:
@@ -1812,7 +2020,7 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: '#/components/schemas/User'
+                      $ref: '#/components/schemas/Admin'
                 required:
                 - data
         '401':
@@ -1840,7 +2048,7 @@ paths:
                 type: object
                 properties:
                   data:
-                    $ref: '#/components/schemas/User'
+                    $ref: '#/components/schemas/Admin'
                 required:
                 - data
         '401':
@@ -1880,7 +2088,7 @@ paths:
                 type: object
                 properties:
                   data:
-                    $ref: '#/components/schemas/User'
+                    $ref: '#/components/schemas/Admin'
                 required:
                 - data
         '401':
@@ -1916,6 +2124,29 @@ paths:
         '404':
           $ref: '#/components/responses/Error'
         '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/admins/{id}/two-step:
+    delete:
+      tags:
+      - Admin accounts
+      summary: Reset the two-step login of an admin
+      operationId: deleteApiV1AdminAdminsIdTwoStep
+      description: For an admin who lost the phone and the recovery codes. Ends their sessions. The next login sets it up again.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '204':
+          description: Reset
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
           $ref: '#/components/responses/Error'
   /api/v1/admin/overview:
     get:
@@ -4587,6 +4818,52 @@ components:
       - vouchers
       - templates
       - support
+    Admin:
+      allOf:
+      - $ref: '#/components/schemas/User'
+      - type: object
+        properties:
+          two_step_at:
+            type:
+            - integer
+            - 'null'
+            format: int64
+            description: Unix epoch milliseconds (UTC). Null until the admin has set up two-step login.
+        required:
+        - two_step_at
+    TwoStepCodeInput:
+      type: object
+      properties:
+        code:
+          type: string
+          maxLength: 40
+          description: Six digits from the app, or a recovery code. Spaces, hyphens and case do not matter.
+      required:
+      - code
+    TwoStepSetup:
+      type: object
+      properties:
+        secret:
+          type: string
+          description: Base32 key to type in by hand
+        uri:
+          type: string
+          description: The otpauth address for the QR code
+      required:
+      - secret
+      - uri
+    TwoStepStatus:
+      type: object
+      properties:
+        enabled_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        recovery_codes_left:
+          type: integer
+      required:
+      - enabled_at
+      - recovery_codes_left
     AdminInput:
       type: object
       properties:

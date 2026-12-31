@@ -25,6 +25,7 @@ type API struct {
 	// Google is nil when Google sign-in is not configured.
 	Google      *service.Google
 	Passwords   *service.Passwords
+	TwoStep     *service.TwoStep
 	Nodes       *service.Nodes
 	Deployments *service.Deployments
 	Uploads     *service.Uploads
@@ -96,6 +97,19 @@ func (a *API) Routes() (http.Handler, error) {
 			post(r, "/auth/login", a.login)
 			post(r, "/auth/password/forgot", a.forgotPassword)
 			post(r, "/auth/password/reset", a.resetPassword)
+		})
+		r.Group(func(r chi.Router) {
+			// TwoStep limits the wrong codes of an account by itself.
+			r.Use(limit(20, time.Minute))
+			post(r, "/auth/two-step/verify", a.twoStepVerify)
+			get(r, "/auth/two-step/setup", a.twoStepSetup)
+			post(r, "/auth/two-step/enable", a.twoStepEnable)
+			r.Group(func(r chi.Router) {
+				r.Use(a.requireUser)
+				get(r, "/auth/two-step", a.twoStepStatus)
+				post(r, "/auth/two-step/recovery-codes", a.twoStepRenewCodes)
+				post(r, "/auth/two-step/replace", a.twoStepReplace)
+			})
 		})
 		post(r, "/auth/logout", a.logout)
 		get(r, "/auth/providers", a.authProviders)
@@ -181,6 +195,7 @@ func (a *API) Routes() (http.Handler, error) {
 				post(r, "/admins", a.adminCreateAdmin)
 				r.Method(http.MethodPut, "/admins/{id}", endpoint(a.adminUpdateAdmin))
 				r.Method(http.MethodDelete, "/admins/{id}", endpoint(a.adminDeleteAdmin))
+				r.Method(http.MethodDelete, "/admins/{id}/two-step", endpoint(a.adminResetTwoStep))
 
 				get(overview, "/overview", a.adminOverview)
 				get(overview, "/analytics", a.adminAnalytics)

@@ -13,12 +13,6 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/domain"
 )
 
-func (e *env) login(email, password string) *session {
-	s := e.anonymous()
-	s.want(200, "POST", "/auth/login", object{"email": email, "password": password})
-	return s
-}
-
 func staff(email string, extra object, features ...string) object {
 	o := object{"name": "Sari", "email": email, "password": "kata-sandi-sari", "permissions": features, "is_active": true}
 	for k, v := range extra {

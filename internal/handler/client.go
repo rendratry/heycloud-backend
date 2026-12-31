@@ -56,8 +56,12 @@ func (a *API) openSession(w http.ResponseWriter, u domain.User) error {
 	if err != nil {
 		return err
 	}
-	a.setCookie(w, sessionCookie, token, int(a.Config.JWTTTL/time.Second))
+	a.setSessionCookie(w, token)
 	return nil
+}
+
+func (a *API) setSessionCookie(w http.ResponseWriter, token string) {
+	a.setCookie(w, sessionCookie, token, int(a.Config.JWTTTL/time.Second))
 }
 
 func (a *API) startSession(w http.ResponseWriter, status int, u domain.User) error {
@@ -87,6 +91,9 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) error {
 	u, err := a.Auth.Login(r.Context(), in)
 	if err != nil {
 		return err
+	}
+	if u.Role != domain.RoleClient {
+		return a.beginTwoStep(w, r, u)
 	}
 	if err := a.linkGoogle(w, r, u); err != nil {
 		return err

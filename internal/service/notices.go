@@ -139,3 +139,31 @@ func (m *Mail) passwordChanged(ctx context.Context, tx *repository.Store, u doma
 		Button: &mail.Button{Label: "Atur ulang kata sandi", URL: m.Link("/forgot-password")},
 	}})
 }
+
+func (m *Mail) twoStepEnabled(ctx context.Context, tx *repository.Store, u domain.User, at time.Time) error {
+	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{
+		Subject: "Login dua langkah akun Anda sudah aktif", Greeting: u.Name,
+		Lines: []string{"Aplikasi authenticator dihubungkan ke akun admin Anda pada " + format.DateTime(at.UnixMilli()) + ". Mulai sekarang, setiap kali masuk Anda perlu kode dari aplikasi itu.",
+			"Simpan kode pemulihan Anda di tempat yang aman, terpisah dari ponsel."},
+		Notes: []string{"Bukan Anda yang melakukannya? Segera ganti kata sandi Anda dan hubungi superadmin."},
+	}})
+}
+
+// twoStepLocked is sent at most once a day, however often it happens.
+func (m *Mail) twoStepLocked(ctx context.Context, tx *repository.Store, u domain.User, at time.Time) error {
+	return m.Queue(ctx, tx, Email{To: u.Email, Key: fmt.Sprintf("two-step-locked:%d:%s", u.ID, at.UTC().Format(time.DateOnly)), Message: mail.Message{
+		Subject: "Kode login salah berkali-kali di akun Anda", Greeting: u.Name,
+		Lines:  []string{"Pada " + format.DateTime(at.UnixMilli()) + " kode login akun admin Anda salah 5 kali berturut-turut. Kode baru bisa dicoba lagi setelah 15 menit."},
+		Notes:  []string{"Bukan Anda? Berarti orang lain tahu kata sandi Anda. Segera ganti kata sandinya."},
+		Button: &mail.Button{Label: "Ganti kata sandi", URL: m.Link("/forgot-password")},
+	}})
+}
+
+func (m *Mail) twoStepReset(ctx context.Context, tx *repository.Store, u domain.User, at time.Time) error {
+	return m.Queue(ctx, tx, Email{To: u.Email, Message: mail.Message{
+		Subject: "Login dua langkah akun Anda diatur ulang", Greeting: u.Name,
+		Lines:  []string{"Login dua langkah akun admin Anda diatur ulang pada " + format.DateTime(at.UnixMilli()) + ". Masuk dengan kata sandi Anda, lalu hubungkan aplikasi authenticator lagi."},
+		Notes:  []string{"Tidak memintanya? Segera hubungi superadmin."},
+		Button: &mail.Button{Label: "Masuk", URL: m.Link("/login")},
+	}})
+}

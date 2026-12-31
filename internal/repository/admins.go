@@ -6,13 +6,22 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/domain"
 )
 
-func (s *Store) Admins(ctx context.Context) ([]domain.User, error) {
-	out := []domain.User{}
-	return out, s.list(ctx, &out, `SELECT * FROM users WHERE role = 'admin' ORDER BY id DESC`)
+type AdminRow struct {
+	domain.User
+	// TwoStepAt is nil until the admin has set up the second login step.
+	TwoStepAt *int64 `db:"two_step_at" json:"two_step_at"`
 }
 
-func (s *Store) AdminByID(ctx context.Context, id int64) (u domain.User, err error) {
-	return u, s.get(ctx, &u, `SELECT * FROM users WHERE id = ? AND role = 'admin'`, id)
+const selectAdmins = `SELECT u.*, t.created_at AS two_step_at FROM users u
+	LEFT JOIN two_step_logins t ON t.user_id = u.id WHERE u.role = 'admin'`
+
+func (s *Store) Admins(ctx context.Context) ([]AdminRow, error) {
+	out := []AdminRow{}
+	return out, s.list(ctx, &out, selectAdmins+` ORDER BY u.id DESC`)
+}
+
+func (s *Store) AdminByID(ctx context.Context, id int64) (u AdminRow, err error) {
+	return u, s.get(ctx, &u, selectAdmins+` AND u.id = ?`, id)
 }
 
 // UpdateAdmin never touches clients or superadmins.

@@ -109,11 +109,13 @@ func (a *Auth) Login(ctx context.Context, in LoginInput) (domain.User, error) {
 	return u, nil
 }
 
-// sessionClaims tie a session to the password it was opened with, so that a new
-// password ends every older session.
+// sessionClaims tie a session to the password it was opened with, and for staff
+// also to the second step. A new password, or a new setup or reset of the second
+// step, ends every older session.
 type sessionClaims struct {
 	jwt.RegisteredClaims
 	Password string `json:"pwd"`
+	TwoStep  string `json:"two_step,omitempty"`
 }
 
 func passwordMark(u domain.User) string {
@@ -121,12 +123,20 @@ func passwordMark(u domain.User) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// IssueToken opens the session of a client. Staff gets one from TwoStep.
 func (a *Auth) IssueToken(u domain.User) (string, error) {
+	if u.Role != domain.RoleClient {
+		return "", errors.New("staff needs the second login step")
+	}
+	return a.issueToken(u, "")
+}
+
+func (a *Auth) issueToken(u domain.User, twoStep string) (string, error) {
 	now := time.Now()
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{jwt.RegisteredClaims{
 		Issuer: jwtIssuer, Subject: strconv.FormatInt(u.ID, 10),
 		IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(a.TTL)),
-	}, passwordMark(u)}).SignedString(a.Secret)
+	}, passwordMark(u), twoStep}).SignedString(a.Secret)
 }
 
 // Authenticate loads the user on every call, so role, permission and password
@@ -153,7 +163,14 @@ func (a *Auth) Authenticate(ctx context.Context, token string) (domain.User, err
 	if !u.IsActive || claims.Password != passwordMark(u) {
 		return domain.User{}, denied
 	}
-	return u, nil
+	if u.Role == domain.RoleClient {
+		return u, nil
+	}
+	step, err := a.Store.TwoStep(ctx, u.ID)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && claims.TwoStep != twoStepMark(step) {
+		return domain.User{}, denied
+	}
+	return u, err
 }
 
 // orNotFound turns a missing row into a 404.
