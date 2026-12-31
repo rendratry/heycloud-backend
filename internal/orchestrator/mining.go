@@ -83,7 +83,8 @@ func parseGuard(lines []string, sites []SiteRef, pools map[netip.Addr]string) (o
 		case line == "done":
 			complete = true
 		case len(f) == 4 && f[0] == "hit":
-			if id, known := byName[f[1]]; known {
+			// An update runs the new version as "-next" beside the old one.
+			if id, known := byName[strings.TrimSuffix(f[1], "-next")]; known {
 				out[id] = out[id].Merge(domain.MiningSignals{{Kind: f[2], Detail: strings.TrimSpace(f[3])}})
 			}
 		case len(f) == 5 && f[0] == "net":
@@ -126,13 +127,18 @@ func parseGuard(lines []string, sites []SiteRef, pools map[netip.Addr]string) (o
 // the visitors that would explain it. This also catches unknown and encrypted
 // miners, but honest background work looks the same.
 func busySites(ctx context.Context, p prometheus, sites []SiteRef) (map[int64]domain.MiningSignal, error) {
-	const containers = `{name=~"hc-site-[0-9]+"}`
+	// An update starts the new version as "-next" and renames it. cAdvisor can
+	// keep the first name, so both count as the same site.
+	const containers = `{name=~"hc-site-[0-9]+(-next)?"}`
+	site := func(value string) string {
+		return `label_replace(` + value + `, "name", "$1", "name", "(hc-site-[0-9]+)-next")`
+	}
 	period := seconds(busyPeriod)
 	// Over the whole period at once: a container that started later has a low rate.
-	cores := `sum by (name) (rate(container_cpu_usage_seconds_total` + containers + `[` + period + `]))`
+	cores := `sum by (name) (` + site(`rate(container_cpu_usage_seconds_total`+containers+`[`+period+`])`) + `)`
 	result, err := p.now(ctx, union([]metric{
 		{"cores", cores},
-		{"limit", `max by (name) (container_spec_cpu_quota` + containers + ` / container_spec_cpu_period` + containers + `)`},
+		{"limit", `max by (name) (` + site(`container_spec_cpu_quota`+containers+` / container_spec_cpu_period`+containers) + `)`},
 		{"requests", `sum by (host) (increase(` + requestCount + `{` + noRedirect + `}[` + period + `]))`},
 	}))
 	if err != nil {

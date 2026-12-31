@@ -18,10 +18,12 @@ func TestParseGuard(t *testing.T) {
 		"net\t10.64.0.34\tport\t3333\t4",
 		"net\t10.64.9.34\tport\t3333\t400",
 		"hit\thc-site-3\tprocess\txmrig",
+		"hit\thc-site-3-next\tprocess\txmrig",
+		"hit\thc-site-2-next\tprocess\tminerd",
 		"hit\thc-site-99\tprocess\txmrig",
 		"done",
 	}, sites, pools)
-	if !complete || len(found) != 2 {
+	if !complete || len(found) != 3 {
 		t.Fatalf("complete %v, found %v", complete, found)
 	}
 	if !slices.Equal(found[1], domain.MiningSignals{{Kind: "pool", Detail: "pool.example", Count: 7}}) || found[1].Level() != domain.MiningCertain {
@@ -29,6 +31,9 @@ func TestParseGuard(t *testing.T) {
 	}
 	if !slices.Equal(found[3], domain.MiningSignals{{Kind: "process", Detail: "xmrig"}}) {
 		t.Fatalf("unexpected process signals %v", found[3])
+	}
+	if !slices.Equal(found[2], domain.MiningSignals{{Kind: "process", Detail: "minerd"}}) {
+		t.Fatalf("a miner in a new version was not found: %v", found[2])
 	}
 	if _, complete := parseGuard([]string{"hit\thc-site-3\tprocess\txmrig"}, sites, pools); complete {
 		t.Fatal("a scan without its last line is not complete")
