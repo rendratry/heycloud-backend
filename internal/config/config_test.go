@@ -72,3 +72,25 @@ func TestLoadCloudflare(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLoadMail(t *testing.T) {
+	setValid(t)
+	t.Setenv("MAIL_FROM", "no-reply@heycloud.id")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SMTP_HOST") {
+		t.Errorf("a sender without a server must be refused, got %v", err)
+	}
+	t.Setenv("SMTP_HOST", "smtp.example.com")
+	t.Setenv("SMTP_USERNAME", "user")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SMTP_PASSWORD") {
+		t.Errorf("half a credential must be refused, got %v", err)
+	}
+	t.Setenv("SMTP_PASSWORD", "secret")
+	t.Setenv("MAIL_FROM", "Hey Cloud <no-reply@heycloud.id>")
+	if c, err := Load(); err != nil || c.SMTPPort != 587 {
+		t.Error(c, err)
+	}
+	t.Setenv("MAIL_FROM", "Hey Cloud")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "MAIL_FROM") {
+		t.Errorf("a sender without an address must be refused, got %v", err)
+	}
+}

@@ -91,6 +91,29 @@ Set your business details in `INVOICE_SELLER_NAME`, `_ADDRESS`, `_NPWP`, `_EMAIL
 
 The PDF is a commercial invoice, not a tax invoice (*faktur pajak*), and shows no PPN. A payment confirmed by an admin does not show the admin's note.
 
+## Emails
+
+Clients get an email when an order waits for payment, when a payment arrives, when staff answers a ticket, and to choose a new password. Any service that offers SMTP works.
+
+1. Add `heycloud.id` as a sending domain at the mail service, and create the DNS records it asks for (SPF, DKIM, DMARC) in Cloudflare. Without them emails land in spam.
+2. Put the service's values in the API's environment as `SMTP_HOST`, `SMTP_PORT` (587 or 465), `SMTP_USERNAME` and `SMTP_PASSWORD`, set `MAIL_FROM` to a sender on that domain, and restart the API.
+3. Check them. This sends one email and prints the mail server's answer:
+
+   ```sh
+   docker run --rm --env-file .env heycloud-api test-email you@example.com
+   ```
+
+Some server providers block outgoing SMTP ports. If the check times out, try port 465, or ask the provider to open the port.
+
+How it works:
+
+- **Outbox.** `Mail.Queue` (`internal/service/mail.go`) stores an email in the `emails` table, in the transaction of the change it reports, and a background task sends it within seconds. Content is encrypted, and removed once the email is sent or given up.
+- **Failures** are tried again after 1, 4, 9... minutes, at most an hour apart, for three days or until the email is pointless. `last_error` in the table has the reason, and the API logs it. An address that the server refuses is not tried again.
+- **Once per event.** An email with a `Key` that was used before is dropped. If the API stops in the middle of sending, that one email can arrive twice.
+- **Adding one.** Write a `mail.Message` in `internal/service/notices.go`. All emails share one layout, `internal/mail/message.html`.
+
+**Password reset.** The link works once, for an hour, and one account gets at most one every 5 minutes. A new password ends all open sessions. Admins and superadmins can use it too. Without SMTP the website hides it.
+
 ## Google sign-in
 
 Clients can use "Lanjutkan dengan Google" next to email and password. The button appears once the credentials below are set.
@@ -225,7 +248,7 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
 ## Going to production
 
 1. Have a MySQL 8 database and an empty server for the API. Do not run client sites on the same server: their Caddy needs ports 80 and 443.
-2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `DB_DSN`, the two secrets, the first superadmin and the iPaymu credentials. `deploy/docker-compose.yml` is for local use.
+2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `DB_DSN`, the two secrets, the first superadmin the iPaymu credentials and the mail service. `deploy/docker-compose.yml` is for local use.
 3. Build and start the API. It migrates and seeds the database by itself:
 
    ```sh
@@ -252,16 +275,16 @@ Keep in mind:
 ### Known limits
 
 - **Domain sales are simulated.** `MockRegistrar` returns made-up availability.
-- **Tickets send no email or WhatsApp.** Both sides see new messages in the console only, and messages are text without attachments.
 - **Renewals have no recurring charge.** iPaymu payments are one-off, so clients pay each renewal by hand.
 - **Suspended services are never deleted.** They keep their data and their place on the node until someone removes them.
+- **New tickets do not notify staff.** Clients get answers by email, staff sees new messages in the console only. Messages are text without attachments.
 - **Storage is only enforced for databases.** Between two checks a database can pass its limit.
 - **Builds have no memory or CPU limit.** Git builds run on the node that serves clients.
 - **Public sources only.** Private repositories and images are not supported.
 - **Sizes cannot be changed** after ordering, and databases are not sold without a backend.
 - **No image uploads.** Photos in page templates are links to images hosted elsewhere.
 - **No backups** are taken, of databases either.
-- **No activity log** of what each admin changed, and admins cannot change their own password.
+- **No activity log** of what each admin changed.
 - **No alerts.** Monitoring shows problems in the console but sends no messages.
 - **Disk use per site is not measured**, only per server.
 
@@ -291,6 +314,8 @@ internal/handler        HTTP handlers and middleware
 internal/sitepage       page templates: checks, rendering, built-ins
 internal/orchestrator   SSHExecutor, MockExecutor
 internal/invoicepdf     PDF invoices
+internal/mail           email layout, SMTP
+internal/format         amounts and dates in Indonesian
 internal/payment        iPaymu v2, mock gateway
 internal/dns            Cloudflare records of client subdomains
 internal/registrar      registrar interface, mock
