@@ -54,22 +54,23 @@ type AppOrder struct {
 	AppSource
 }
 
-// OrderInput needs site for a landing page, app for a backend, and both for a
-// bundle.
+// OrderInput needs site for a landing page, app for a backend, both for a
+// bundle, and database for a database.
 type OrderInput struct {
 	PackageID    int64  `json:"package_id" validate:"required"`
 	BillingCycle string `json:"billing_cycle" validate:"required,oneof=monthly yearly"`
 	// DatabasePackageID adds a database to a backend.
 	DatabasePackageID int64 `json:"database_package_id"`
-	// DatabaseEngine applies to a backend's database and to the one in a
-	// bundle. Empty means MySQL.
+	// DatabaseEngine applies to every database in the order. Empty means MySQL.
 	DatabaseEngine string     `json:"database_engine" validate:"omitempty,oneof=mysql mariadb postgresql valkey"`
 	VoucherCode    string     `json:"voucher_code" validate:"max=40"`
 	Site           *SiteInput `json:"site"`
 	App            *AppOrder  `json:"app"`
+	// Database is only for a database that is ordered without a backend.
+	Database *DatabaseSite `json:"database"`
 }
 
-// Placed is a new order. The database, if any, belongs to a backend.
+// Placed is a new order. The database of a backend is not listed by itself.
 type Placed struct {
 	DeploymentIDs []int64
 	Invoice       domain.Invoice
@@ -205,8 +206,10 @@ func (b *Billing) checkOpenOrders(ctx context.Context, userID int64) error {
 // draft is an order before it is saved.
 type draft struct {
 	site, app *domain.Deployment
-	database  *domain.ClientDatabase
-	lines     []domain.OrderLine
+	// alone is the deployment of a database without a backend.
+	alone    *domain.Deployment
+	database *domain.ClientDatabase
+	lines    []domain.OrderLine
 }
 
 func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (o draft, err error) {
@@ -221,7 +224,8 @@ func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (
 	sitePackage, appPackage, databasePackage := pkg.ID, pkg.ID, in.DatabasePackageID
 	switch pkg.Product {
 	case domain.ProductDatabase:
-		return o, domain.E(domain.KindInvalid, "wrong_product", "a database is ordered together with a backend, or added to one")
+		o.alone, o.database, err = b.newPublicDatabase(ctx, userID, pkg.ID, in.DatabaseEngine, in.Database)
+		return o, err
 	case domain.ProductBundle:
 		if pkg.Bundle == nil {
 			return o, domain.NotFound("package")
@@ -300,7 +304,7 @@ func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (
 		if err := redeemVoucher(ctx, tx, inv, in.VoucherCode, o.lines); err != nil {
 			return err
 		}
-		for _, d := range []*domain.Deployment{o.site, o.app} {
+		for _, d := range []*domain.Deployment{o.site, o.app, o.alone} {
 			if d == nil {
 				continue
 			}
@@ -319,7 +323,11 @@ func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (
 			}
 		}
 		if o.database != nil {
-			o.database.DeploymentID, o.database.InvoiceID = o.app.ID, inv.ID
+			owner := o.app
+			if o.alone != nil {
+				owner = o.alone
+			}
+			o.database.DeploymentID, o.database.InvoiceID = owner.ID, inv.ID
 			if err := tx.CreateDatabase(ctx, o.database); err != nil {
 				return err
 			}

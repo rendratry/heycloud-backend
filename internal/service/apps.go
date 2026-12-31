@@ -165,6 +165,11 @@ func (s *Deployments) attachDatabase(ctx context.Context, d domain.Deployment, s
 	if config.RootPassword, err = s.Nodes.Cipher.Decrypt(db.EncryptedRootPassword); err != nil {
 		return nil, err
 	}
+	if d.IsDatabase() {
+		if config.Public, err = s.publicAccess(db.ClientDatabase); err != nil {
+			return nil, err
+		}
+	}
 	site.Database = config
 	if db.NodeID != nil && *db.NodeID != *d.NodeID {
 		_, from, err := s.target(ctx, *db.NodeID)

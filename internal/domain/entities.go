@@ -93,7 +93,7 @@ type PackageFeatures struct {
 const (
 	ProductLandingPage = "landing_page"
 	ProductBackend     = "backend"
-	// ProductDatabase is sold as an add-on to a backend.
+	// ProductDatabase is sold on its own, or as an add-on to a backend.
 	ProductDatabase = "database"
 	ProductBundle   = "bundle"
 )
@@ -180,6 +180,9 @@ const (
 	TemplateGitApp = "git_app"
 	// TemplateZipApp is built on the node from an AppUpload.
 	TemplateZipApp = "zip_app"
+	// TemplateDatabase is a database without a backend. It has no website, and
+	// its ClientDatabase holds everything about it.
+	TemplateDatabase = "database"
 
 	SSLPending = "pending"
 	SSLActive  = "active"
@@ -227,6 +230,8 @@ const (
 
 // IsApp tells a client's own application from a website.
 func (d Deployment) IsApp() bool { return IsAppType(d.TemplateType) }
+
+func (d Deployment) IsDatabase() bool { return d.TemplateType == TemplateDatabase }
 
 func IsAppType(templateType string) bool {
 	return templateType == TemplateDockerApp || templateType == TemplateGitApp || templateType == TemplateZipApp
@@ -300,11 +305,64 @@ func NewDatabaseLogin(engine, password string) DatabaseLogin {
 	return l
 }
 
+// Public turns the login into the one for a database without a backend, which
+// is reached over the internet and only with encryption.
+func (l DatabaseLogin) Public(engine, host string, port int) DatabaseLogin {
+	scheme, options, urlKey, prefix := "mysql", "?ssl-mode=REQUIRED", "DATABASE_URL", "DB"
+	switch engine {
+	case EnginePostgreSQL:
+		scheme, options = "postgresql", "?sslmode=require"
+	case EngineValkey:
+		scheme, options, urlKey, prefix = "rediss", "", "REDIS_URL", "REDIS"
+	}
+	l.Host, l.Port = host, port
+	l.URL = fmt.Sprintf("%s://%s:%s@%s:%d/%s%s", scheme, l.User, l.Password, host, port, l.Name, options)
+	env := slices.Clone(l.Env)
+	for i := range env {
+		switch env[i].Key {
+		case prefix + "_HOST":
+			env[i].Value = host
+		case prefix + "_PORT":
+			env[i].Value = strconv.Itoa(port)
+		case urlKey:
+			env[i].Value = l.URL
+		}
+	}
+	l.Env = env
+	return l
+}
+
+// Network is one address or range that may connect to a public database.
+type Network struct {
+	CIDR string `json:"cidr"`
+	Note string `json:"note"`
+}
+
+// NetworkList is a JSON column. Nil means that every address may connect, and
+// an empty list that none may.
+type NetworkList []Network
+
+func (l NetworkList) Value() (driver.Value, error) {
+	if l == nil {
+		return nil, nil
+	}
+	b, err := json.Marshal([]Network(l))
+	return string(b), err
+}
+
+func (l *NetworkList) Scan(src any) error {
+	if src == nil {
+		*l = nil
+		return nil
+	}
+	return scanJSON(src, l)
+}
+
 // ValkeyMaxMemoryMB is what fits in a Valkey database. It keeps all data in
 // RAM, and needs the other half to rewrite its file.
 func ValkeyMaxMemoryMB(ramMB int) int { return ramMB / 2 }
 
-// ClientDatabase is a private database server next to one backend.
+// ClientDatabase is a private database server, next to one backend or on its own.
 type ClientDatabase struct {
 	ID           int64 `db:"id"`
 	DeploymentID int64 `db:"deployment_id"`
@@ -312,8 +370,10 @@ type ClientDatabase struct {
 	InvoiceID    int64 `db:"invoice_id"`
 	// NodeID is where the data lives. It differs from the backend's node while
 	// a migration is unfinished.
-	NodeID                *int64 `db:"vps_node_id"`
-	Engine                string `db:"engine"`
+	NodeID *int64 `db:"vps_node_id"`
+	Engine string `db:"engine"`
+	// StorageGB is the least the client gets, see LimitMB of DatabaseRow.
+	StorageGB             int    `db:"storage_gb"`
 	Status                string `db:"status"`
 	EncryptedPassword     string `db:"encrypted_password"`
 	EncryptedRootPassword string `db:"encrypted_root_password"`
@@ -324,6 +384,15 @@ type ClientDatabase struct {
 	CreatedAt             int64  `db:"created_at"`
 	UpdatedAt             int64  `db:"updated_at"`
 	LiveDeploymentID      *int64 `db:"live_deployment_id"`
+	// The rest is only set for a database without a backend.
+	PublicPort      *int        `db:"public_port"`
+	AllowedNetworks NetworkList `db:"allowed_networks"`
+	// The node has the current list when both numbers are equal.
+	AccessRevision  int     `db:"access_revision"`
+	AppliedRevision int     `db:"applied_revision"`
+	TLSCA           *string `db:"tls_ca"`
+	TLSCertificate  *string `db:"tls_certificate"`
+	EncryptedTLSKey *string `db:"encrypted_tls_key"`
 	// Restore is set from the request until the backup is in the database.
 	Restore *Restore `db:"restore_request"`
 }

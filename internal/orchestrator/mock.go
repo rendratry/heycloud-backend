@@ -43,6 +43,10 @@ func (m MockExecutor) Probe(ctx context.Context, t Target) (NodeSpecs, error) {
 	}, nil
 }
 
+func (m MockExecutor) ApplyAccess(ctx context.Context, t Target, s Site, log LogFunc) error {
+	return m.play(ctx, log, mockStep{fmt.Sprintf("[mock] gate hc-gate-%d reloaded on %s: open %t, networks %v", s.DeploymentID, t.IP, s.Database.Public.Open, s.Database.Public.Networks), false})
+}
+
 func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFunc) error {
 	steps := []mockStep{
 		{"Menghubungkan ke server", true},
@@ -58,6 +62,10 @@ func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFu
 	}
 	if s.RestoreDatabase != nil {
 		steps = append(steps, mockStep{"Memulihkan database dari cadangan", true})
+	}
+	if s.isDatabase() {
+		return m.play(ctx, log, append(steps, mockStep{"Menjalankan database", true},
+			mockStep{fmt.Sprintf("[mock] container hc-gate-%d started on port %d", s.DeploymentID, s.Database.Public.Port), false})...)
 	}
 	running := "Menjalankan website"
 	if s.isApp() {

@@ -122,17 +122,17 @@ var defaultPackages = []domain.Package{
 	{
 		Product: domain.ProductDatabase, Slug: "database-kecil", Name: "Database Kecil", PriceMonthlyIDR: 49_000,
 		Description: "Cukup untuk data pelanggan dan pesanan usaha kecil.",
-		Features:    domain.PackageFeatures{StorageGB: 1, RAMMB: 512, CPU: 0.5, Items: []string{"MySQL, MariaDB, PostgreSQL, atau Valkey (Redis)", "Penyimpanan 1 GB", "RAM 512 MB"}},
+		Features:    domain.PackageFeatures{StorageGB: 1, RAMMB: 512, CPU: 0.5, Items: []string{"MySQL, MariaDB, PostgreSQL, atau Valkey (Redis)"}},
 	},
 	{
 		Product: domain.ProductDatabase, Slug: "database-sedang", Name: "Database Sedang", PriceMonthlyIDR: 99_000,
 		Description: "Untuk toko online atau aplikasi dengan data yang terus bertambah.",
-		Features:    domain.PackageFeatures{StorageGB: 5, RAMMB: 1024, CPU: 1, Items: []string{"MySQL, MariaDB, PostgreSQL, atau Valkey (Redis)", "Penyimpanan 5 GB", "RAM 1 GB"}},
+		Features:    domain.PackageFeatures{StorageGB: 5, RAMMB: 1024, CPU: 1, Items: []string{"MySQL, MariaDB, PostgreSQL, atau Valkey (Redis)"}},
 	},
 	{
 		Product: domain.ProductDatabase, Slug: "database-besar", Name: "Database Besar", PriceMonthlyIDR: 199_000,
 		Description: "Untuk data besar dan laporan yang berat.",
-		Features:    domain.PackageFeatures{StorageGB: 20, RAMMB: 2048, CPU: 2, Items: []string{"MySQL, MariaDB, PostgreSQL, atau Valkey (Redis)", "Penyimpanan 20 GB", "RAM 2 GB"}},
+		Features:    domain.PackageFeatures{StorageGB: 20, RAMMB: 2048, CPU: 2, Items: []string{"MySQL, MariaDB, PostgreSQL, atau Valkey (Redis)"}},
 	},
 	{
 		Product: domain.ProductBundle, Slug: "lengkap-kecil", Name: "Paket Lengkap Kecil", PriceMonthlyIDR: 149_000,

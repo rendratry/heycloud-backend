@@ -42,12 +42,12 @@ By default nothing outside your machine is touched: nodes and payments are simul
 | --- | --- | --- |
 | `landing_page` | A page from a template | nginx container |
 | `backend` | Their own app, from a checked ZIP, a public Docker image or a public Git repository with a `Dockerfile` | the client's container |
-| `database` | Private MySQL, MariaDB, PostgreSQL or Valkey server, an add-on to a backend | its own container on the backend's network |
+| `database` | Private MySQL, MariaDB, PostgreSQL or Valkey server, on its own or as an add-on to a backend | its own container, on the backend's network or behind a gate |
 | `bundle` | One of each, for one price | the packages it names |
 
 Each product has any number of sizes, which are rows in `packages` and managed at `/admin/packages`. A bundle has no limits of its own: it names one package of each product and its parts get those limits.
 
-**Databases** have no public port, so only the client's own backend reaches them. The client picks the engine when ordering, at the same price, and cannot change it later:
+**Databases** of a backend have no public port, so only that backend reaches them. Those ordered on their own can be reached from the internet, see *Databases without a backend*. The client picks the engine when ordering, at the same price, and cannot change it later:
 
 | `engine` | Image | Variables the backend gets |
 | --- | --- | --- |
@@ -58,7 +58,19 @@ Each product has any number of sizes, which are rows in `packages` and managed a
 
 Passwords and environment variables are encrypted at rest and never returned to admins. The SQL engines have no storage limit of their own, so the API measures every database each 5 minutes and makes a full one read-only (deleting still works) until there is room. Valkey keeps its data in RAM and refuses new data at half the RAM of the package. A database with an unpaid renewal is read-only too, whatever its engine, and is writable again right after the payment. Moving a backend to another node stops it, copies its database, and only then removes the old one.
 
+**Storage** of every database package is set at `/admin/packages`. More storage reaches existing databases at once. Less storage only applies to new orders: `client_databases.storage_gb` keeps what an existing database had.
+
 To add an engine, extend the `engine` column, `engines` in `render.go`, `NewDatabaseLogin`, `site-compose.yml.tmpl` and the `case` blocks in `node.sh`. MongoDB is left out on purpose: its licence (SSPL) makes a company that sells it as a service publish the source of its whole platform.
+
+### Databases without a backend
+
+A `deployments` row with `template_type = 'database'` and its `client_databases` row, on one invoice. It therefore renews, moves, is backed up and is suspended like any other service.
+
+- **Address.** `<subdomain>.heycloud.id` and a port from 20000 to 29999 that is unique across all nodes, so both stay the same after a move. **Open TCP 20000 to 29999 in the firewall of every server provider**, or clients cannot connect.
+- **Gate.** The database container itself has no public port. `hc-gate-<id>`, an nginx proxy, is the only way in and checks the address of each visitor (`gate.conf.tmpl`). Clients edit the list with `PUT /deployments/{id}/database/access`; it is applied in the background and repeated every minute until the node has it. A new list also ends open connections. IPv4 only.
+- **Encryption** is required. MySQL, MariaDB and PostgreSQL refuse plain connections themselves; for Valkey the gate speaks TLS. Each database has a certificate from a CA of its own, valid for 30 years, whose key is thrown away. Clients download the CA to verify the server.
+- **Administrators** of the engines cannot log in from outside, except the one of Valkey with its own random password.
+- A backend on the same node is seen with an internal address, so it only gets in while the list is open. Order the add-on for that instead.
 
 **Backends keep no files.** Every deployment starts a fresh container, so data belongs in the database.
 
@@ -260,7 +272,7 @@ If everything but the bucket and the master key is lost, `server backup-key` pri
 Set `ORCHESTRATOR_MODE=live`. A server needs:
 
 - Ubuntu, Debian, Fedora, AlmaLinux or Rocky Linux, freshly installed is best
-- ports 80 and 443 free and reachable
+- ports 80 and 443 free and reachable, and TCP 20000 to 29999 for databases without a backend
 - SSH as `root`, or as a user with passwordless `sudo`, with TCP forwarding allowed (the default)
 
 Add the node through `POST /api/v1/admin/nodes`. The API then sets it up over SSH in the background: Docker, Caddy (which obtains HTTPS certificates by itself), node-exporter, cAdvisor and Prometheus. `GET /nodes/{id}/logs` shows the progress. A node receives sites once `is_prepared` is true. `POST /nodes/{id}/setup` repeats the setup, which repairs a node or updates it to the versions in `deploy/templates`; running sites keep working. Every site gets its own container, network, and memory and CPU limits.
@@ -373,7 +385,8 @@ Keep in mind:
 - **Builds run on the node that serves clients**, with at most half of its CPU and memory each.
 - **The disk space of a container is not limited.**
 - **Git and Docker sources must be public.** Private code can be uploaded as a ZIP.
-- **Sizes cannot be changed** after ordering, and databases are not sold without a backend.
+- **Sizes cannot be changed** after ordering.
+- **Database passwords cannot be changed** by clients, and databases are not reachable over IPv6.
 - **No image uploads.** Photos in page templates are links to images hosted elsewhere.
 - **Backups cover client databases only**, not the API's own MySQL (see *Database backups*).
 - **No activity log** of what each admin changed.
@@ -398,7 +411,7 @@ docker run -d --name hc-test-clamav -p 127.0.0.1:3310:3310 clamav/clamav:stable
 TEST_CLAMAV_ADDR=127.0.0.1:3310 go test ./internal/projectzip
 ```
 
-With Docker, `TEST_DOCKER=1 go test ./internal/orchestrator` also runs every database engine for real: login, dump and restore, storage limit and restart.
+With Docker, `TEST_DOCKER=1 go test ./internal/orchestrator` also runs every database engine for real: login, dump and restore, storage limit and restart, and the outside access of databases without a backend. It uses ports 29990 to 29993.
 
 ## Layout
 

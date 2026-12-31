@@ -100,6 +100,7 @@ func (s *Deployments) Start(ctx context.Context) error {
 	s.wg.Go(func() { every(ctx, sslRecheck, s.recheckSSL) })
 	s.wg.Go(func() { everyOr(ctx, databaseRecheck, s.databasesDue, s.CheckDatabases) })
 	s.wg.Go(func() { every(ctx, domainRecheck, s.SyncDomains) })
+	s.wg.Go(func() { every(ctx, accessRecheck, s.SyncAccess) })
 	if s.DNS != nil {
 		s.wg.Go(func() { every(ctx, dnsRecheck, s.SyncDNS) })
 	}
@@ -249,6 +250,12 @@ func (s *Deployments) process(ctx context.Context, j job) {
 	if j.action == actionDomain {
 		if err := s.syncDomain(ctx, j.id); err != nil && ctx.Err() == nil {
 			slog.Error("cannot update the custom domain", "deployment_id", j.id, "error", err)
+		}
+		return
+	}
+	if j.action == actionAccess {
+		if err := s.applyAccess(ctx, j.id); err != nil && ctx.Err() == nil {
+			slog.Error("cannot apply the access list", "deployment_id", j.id, "error", err)
 		}
 		return
 	}
@@ -425,7 +432,11 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 		if err := s.Store.PlaceDatabase(ctx, db.ID, node.ID); err != nil {
 			return d.NodeID, err
 		}
-		if db.Status == domain.DatabaseQueued {
+		if d.IsDatabase() {
+			if err := s.Store.AccessApplied(ctx, db.ID, db.AccessRevision); err != nil {
+				return d.NodeID, err
+			}
+		} else if db.Status == domain.DatabaseQueued {
 			log(domain.LevelInfo, "Database siap dan terhubung ke aplikasi", true)
 		}
 	}
@@ -433,12 +444,16 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 		s.pointSubdomain(ctx, d, node, log)
 	}
 
-	log(domain.LevelInfo, "Memeriksa sertifikat SSL", true)
-	ssl := s.awaitSSL(ctx, node.IPAddress, site.Hosts)
-	if ssl == domain.SSLActive {
-		log(domain.LevelInfo, "Sertifikat SSL aktif", true)
-	} else {
-		log(domain.LevelWarn, "Sertifikat SSL masih diproses", true)
+	// A database without a backend brings its own certificate.
+	ssl := domain.SSLActive
+	if !d.IsDatabase() {
+		log(domain.LevelInfo, "Memeriksa sertifikat SSL", true)
+		ssl = s.awaitSSL(ctx, node.IPAddress, site.Hosts)
+		if ssl == domain.SSLActive {
+			log(domain.LevelInfo, "Sertifikat SSL aktif", true)
+		} else {
+			log(domain.LevelWarn, "Sertifikat SSL masih diproses", true)
+		}
 	}
 	if err := s.Store.MarkDeployed(ctx, id, ssl); err != nil {
 		return d.NodeID, err
@@ -643,6 +658,9 @@ func (s *Deployments) site(ctx context.Context, d domain.Deployment, pkg domain.
 func noun(d domain.Deployment) string {
 	if d.IsApp() {
 		return "Aplikasi"
+	}
+	if d.IsDatabase() {
+		return "Database"
 	}
 	return "Website"
 }

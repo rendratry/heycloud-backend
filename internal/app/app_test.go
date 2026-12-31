@@ -121,6 +121,16 @@ func (f *fakeExecutor) Configure(_ context.Context, t orchestrator.Target, s orc
 	return nil
 }
 
+func (f *fakeExecutor) ApplyAccess(_ context.Context, t orchestrator.Target, s orchestrator.Site, _ orchestrator.LogFunc) error {
+	if err := f.record("access", t); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.site = s
+	return nil
+}
+
 func (f *fakeExecutor) CheckDatabases(_ context.Context, _ orchestrator.Target, limits []orchestrator.DatabaseLimit) ([]orchestrator.DatabaseUsage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -624,7 +634,7 @@ func TestOrderValidationAndExpiry(t *testing.T) {
 		{422, "app_required", merge(landing(object{"subdomain": "tokoa"}), object{"package_id": 4})},
 		{422, "site_required", merge(app(nil), object{"package_id": 1})},
 		{422, "app_required", merge(landing(object{"subdomain": "tokoa"}), object{"package_id": 10})},
-		{422, "wrong_product", merge(app(nil), object{"package_id": 7})},
+		{422, "database_required", merge(app(nil), object{"package_id": 7})},
 		{422, "wrong_product", merge(app(nil), object{"database_package_id": 5})},
 		{422, "wrong_product", merge(landing(object{"subdomain": "tokoa"}), object{"database_package_id": 7})},
 	} {

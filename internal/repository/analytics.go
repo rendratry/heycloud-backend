@@ -85,7 +85,7 @@ func (s *Store) OrderKinds(ctx context.Context, from, to int64) ([]OrderKind, er
 				WHEN x.dbs THEN 'database'
 				ELSE 'other' END AS kind
 			FROM (SELECT i.amount_idr,
-				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = COALESCE(i.renewal_of, i.id) AND d.template_type NOT IN ('docker_app','git_app','zip_app')) AS sites,
+				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = COALESCE(i.renewal_of, i.id) AND d.template_type NOT IN ('docker_app','git_app','zip_app','database')) AS sites,
 				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = COALESCE(i.renewal_of, i.id) AND d.template_type IN ('docker_app','git_app','zip_app')) AS apps,
 				EXISTS (SELECT 1 FROM client_databases c WHERE c.invoice_id = COALESCE(i.renewal_of, i.id)) AS dbs
 				FROM invoices i WHERE i.status = 'paid' AND i.amount_idr > 0 AND i.paid_at >= ? AND i.paid_at < ?) x) k
@@ -154,7 +154,7 @@ func (s *Store) Expiring(ctx context.Context, before int64, limit int) ([]Expiri
 		UNION ALL
 		SELECT d.id, d.site_name, c.package_id, d.user_id, c.expires_at
 			FROM client_databases c JOIN deployments d ON d.id = c.deployment_id
-			WHERE c.status IN ('queued','active') AND d.status <> 'suspended' AND c.expires_at < ?) x`
+			WHERE c.status IN ('queued','active') AND d.status <> 'suspended' AND d.template_type <> 'database' AND c.expires_at < ?) x`
 	var total int
 	if err := s.get(ctx, &total, `SELECT COUNT(*)`+from, before, before); err != nil {
 		return nil, 0, err

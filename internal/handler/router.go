@@ -131,6 +131,7 @@ func (a *API) Routes() (http.Handler, error) {
 			r.Method(http.MethodPut, "/deployments/{id}/app", endpoint(a.updateApp))
 			post(r, "/deployments/{id}/redeploy", a.redeploy)
 			get(r, "/deployments/{id}/database", a.getDatabase)
+			r.With(limit(30, time.Minute)).Method(http.MethodPut, "/deployments/{id}/database/access", endpoint(a.setDatabaseAccess))
 			post(r, "/deployments/{id}/renewal", a.renew(a.ownDeployment, false))
 			post(r, "/deployments/{id}/database/renewal", a.renew(a.ownDeployment, true))
 			get(r, "/deployments/{id}/backups", a.listBackups)

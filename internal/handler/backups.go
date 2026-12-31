@@ -34,7 +34,7 @@ type clientBackup struct {
 }
 
 func (a *API) listBackups(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownWithDatabase(r)
 	if err != nil {
 		return err
 	}
@@ -55,7 +55,7 @@ func (a *API) listBackups(w http.ResponseWriter, r *http.Request) error {
 // restoreDatabase always keeps a copy of the current data. Only staff can
 // skip that, or choose the node.
 func (a *API) restoreDatabase(w http.ResponseWriter, r *http.Request) error {
-	d, err := a.ownApp(r)
+	d, err := a.ownWithDatabase(r)
 	if err != nil {
 		return err
 	}

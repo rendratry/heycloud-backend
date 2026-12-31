@@ -31,9 +31,19 @@ func (s *Store) CreatePackage(ctx context.Context, p *domain.Package) (err error
 }
 
 // UpdatePackage leaves the product out: services were already sold as it.
+// Databases keep the storage they had when the package gets smaller.
 func (s *Store) UpdatePackage(ctx context.Context, p *domain.Package) error {
+	return s.InTx(ctx, func(tx *Store) error { return tx.updatePackage(ctx, p) })
+}
+
+func (s *Store) updatePackage(ctx context.Context, p *domain.Package) error {
 	bundleColumns(p)
-	_, err := s.exec(ctx, `UPDATE packages SET slug = ?, name = ?, description = ?, price_monthly_idr = ?,
+	_, err := s.exec(ctx, `UPDATE client_databases b JOIN packages p ON p.id = b.package_id
+		SET b.storage_gb = GREATEST(b.storage_gb, COALESCE(p.features->'$.storage_gb', 0)) WHERE p.id = ?`, p.ID)
+	if err != nil {
+		return err
+	}
+	_, err = s.exec(ctx, `UPDATE packages SET slug = ?, name = ?, description = ?, price_monthly_idr = ?,
 		price_yearly_idr = ?, features = ?, target_node_tag = ?, bundle_landing_page_id = ?, bundle_backend_id = ?,
 		bundle_database_id = ?, is_active = ? WHERE id = ?`,
 		p.Slug, p.Name, p.Description, p.PriceMonthlyIDR, p.PriceYearlyIDR, p.Features, p.TargetNodeTag,
