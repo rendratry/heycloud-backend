@@ -153,7 +153,7 @@ func (b *Billing) newApp(ctx context.Context, userID, packageID int64, in *AppOr
 	if err != nil {
 		return nil, err
 	}
-	return d, in.AppSource.apply(d)
+	return d, b.Deployments.setSource(ctx, d, in.AppSource)
 }
 
 // soldPackage returns a package that clients may order now.

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"regexp"
@@ -42,6 +43,11 @@ type Config struct {
 	DeployWorkers    int
 	ACMEEmail        string
 
+	// UploadDir keeps the projects that clients send as a ZIP.
+	UploadDir string
+	// ClamAVAddr is the host:port of clamd.
+	ClamAVAddr string
+
 	// Both are empty when DNS records are made by hand.
 	CloudflareAPIToken string
 	CloudflareZoneID   string
@@ -66,6 +72,10 @@ type Config struct {
 // GoogleCallbackPath is where the API receives clients back from Google.
 const GoogleCallbackPath = "/api/v1/auth/google/callback"
 
+// AcceptsUploads is false when clients could upload files that no virus scanner
+// has seen. Development makes do with the built-in checks.
+func (c *Config) AcceptsUploads() bool { return c.ClamAVAddr != "" || c.Env == "development" }
+
 func (c *Config) IsProduction() bool { return c.Env == "production" }
 
 // UseMockPayments is true when no iPaymu credentials are set. Load rejects
@@ -89,6 +99,8 @@ func Load() (*Config, error) {
 		SuperadminPassword: os.Getenv("SUPERADMIN_PASSWORD"),
 		OrchestratorMode:   get("ORCHESTRATOR_MODE", ModeMock),
 		ACMEEmail:          get("ACME_EMAIL", ""),
+		UploadDir:          get("UPLOAD_DIR", "data/uploads"),
+		ClamAVAddr:         get("CLAMAV_ADDR", ""),
 		CloudflareAPIToken: get("CLOUDFLARE_API_TOKEN", ""),
 		CloudflareZoneID:   get("CLOUDFLARE_ZONE_ID", ""),
 		IPaymuEnv:          get("IPAYMU_ENV", "sandbox"),
@@ -148,6 +160,11 @@ func Load() (*Config, error) {
 	}
 	if c.DeployWorkers, err = strconv.Atoi(get("DEPLOY_WORKERS", "3")); err != nil || c.DeployWorkers < 1 {
 		fail("DEPLOY_WORKERS must be a positive integer")
+	}
+	if c.ClamAVAddr != "" {
+		if _, _, err := net.SplitHostPort(c.ClamAVAddr); err != nil {
+			fail("CLAMAV_ADDR must be host:port")
+		}
 	}
 	if (c.CloudflareAPIToken == "") != (c.CloudflareZoneID == "") {
 		fail("CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID must be set together")

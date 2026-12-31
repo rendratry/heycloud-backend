@@ -3,3 +3,4 @@
 /server
 *.test
 coverage.out
+/data/

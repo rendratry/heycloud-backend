@@ -15,6 +15,7 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/handler"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
 	"github.com/rendratry/heycloud-backend/internal/payment"
+	"github.com/rendratry/heycloud-backend/internal/projectzip"
 	"github.com/rendratry/heycloud-backend/internal/registrar"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/service"
@@ -27,6 +28,7 @@ type App struct {
 	Nodes       *service.Nodes
 	Monitoring  *service.Monitoring
 	Deployments *service.Deployments
+	Uploads     *service.Uploads
 	wg          sync.WaitGroup
 }
 
@@ -64,7 +66,16 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	}
 	nodes := &service.Nodes{Store: store, Cipher: cipher, Executor: executor, Monitor: executor, ValidateKeys: live}
 	monitoring := &service.Monitoring{Store: store, Nodes: nodes, Monitor: executor, SitesDomain: cfg.SitesDomain}
-	deployments := &service.Deployments{Store: store, Nodes: nodes, Executor: executor, DNS: records,
+	uploads := &service.Uploads{Store: store, Dir: cfg.UploadDir, Enabled: cfg.AcceptsUploads()}
+	if cfg.ClamAVAddr != "" {
+		uploads.Scanner = projectzip.ClamAV{Addr: cfg.ClamAVAddr}
+	} else {
+		slog.Warn("CLAMAV_ADDR is not set: ZIP uploads are not scanned for viruses, and are only accepted in development")
+	}
+	if err := uploads.Prepare(); err != nil {
+		return nil, err
+	}
+	deployments := &service.Deployments{Uploads: uploads, Store: store, Nodes: nodes, Executor: executor, DNS: records,
 		SitesDomain: cfg.SitesDomain, Workers: cfg.DeployWorkers, SSLAttempts: 6, SSLWait: 5 * time.Second}
 	if live {
 		// Not the resolver of the C library, which hides the CNAME of a name.
@@ -77,12 +88,12 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 		google = service.NewGoogle(auth, cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
 	}
 
-	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Nodes: nodes, Deployments: deployments, Billing: billing,
+	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Uploads: uploads, Nodes: nodes, Deployments: deployments, Billing: billing,
 		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring,
 		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store},
 		Registrar: domains, Mock: mock}
 	routes, err := api.Routes()
-	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Deployments: deployments}, err
+	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Deployments: deployments, Uploads: uploads}, err
 }
 
 // Start runs the background work until ctx is cancelled.
@@ -95,6 +106,7 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	a.wg.Go(func() { a.Billing.Run(ctx) })
 	a.wg.Go(func() { a.Monitoring.Run(ctx) })
+	a.wg.Go(func() { a.Uploads.Run(ctx) })
 	return nil
 }
 

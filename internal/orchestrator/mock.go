@@ -58,8 +58,8 @@ func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFu
 	if s.isApp() {
 		running = "Menjalankan aplikasi"
 	}
-	if source, repo := s.source(); source == "build" {
-		steps = append(steps, mockStep{"Membangun aplikasi dari repositori Git", true}, mockStep{"[mock] built " + repo, false})
+	if source, _ := s.source(); source == "build" {
+		steps = append(steps, mockStep{s.building(), true}, mockStep{"[mock] built " + s.RepoOrImage, false})
 	} else {
 		steps = append(steps, mockStep{fmt.Sprintf("[mock] docker pull %s: image is up to date", s.image()), false})
 	}

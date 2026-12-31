@@ -4,6 +4,7 @@ package orchestrator
 import (
 	"context"
 	"crypto/tls"
+	"io"
 	"net"
 	"time"
 )
@@ -41,6 +42,8 @@ type Site struct {
 	Database *Database
 	// MoveDatabaseFrom is the node that still holds the data.
 	MoveDatabaseFrom *Target
+	// Project is the checked .tar.gz of a TemplateZipApp, only for Provision.
+	Project io.Reader
 }
 
 type EnvVar struct{ Key, Value string }

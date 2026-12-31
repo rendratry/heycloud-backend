@@ -227,10 +227,10 @@ func copyDatabase(ctx context.Context, from, to *connection, deployment string) 
 func (c *connection) upload(ctx context.Context, path, content string) error {
 	dir := path[:strings.LastIndex(path, "/")]
 	var output []string
-	// Compose files hold passwords. Everything else is read by containers that
+	// These files hold passwords. Everything else is read by containers that
 	// run as other users.
 	mode := "644"
-	if strings.HasSuffix(path, "/compose.yml") {
+	if strings.HasSuffix(path, "/compose.yml") || strings.HasSuffix(path, "/build.env") {
 		mode = "600"
 	}
 	// $$ keeps parallel uploads of the shared Caddyfile apart.
@@ -317,10 +317,18 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 			return fmt.Errorf("move the database: %w", err)
 		}
 	}
+	if s.Project != nil {
+		if err := c.pipe(ctx, s.Project, io.Discard, "unpack", id(s)); err != nil {
+			return err
+		}
+		if err := c.upload(ctx, dir+"/build.env", s.buildEnv()); err != nil {
+			return err
+		}
+	}
 	source, repo := s.source()
 	switch {
 	case source == "build":
-		log("info", "Membangun aplikasi dari repositori Git", true)
+		log("info", s.building(), true)
 	case s.isApp():
 		log("info", "Menjalankan aplikasi", true)
 	default:
@@ -339,9 +347,9 @@ func resumeOld(ctx context.Context, t Target, s Site, log LogFunc) {
 }
 
 var clientErrors = map[int]string{
-	20: "Dockerfile tidak ditemukan di folder utama repositori.",
+	20: "Dockerfile tidak ditemukan di folder utama proyek.",
 	21: "Repositori Git tidak bisa diunduh. Periksa alamatnya dan pastikan repositorinya publik.",
-	22: "Aplikasi gagal dibangun dari Dockerfile. Periksa log di atas.",
+	22: "Aplikasi gagal dibangun. Periksa log di atas.",
 	23: "Aplikasi tidak membuka port yang diatur. Periksa port dan log aplikasi di atas.",
 	24: "Image Docker tidak bisa diunduh. Periksa namanya dan pastikan image-nya publik.",
 }

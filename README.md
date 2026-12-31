@@ -41,7 +41,7 @@ By default nothing outside your machine is touched: nodes and payments are simul
 | Product | What the client gets | Runs as |
 | --- | --- | --- |
 | `landing_page` | A page from a template | nginx container |
-| `backend` | Their own app, from a public Docker image or a public Git repository with a `Dockerfile` | the client's container |
+| `backend` | Their own app, from a checked ZIP, a public Docker image or a public Git repository with a `Dockerfile` | the client's container |
 | `database` | Private MySQL 8.4, an add-on to a backend | its own container on the backend's network |
 | `bundle` | One of each, for one price | the packages it names |
 
@@ -71,6 +71,37 @@ Clients see their payments, newest first, through `GET /api/v1/invoices?status=p
 Set your business details in `INVOICE_SELLER_NAME`, `_ADDRESS`, `_NPWP`, `_EMAIL` and `_PHONE`. Empty values are left out. They apply to every download, also of older invoices.
 
 The PDF is a commercial invoice, not a tax invoice (*faktur pajak*), and shows no PPN. A payment confirmed by an admin does not show the admin's note.
+
+## ZIP uploads
+
+A client sends a project as a ZIP to `POST /api/v1/uploads`, gets the list of problems or an upload ID, and uses the ID as the source of a backend. Nothing is stored, built or run before the checks pass (`internal/projectzip`).
+
+**What is checked**
+
+- Limits: 50 MB as a ZIP, 250 MB unpacked, 25 MB per file, 10,000 files. Sizes are counted while reading, so ZIP bombs stop early.
+- Paths that leave the project folder, links, device files, encrypted and duplicate entries are refused.
+- Programs (Windows, Linux, macOS, Android, Java) and archives inside the ZIP are refused, by content and by name.
+- Known patterns of crypto miners, web shells and reverse shells are refused.
+- [ClamAV](https://www.clamav.net) scans every file. When it does not answer, nothing is accepted.
+
+The approved files are repacked, and only that copy is deployed. Its SHA-256 is compared before every deployment. `node_modules`, `vendor` (next to a `composer.json`), `.git`, build caches and system files are left out, because the build creates what it needs.
+
+**What it cannot do.** No check can prove that a program is harmless. The rest depends on isolation: every build, from Git too, runs in a BuildKit of its own with memory, CPU, process and time limits, and every site has its own container and network, few Linux capabilities, and memory, CPU and process limits. Containers still share the kernel of the node, so keep nodes updated and put nothing else on them. Disk use and outgoing traffic of a container are not limited, and cloud metadata addresses are not blocked, so do not put secrets in a server's user data.
+
+**Tech stacks.** A `Dockerfile` in the main folder is used as it is. Without one, `detect.go` recognizes the project and `recipes.go` writes the Dockerfile:
+
+| Files | Runs as |
+| --- | --- |
+| React, Vue, Svelte, Angular, Astro, Gatsby, other projects with a `build` script | built once, served by nginx |
+| Next.js, Nuxt, SvelteKit (`adapter-node`), NestJS, Express and other Node.js servers | Node.js, with npm, pnpm, yarn or bun |
+| Laravel, Symfony, CodeIgniter, plain PHP | Apache with PHP 8.3, or 8.5 when Composer asks for a newer one. Migrations run at every start |
+| Django, FastAPI, Flask, other Python with a `main.py` or `Procfile` | gunicorn or uvicorn. Django migrations run at every start |
+| Go, Java (Maven, Gradle), ASP.NET Core | compiled, then run without the build tools |
+| `index.html` | nginx |
+
+The client's environment variables are available while building, so `VITE_*` and `NEXT_PUBLIC_*` work. Anything else, such as Ruby or Rust, needs a Dockerfile.
+
+**Settings.** `CLAMAV_ADDR` is required outside development; without it uploads are switched off. ClamAV needs about 2 GB of memory and no public port. `UPLOAD_DIR` keeps the approved projects, which later deployments and migrations need, so include it in backups. Uploads that no service uses are deleted after a day. A reverse proxy in front of the API must allow request bodies of 50 MB.
 
 ## Google sign-in
 
@@ -236,8 +267,9 @@ Keep in mind:
 - **Tickets send no email or WhatsApp.** Both sides see new messages in the console only, and messages are text without attachments.
 - **No renewals.** `expires_at` is stored, but nothing bills or suspends a site when it passes.
 - **Storage is only enforced for databases.** Between two checks a database can pass its limit.
-- **Builds have no memory or CPU limit.** Git builds run on the node that serves clients.
-- **Public sources only.** Private repositories and images are not supported.
+- **Builds run on the node that serves clients**, with at most half of its CPU and memory each.
+- **The disk space of a container is not limited.**
+- **Git and Docker sources must be public.** Private code can be uploaded as a ZIP.
 - **Sizes cannot be changed** after ordering, and databases are not sold without a backend.
 - **No image uploads.** Photos in page templates are links to images hosted elsewhere.
 - **No backups** are taken, of databases either.
@@ -256,6 +288,10 @@ The full-flow tests need MySQL and are skipped without `TEST_DB_DSN`. They creat
 ```sh
 docker run -d --name hc-test-mysql -e MYSQL_ROOT_PASSWORD=test -p 127.0.0.1:3307:3306 mysql:8.4
 TEST_DB_DSN='root:test@tcp(127.0.0.1:3307)/' go test ./...
+
+# Also test against a real ClamAV:
+docker run -d --name hc-test-clamav -p 127.0.0.1:3310:3310 clamav/clamav:stable
+TEST_CLAMAV_ADDR=127.0.0.1:3310 go test ./internal/projectzip
 ```
 
 ## Layout
@@ -269,6 +305,7 @@ internal/repository     MySQL queries
 internal/service        auth, orders, billing, routing, node setup, monitoring, deployment workers
 internal/handler        HTTP handlers and middleware
 internal/sitepage       page templates: checks, rendering, built-ins
+internal/projectzip     checks of uploaded ZIPs, tech stack detection, Dockerfiles
 internal/orchestrator   SSHExecutor, MockExecutor
 internal/invoicepdf     PDF invoices
 internal/payment        iPaymu v2, mock gateway
