@@ -10,26 +10,28 @@ import (
 // DeploymentRow adds the joined columns that lists and detail views show.
 type DeploymentRow struct {
 	domain.Deployment
-	PackageName string  `db:"package_name"`
-	UserName    string  `db:"user_name"`
-	UserEmail   string  `db:"user_email"`
-	NodeName    *string `db:"node_name"`
-	NodeIP      *string `db:"node_ip"`
+	PackageName  string  `db:"package_name"`
+	TemplateName *string `db:"template_name"`
+	UserName     string  `db:"user_name"`
+	UserEmail    string  `db:"user_email"`
+	NodeName     *string `db:"node_name"`
+	NodeIP       *string `db:"node_ip"`
 }
 
-const deploymentRows = `SELECT d.*, p.name AS package_name, u.name AS user_name, u.email AS user_email,
+const deploymentRows = `SELECT d.*, p.name AS package_name, t.name AS template_name, u.name AS user_name, u.email AS user_email,
 	n.name AS node_name, n.ip_address AS node_ip
 	FROM deployments d
 	JOIN packages p ON p.id = d.package_id
 	JOIN users u ON u.id = d.user_id
+	LEFT JOIN site_templates t ON t.id = d.template_id
 	LEFT JOIN vps_nodes n ON n.id = d.vps_node_id`
 
 func (s *Store) CreateDeployment(ctx context.Context, d *domain.Deployment) (err error) {
 	d.CreatedAt = Now()
 	d.UpdatedAt = d.CreatedAt
 	d.ID, err = s.insert(ctx, `INSERT INTO deployments
-		(user_id, package_id, site_name, subdomain, custom_domain, template_type, repo_or_image, container_port, status, ssl_status, created_at, updated_at)
-		VALUES (:user_id, :package_id, :site_name, :subdomain, :custom_domain, :template_type, :repo_or_image, :container_port, :status, :ssl_status, :created_at, :updated_at)`, d)
+		(user_id, package_id, site_name, subdomain, custom_domain, template_type, template_id, content, repo_or_image, container_port, status, ssl_status, created_at, updated_at)
+		VALUES (:user_id, :package_id, :site_name, :subdomain, :custom_domain, :template_type, :template_id, :content, :repo_or_image, :container_port, :status, :ssl_status, :created_at, :updated_at)`, d)
 	return err
 }
 
@@ -107,6 +109,11 @@ func (s *Store) SetExpiry(ctx context.Context, id, expiresAt int64) error {
 
 func (s *Store) RenameSite(ctx context.Context, id int64, name string) error {
 	_, err := s.exec(ctx, `UPDATE deployments SET site_name = ?, updated_at = ? WHERE id = ?`, name, Now(), id)
+	return err
+}
+
+func (s *Store) SaveContent(ctx context.Context, id int64, c domain.Content) error {
+	_, err := s.exec(ctx, `UPDATE deployments SET content = ?, updated_at = ? WHERE id = ?`, c, Now(), id)
 	return err
 }
 

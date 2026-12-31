@@ -32,7 +32,7 @@ docker compose --env-file .env -f deploy/docker-compose.yml up -d mysql
 go run ./cmd/server
 ```
 
-The API listens on `http://localhost:8080`. Startup applies migrations and seeds a superadmin, three packages and, in mock mode, two sample nodes. Seeding never overwrites existing data. `server migrate` and `server seed` run those steps alone.
+The API listens on `http://localhost:8080`. Startup applies migrations and seeds a superadmin, three packages, three page templates and, in mock mode, two sample nodes. Seeding never overwrites existing data. `server migrate` and `server seed` run those steps alone.
 
 By default nothing outside your machine is touched: nodes and payments are simulated.
 
@@ -48,6 +48,21 @@ In development with empty iPaymu credentials, `POST /api/v1/dev/invoices/{id}/si
 **Routing.** The least loaded `active` node that carries the package's `target_node_tag` wins. There is no fallback to other tags. If no node fits, the deployment becomes `failed` with the reason in its log, and a superadmin can choose a node and retry.
 
 **Unpaid orders** are closed 6 hours after the due date, which frees the hostname.
+
+## Page templates
+
+Templates live in the `site_templates` table, and a superadmin manages them at `/admin/templates` in the console. No release is needed. `internal/sitepage/builtin` only seeds an empty table.
+
+A template is one HTML page in Go [`html/template`](https://pkg.go.dev/html/template) syntax plus the fields clients fill in. `{{.site_name}}` and `{{.whatsapp}}` are always available; every other value needs a field. Lists are looped over, and the page's own values are reached with `$` inside:
+
+```html
+{{range .products}}
+  <h3>{{.name}}</h3>
+  <a href="https://wa.me/{{$.whatsapp}}?text={{.name}}">Pesan</a>
+{{end}}
+```
+
+Every field may be empty, so wrap optional parts in `{{if .address}}...{{end}}`. Client values are escaped. The template's own HTML and scripts are not, so only add HTML you trust. Edits reach existing sites the next time each one is deployed.
 
 ## Real nodes
 
@@ -74,6 +89,7 @@ The server's SSH host key is pinned on first contact, and a changed key is refus
 - **Domains and DNS are simulated.** `MockRegistrar` returns made-up availability and creates no records. Until a real registrar is connected, `*.heycloud.id` records must be created by hand; each deployment log says which.
 - **No renewals.** `expires_at` is stored, but nothing bills or suspends a site when it passes.
 - **Storage is not enforced.** `storage_gb` is shown to clients, not limited on the node.
+- **No image uploads.** Photos in page templates are links to images hosted elsewhere.
 - **No backups** are taken.
 
 ## Tests
@@ -99,6 +115,7 @@ internal/domain         entities, errors
 internal/repository     MySQL queries
 internal/service        auth, orders, billing, routing, deployment workers
 internal/handler        HTTP handlers and middleware
+internal/sitepage       page templates: checks, rendering, built-ins
 internal/orchestrator   SSHExecutor, MockExecutor
 internal/payment        iPaymu v2, mock gateway
 internal/registrar      registrar interface, mock

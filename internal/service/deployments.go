@@ -11,6 +11,7 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
 	"github.com/rendratry/heycloud-backend/internal/registrar"
 	"github.com/rendratry/heycloud-backend/internal/repository"
+	"github.com/rendratry/heycloud-backend/internal/sitepage"
 )
 
 const (
@@ -157,8 +158,34 @@ func (s *Deployments) Rename(ctx context.Context, d domain.Deployment, name stri
 	if err := s.Store.RenameSite(ctx, d.ID, name); err != nil {
 		return err
 	}
-	usesName := d.TemplateType == domain.TemplateCompanyProfile || d.TemplateType == domain.TemplateProductCatalog
-	if d.Status == domain.StatusActive && usesName && name != d.SiteName {
+	if d.Status == domain.StatusActive && d.TemplateType == domain.TemplatePage && name != d.SiteName {
+		return s.Provision(ctx, d.ID)
+	}
+	return nil
+}
+
+// SaveContent stores what the client filled in and republishes a live site.
+func (s *Deployments) SaveContent(ctx context.Context, d domain.Deployment, in domain.Content) error {
+	if d.TemplateType != domain.TemplatePage || d.TemplateID == nil {
+		return domain.E(domain.KindConflict, "no_content", "this site is not made from a page template")
+	}
+	// A suspended site is not redeployed when it returns, so it would keep the
+	// old page.
+	if d.Status != domain.StatusPendingPayment && d.Status != domain.StatusActive && d.Status != domain.StatusFailed {
+		return domain.E(domain.KindConflict, "invalid_state", "the content of a %s deployment cannot be changed", d.Status)
+	}
+	t, err := s.Store.SiteTemplateByID(ctx, *d.TemplateID)
+	if err != nil {
+		return err
+	}
+	content, err := sitepage.Clean(t.Fields, in)
+	if err != nil {
+		return err
+	}
+	if err := s.Store.SaveContent(ctx, d.ID, content); err != nil {
+		return err
+	}
+	if d.Status == domain.StatusActive {
 		return s.Provision(ctx, d.ID)
 	}
 	return nil
@@ -259,6 +286,15 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 	site, err := s.site(ctx, d, pkg)
 	if err != nil {
 		return d.NodeID, err
+	}
+	if d.TemplateID != nil {
+		t, err := s.Store.SiteTemplateByID(ctx, *d.TemplateID)
+		if err != nil {
+			return d.NodeID, err
+		}
+		if site.Page, err = sitepage.Render(t, d.SiteName, site.WhatsApp, d.Content); err != nil {
+			return d.NodeID, err
+		}
 	}
 	log := s.logger(ctx, id, d.NodeID, domain.ActionProvision)
 	log(domain.LevelInfo, fmt.Sprintf("deploying to node %s (%s)", node.Name, node.IPAddress), false)

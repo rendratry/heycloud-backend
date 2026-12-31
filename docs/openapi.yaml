@@ -170,6 +170,50 @@ paths:
                 required:
                 - data
       security: []
+  /api/v1/templates:
+    get:
+      tags:
+      - Catalogue
+      summary: List the page templates clients can choose
+      operationId: getApiV1Templates
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TemplateSummary'
+                required:
+                - data
+  /api/v1/templates/{id}/preview:
+    get:
+      tags:
+      - Catalogue
+      summary: Show a template with sample content
+      operationId: getApiV1TemplatesByidPreview
+      security: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: The page itself, for an iframe or a new tab. Its CSP sandboxes it.
+          content:
+            text/html:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/Error'
   /api/v1/domains/check:
     get:
       tags:
@@ -436,6 +480,82 @@ paths:
         '401':
           $ref: '#/components/responses/Error'
         '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/content:
+    get:
+      tags:
+      - Client
+      summary: Read what the client filled in, and the fields to show
+      operationId: getApiV1DeploymentsByidContent
+      description: >-
+        404 for sites that are not made from a page template.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SiteContent'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - Client
+      summary: Replace the content
+      operationId: putApiV1DeploymentsByidContent
+      description: >-
+        Allowed while status is pending_payment, active or failed. An active site is redeployed. Unknown keys and empty rows are dropped.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                content:
+                  $ref: '#/components/schemas/TemplateContent'
+              required:
+              - content
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SiteContent'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
           $ref: '#/components/responses/Error'
   /api/v1/invoices:
     get:
@@ -1269,6 +1389,192 @@ paths:
           $ref: '#/components/responses/Error'
         '422':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/templates:
+    get:
+      tags:
+      - Admin billing
+      summary: List all templates, without their HTML
+      operationId: getApiV1AdminTemplates
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SiteTemplateListItem'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Admin billing
+      summary: Add a template
+      operationId: postApiV1AdminTemplates
+      description: >-
+        The template is rendered with its sample and with no content before it is saved. invalid_template carries the reason in message.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateInput'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SiteTemplate'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/templates/preview:
+    post:
+      tags:
+      - Admin billing
+      summary: Render an unsaved template with its sample
+      operationId: postApiV1AdminTemplatesPreview
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateDraft'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      html:
+                        type: string
+                    required:
+                    - html
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/templates/{id}:
+    get:
+      tags:
+      - Admin billing
+      summary: Read a template with its HTML
+      operationId: getApiV1AdminTemplatesByid
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SiteTemplate'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    put:
+      tags:
+      - Admin billing
+      summary: Replace a template
+      operationId: putApiV1AdminTemplatesByid
+      description: >-
+        Sites that use it change the next time they are deployed.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TemplateInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SiteTemplate'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Admin billing
+      summary: Delete an unused template
+      operationId: deleteApiV1AdminTemplatesByid
+      description: >-
+        409 template_in_use while a site uses it. Deactivate it instead.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '204':
+          description: Deleted
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/invoices:
     get:
       tags:
@@ -1613,6 +1919,165 @@ components:
       - price_yearly_idr
       - features
       - is_active
+    TemplateSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        description:
+          type: string
+      required:
+      - id
+      - name
+      - description
+    TemplateField:
+      type: object
+      properties:
+        key:
+          type: string
+          pattern: ^[a-z][a-z0-9_]*$
+          maxLength: 40
+          description: Used in the HTML as {{.key}}. site_name and whatsapp are always available and cannot be declared.
+        label:
+          type: string
+          maxLength: 120
+        hint:
+          type: string
+          maxLength: 200
+        type:
+          type: string
+          enum:
+          - text
+          - textarea
+          - url
+          - list
+          description: Limits are 200 characters for text, 5000 for textarea and 100 rows for list. url must be https.
+        columns:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/TemplateField'
+          description: Only for list, and required there. Columns cannot be lists.
+      required:
+      - key
+      - label
+      - type
+    TemplateContent:
+      type: object
+      additionalProperties: true
+      description: Field keys to strings, or to arrays of objects for lists.
+    SiteContent:
+      type: object
+      properties:
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/TemplateField'
+        content:
+          $ref: '#/components/schemas/TemplateContent'
+      required:
+      - fields
+      - content
+    TemplateDraft:
+      type: object
+      properties:
+        html:
+          type: string
+          maxLength: 500000
+          description: A whole page in Go html/template syntax.
+        fields:
+          type: array
+          maxItems: 40
+          items:
+            $ref: '#/components/schemas/TemplateField'
+        sample_name:
+          type: string
+          maxLength: 120
+        sample:
+          $ref: '#/components/schemas/TemplateContent'
+      required:
+      - html
+      - sample_name
+    TemplateInput:
+      allOf:
+      - $ref: '#/components/schemas/TemplateDraft'
+      - type: object
+        properties:
+          name:
+            type: string
+            maxLength: 120
+          description:
+            type: string
+            maxLength: 500
+          is_active:
+            type: boolean
+        required:
+        - name
+        - is_active
+    SiteTemplate:
+      allOf:
+      - $ref: '#/components/schemas/TemplateInput'
+      - type: object
+        properties:
+          id:
+            type: integer
+            format: int64
+          created_at:
+            type: integer
+            format: int64
+            description: Unix epoch milliseconds (UTC)
+          updated_at:
+            type: integer
+            format: int64
+            description: Unix epoch milliseconds (UTC)
+        required:
+        - id
+        - created_at
+        - updated_at
+    SiteTemplateListItem:
+      type: object
+      description: A SiteTemplate without html.
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        description:
+          type: string
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/TemplateField'
+        sample_name:
+          type: string
+        sample:
+          $ref: '#/components/schemas/TemplateContent'
+        is_active:
+          type: boolean
+        created_at:
+          type: integer
+          format: int64
+        updated_at:
+          type: integer
+          format: int64
+        sites:
+          type: integer
+          description: Sites using it, without cancelled orders.
+      required:
+      - id
+      - name
+      - description
+      - fields
+      - sample_name
+      - sample
+      - is_active
+      - created_at
+      - updated_at
+      - sites
     DomainCheck:
       type: object
       properties:
@@ -1675,10 +2140,13 @@ components:
         template_type:
           type: string
           enum:
-          - company_profile
-          - product_catalog
+          - page
           - static_site
           - docker_app
+        template_id:
+          type: integer
+          format: int64
+          description: 'page only, and required there: an id from GET /api/v1/templates.'
         repo_or_image:
           type: string
           maxLength: 300
@@ -1734,10 +2202,19 @@ components:
         template_type:
           type: string
           enum:
-          - company_profile
-          - product_catalog
+          - page
           - static_site
           - docker_app
+        template_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Set while template_type is page.
+        template_name:
+          type:
+          - string
+          - 'null'
         repo_or_image:
           type: string
         container_port:
@@ -1796,6 +2273,8 @@ components:
       - subdomain
       - custom_domain
       - template_type
+      - template_id
+      - template_name
       - repo_or_image
       - container_port
       - status

@@ -82,6 +82,41 @@ type Package struct {
 	CreatedAt       int64           `db:"created_at" json:"created_at"`
 }
 
+const (
+	FieldText     = "text"
+	FieldTextarea = "textarea"
+	FieldURL      = "url"
+	FieldList     = "list"
+)
+
+// TemplateField is one value that clients fill in. HTML reads it by its key.
+type TemplateField struct {
+	Key   string `json:"key" validate:"required,max=40"`
+	Label string `json:"label" validate:"required,max=120"`
+	Hint  string `json:"hint" validate:"max=200"`
+	Type  string `json:"type" validate:"required,oneof=text textarea url list"`
+	// Columns describes one row of a list, and is empty for other types.
+	Columns []TemplateField `json:"columns,omitempty" validate:"max=10,dive"`
+}
+
+type TemplateFields []TemplateField
+
+// Content maps field keys to strings, or to arrays of objects for lists.
+type Content map[string]any
+
+type SiteTemplate struct {
+	ID          int64          `db:"id" json:"id"`
+	Name        string         `db:"name" json:"name"`
+	Description string         `db:"description" json:"description"`
+	HTML        string         `db:"html" json:"html,omitempty"` // left out of lists
+	Fields      TemplateFields `db:"fields" json:"fields"`
+	SampleName  string         `db:"sample_name" json:"sample_name"`
+	Sample      Content        `db:"sample" json:"sample"`
+	IsActive    bool           `db:"is_active" json:"is_active"`
+	CreatedAt   int64          `db:"created_at" json:"created_at"`
+	UpdatedAt   int64          `db:"updated_at" json:"updated_at"`
+}
+
 type DeploymentStatus string
 
 const (
@@ -95,10 +130,10 @@ const (
 )
 
 const (
-	TemplateCompanyProfile = "company_profile"
-	TemplateProductCatalog = "product_catalog"
-	TemplateStaticSite     = "static_site"
-	TemplateDockerApp      = "docker_app"
+	// TemplatePage is a page rendered from a SiteTemplate.
+	TemplatePage       = "page"
+	TemplateStaticSite = "static_site"
+	TemplateDockerApp  = "docker_app"
 
 	SSLPending = "pending"
 	SSLActive  = "active"
@@ -115,6 +150,8 @@ type Deployment struct {
 	Subdomain      *string          `db:"subdomain"`
 	CustomDomain   *string          `db:"custom_domain"`
 	TemplateType   string           `db:"template_type"`
+	TemplateID     *int64           `db:"template_id"` // set for TemplatePage
+	Content        Content          `db:"content"`
 	RepoOrImage    string           `db:"repo_or_image"`
 	ContainerPort  int              `db:"container_port"`
 	Status         DeploymentStatus `db:"status"`
@@ -199,6 +236,32 @@ func (f PackageFeatures) Value() (driver.Value, error) {
 }
 
 func (f *PackageFeatures) Scan(src any) error { return scanJSON(src, f) }
+
+func (f TemplateFields) Value() (driver.Value, error) {
+	if f == nil {
+		return "[]", nil
+	}
+	b, err := json.Marshal([]TemplateField(f))
+	return string(b), err
+}
+
+func (f *TemplateFields) Scan(src any) error { return scanJSON(src, f) }
+
+func (c Content) Value() (driver.Value, error) {
+	if c == nil {
+		return "{}", nil
+	}
+	b, err := json.Marshal(map[string]any(c))
+	return string(b), err
+}
+
+func (c *Content) Scan(src any) error {
+	if src == nil {
+		*c = Content{}
+		return nil
+	}
+	return scanJSON(src, c)
+}
 
 func scanJSON(src, dst any) error {
 	switch v := src.(type) {

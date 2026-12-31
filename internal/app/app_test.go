@@ -33,6 +33,7 @@ type fakeExecutor struct {
 	mu    sync.Mutex
 	fail  error
 	calls []string
+	page  string // last page deployed
 }
 
 func (f *fakeExecutor) record(name string, t orchestrator.Target) error {
@@ -66,6 +67,9 @@ func (f *fakeExecutor) Provision(ctx context.Context, t orchestrator.Target, s o
 	if err := f.record("provision", t); err != nil {
 		return err
 	}
+	f.mu.Lock()
+	f.page = s.Page
+	f.mu.Unlock()
 	return f.MockExecutor.Provision(ctx, t, s, log)
 }
 
@@ -201,7 +205,7 @@ func (s *session) want(status int, method, path string, body any) object {
 
 func (s *session) order(subdomain string) (deployment, invoice int) {
 	s.t.Helper()
-	d := s.want(201, "POST", "/orders", object{"package_id": 1, "billing_cycle": "monthly", "site_name": "Toko Budi", "subdomain": subdomain, "template_type": "company_profile"})
+	d := s.want(201, "POST", "/orders", object{"package_id": 1, "billing_cycle": "monthly", "site_name": "Toko Budi", "subdomain": subdomain, "template_type": "page", "template_id": 1})
 	return num(d["deployment"].(object)["id"]), num(d["invoice"].(object)["id"])
 }
 
@@ -462,7 +466,7 @@ func TestOrderValidationAndExpiry(t *testing.T) {
 	e := newEnv(t)
 	client := e.client("budi@example.com")
 	base := func(extra object) object {
-		o := object{"package_id": 1, "billing_cycle": "monthly", "site_name": "Toko", "template_type": "company_profile"}
+		o := object{"package_id": 1, "billing_cycle": "monthly", "site_name": "Toko", "template_type": "page", "template_id": 1}
 		for k, v := range extra {
 			o[k] = v
 		}
@@ -478,6 +482,7 @@ func TestOrderValidationAndExpiry(t *testing.T) {
 		{409, "subdomain_taken", object{"subdomain": "admin"}},
 		{422, "invalid_custom_domain", object{"custom_domain": "admin.heycloud.id"}},
 		{422, "invalid_image", object{"subdomain": "tokoa", "template_type": "docker_app", "repo_or_image": "nginx; reboot"}},
+		{409, "template_unavailable", object{"subdomain": "tokoa", "template_id": 99}},
 		{422, "invalid_repo", object{"subdomain": "tokoa", "template_type": "static_site", "repo_or_image": "file:///etc"}},
 		{404, "not_found", object{"subdomain": "tokoa", "package_id": 99}},
 	} {
@@ -522,6 +527,102 @@ func TestInterruptedDeploymentResumes(t *testing.T) {
 	if ids, _ := e.store.QueuedDeployments(t.Context()); len(ids) != 1 {
 		t.Fatalf("got %v", ids)
 	}
+}
+
+func (f *fakeExecutor) lastPage() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.page
+}
+
+func TestTemplates(t *testing.T) {
+	e := newEnv(t)
+	admin, budi, sari, anyone := e.admin(), e.client("budi@example.com"), e.client("sari@example.com"), e.anonymous()
+	if _, list, _ := anyone.do("GET", "/templates", nil); len(list["data"].([]any)) != 3 {
+		t.Fatalf("unexpected templates %v", list)
+	}
+	res, err := http.Get(e.url + "/api/v1/templates/2/preview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Security-Policy"), "sandbox allow-scripts") {
+		t.Fatalf("previews must be sandboxed: %d %v", res.StatusCode, res.Header)
+	}
+
+	// A template added in the console can be ordered, filled in and deployed.
+	in := object{"name": "Undangan", "description": "", "html": "<h1>{{.site_name}}</h1><p>{{.title}}</p>", "sample_name": "Contoh",
+		"fields": []object{{"key": "title", "label": "Judul", "type": "text"}}, "sample": object{"title": "Halo"}, "is_active": true}
+	budi.want(403, "POST", "/admin/templates", in)
+	id := num(admin.want(201, "POST", "/admin/templates", in)["id"])
+	path := fmt.Sprintf("/admin/templates/%d", id)
+	if got := admin.want(200, "POST", "/admin/templates/preview", object{"html": in["html"], "fields": in["fields"], "sample_name": "A", "sample": in["sample"]}); got["html"] != "<h1>A</h1><p>Halo</p>" {
+		t.Fatalf("unexpected preview %v", got)
+	}
+	d := budi.want(201, "POST", "/orders", object{"package_id": 1, "billing_cycle": "monthly", "site_name": "Toko Budi", "subdomain": "tokobudi", "template_type": "page", "template_id": id})
+	site, inv := num(d["deployment"].(object)["id"]), num(d["invoice"].(object)["id"])
+	content := fmt.Sprintf("/deployments/%d/content", site)
+	sari.want(404, "GET", content, nil)
+	sari.want(404, "PUT", content, object{"content": object{"title": "x"}})
+	budi.want(422, "PUT", content, object{"content": object{"title": 5}})
+	budi.want(200, "PUT", content, object{"content": object{"title": "Buka <hari> ini"}})
+	budi.want(200, "POST", fmt.Sprintf("/dev/invoices/%d/simulate-payment", inv), nil)
+	if d := admin.awaitStatus(site, "active"); d["template_name"] != "Undangan" {
+		t.Fatalf("unexpected deployment %v", d)
+	}
+	if got := e.exec.lastPage(); got != "<h1>Toko Budi</h1><p>Buka &lt;hari&gt; ini</p>" {
+		t.Fatalf("deployed %q", got)
+	}
+	budi.want(200, "PUT", content, object{"content": object{"title": "Tutup"}})
+	admin.awaitStatus(site, "active")
+	if !strings.Contains(e.exec.lastPage(), "Tutup") {
+		t.Fatal("new content must be republished")
+	}
+
+	// Editing must not break sites, and a used template stays.
+	in["html"] = "{{.gone}}"
+	if got := admin.want(422, "PUT", path, in); got["code"] != "invalid_template" {
+		t.Fatalf("unexpected error %v", got)
+	}
+	if got := admin.want(409, "DELETE", path, nil); got["code"] != "template_in_use" {
+		t.Fatalf("unexpected error %v", got)
+	}
+	in["html"], in["is_active"] = "<b>{{.site_name}}</b>", false
+	admin.want(200, "PUT", path, in)
+	anyone.want(404, "GET", fmt.Sprintf("/templates/%d/preview", id), nil)
+	budi.want(409, "POST", "/orders", object{"package_id": 1, "billing_cycle": "monthly", "site_name": "Dua", "subdomain": "tokodua", "template_type": "page", "template_id": id})
+	admin.want(202, "POST", fmt.Sprintf("/admin/deployments/%d/provision", site), nil)
+	admin.awaitStatus(site, "active")
+	if e.exec.lastPage() != "<b>Toko Budi</b>" {
+		t.Fatalf("deployed %q", e.exec.lastPage())
+	}
+	admin.want(204, "DELETE", "/admin/templates/3", nil)
+	admin.want(404, "DELETE", "/admin/templates/3", nil)
+}
+
+// Sites ordered before templates were editable keep their page.
+func TestLegacyPagesAreAdopted(t *testing.T) {
+	e := newEnv(t)
+	client := e.client("budi@example.com")
+	id, _ := client.order("tokobudi")
+	db, err := sql.Open("mysql", e.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, q := range []string{"UPDATE deployments SET template_id = NULL, content = NULL, template_type = 'product_catalog'", "DELETE FROM site_templates"} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cipher, _ := crypto.New(bytes.Repeat([]byte{1}, 32))
+	if err := service.Seed(t.Context(), &config.Config{OrchestratorMode: "mock"}, e.store, cipher); err != nil {
+		t.Fatal(err)
+	}
+	if d := client.want(200, "GET", fmt.Sprintf("/deployments/%d", id), nil); d["template_type"] != "page" || d["template_name"] != "Katalog Produk + WhatsApp" {
+		t.Fatalf("unexpected deployment %v", d)
+	}
+	client.want(200, "GET", fmt.Sprintf("/deployments/%d/content", id), nil)
 }
 
 func TestDomainCheck(t *testing.T) {
