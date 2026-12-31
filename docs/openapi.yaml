@@ -1397,7 +1397,7 @@ paths:
       operationId: postApiV1DeploymentsByidRenewal
       description: >-
         Returns the open renewal, or creates one for the term after the current one. Renewals also appear by themselves,
-        7 days before the end of a monthly term and 30 days before the end of a yearly one. Errors: not_renewable.
+        10 days before the end of the term. Errors: not_renewable.
       parameters:
       - name: id
         in: path
@@ -1431,7 +1431,7 @@ paths:
       operationId: postApiV1DeploymentsByidDatabaseRenewal
       description: >-
         Returns the open renewal, or creates one for the term after the current one. Renewals also appear by themselves,
-        7 days before the end of a monthly term and 30 days before the end of a yearly one. Errors: not_renewable.
+        10 days before the end of the term. Errors: not_renewable.
       parameters:
       - name: id
         in: path
@@ -3161,7 +3161,7 @@ paths:
       operationId: postApiV1AdminDeploymentsByidRenewal
       description: >-
         Returns the open renewal, or creates one for the term after the current one. Renewals also appear by themselves,
-        7 days before the end of a monthly term and 30 days before the end of a yearly one. Errors: not_renewable.
+        10 days before the end of the term. Errors: not_renewable.
       parameters:
       - name: id
         in: path
@@ -3199,7 +3199,7 @@ paths:
       operationId: postApiV1AdminDeploymentsByidDatabaseRenewal
       description: >-
         Returns the open renewal, or creates one for the term after the current one. Renewals also appear by themselves,
-        7 days before the end of a monthly term and 30 days before the end of a yearly one. Errors: not_renewable.
+        10 days before the end of the term. Errors: not_renewable.
       parameters:
       - name: id
         in: path

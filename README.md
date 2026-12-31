@@ -81,8 +81,8 @@ Every 5 minutes the API moves each service along. `internal/domain/renewal.go` h
 
 | When | What happens |
 | --- | --- |
-| 7 days before a monthly term ends, 30 days before a yearly one | the renewal invoice is created and emailed |
-| 3 days and 1 day before | reminder |
+| 10 days before the term ends, monthly or yearly | the renewal invoice is created and emailed |
+| 5 days and 1 day before | reminder |
 | at the end of the term | reminder, the service keeps running for 3 more days |
 | 3 days after | the service is suspended; its data stays |
 | 30 days after | the invoice expires; the client can ask for a new one from the service page |

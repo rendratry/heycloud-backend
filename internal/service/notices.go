@@ -97,7 +97,7 @@ func (m *Mail) renewalDue(ctx context.Context, tx *repository.Store, inv reposit
 				l.Pick("Data Anda tetap tersimpan. Database bisa ditulis lagi otomatis setelah tagihannya dibayar.", "Your data is kept. The database becomes writable again automatically once the invoice is paid.")}
 		}
 	case domain.NoticeOverdue:
-		message.Subject = l.Pick("Perpanjangan "+inv.SiteName+" lewat jatuh tempo", "The renewal of "+inv.SiteName+" is overdue")
+		message.Subject = l.Pick("Perpanjangan "+inv.SiteName+" jatuh tempo "+l.Date(inv.DueAt), "The renewal of "+inv.SiteName+" was due on "+l.Date(inv.DueAt))
 		message.Lines = []string{l.Pick(service+" masih berjalan, tetapi tagihan perpanjangannya sudah jatuh tempo. Kalau belum dibayar sampai "+end+", "+consequence+".", service+" is still running, but its renewal invoice is overdue. If it is not paid by "+end+", "+consequence+".")}
 	default:
 		message.Subject = l.Pick("Perpanjang "+inv.SiteName+" sebelum "+l.Date(inv.DueAt), "Renew "+inv.SiteName+" before "+l.Date(inv.DueAt))

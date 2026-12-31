@@ -11,7 +11,7 @@ func TestNoticeAt(t *testing.T) {
 		before time.Duration
 		want   RenewalNotice
 	}{
-		{7 * day, NoticeIssued}, {3*day + time.Minute, NoticeIssued}, {3 * day, NoticeSoon}, {25 * time.Hour, NoticeSoon},
+		{10*day + time.Minute, NoticeNone}, {10 * day, NoticeIssued}, {5*day + time.Minute, NoticeIssued}, {5 * day, NoticeSoon}, {25 * time.Hour, NoticeSoon},
 		{day, NoticeLastDay}, {time.Minute, NoticeLastDay}, {0, NoticeOverdue}, {-3 * day, NoticeOverdue}, {-3*day - time.Minute, NoticeCutOff},
 	} {
 		if got := NoticeAt(due.UnixMilli(), due.Add(-c.before).UnixMilli()); got != c.want {
