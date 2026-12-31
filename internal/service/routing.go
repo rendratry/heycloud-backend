@@ -62,7 +62,7 @@ func (s *Deployments) AssignNode(ctx context.Context, id, nodeID int64) error {
 				return err
 			}
 			if !ok {
-				return domain.E(domain.KindConflict, "node_unavailable", "the node is not active or has no free capacity")
+				return domain.E(domain.KindConflict, "node_unavailable", "the node is not active, not set up yet or has no free capacity")
 			}
 			if d.Status == domain.StatusPendingPayment && d.NodeID != nil {
 				// Nothing was deployed there yet, so there is nothing to clean up.

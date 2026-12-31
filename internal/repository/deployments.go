@@ -212,3 +212,11 @@ func (s *Store) Overview(ctx context.Context) (o Overview, err error) {
 	}
 	return o, s.get(ctx, &o.PaidRevenueIDR, `SELECT CAST(COALESCE(SUM(amount_idr), 0) AS SIGNED) FROM invoices WHERE status = 'paid'`)
 }
+
+// MonitoredSites lists the services that run on a node, or were stopped there.
+// nodeID 0 means every node.
+func (s *Store) MonitoredSites(ctx context.Context, nodeID int64) ([]DeploymentRow, error) {
+	out := []DeploymentRow{}
+	return out, s.list(ctx, &out, deploymentRows+` WHERE d.vps_node_id IS NOT NULL AND d.deployed_at IS NOT NULL
+		AND d.status <> 'cancelled' AND (? = 0 OR d.vps_node_id = ?) ORDER BY d.id`, nodeID, nodeID)
+}

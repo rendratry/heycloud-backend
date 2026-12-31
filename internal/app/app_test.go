@@ -35,7 +35,8 @@ type fakeExecutor struct {
 	calls []string
 	page  string // last page deployed
 	site  orchestrator.Site
-	usage int // MB reported for every database
+	usage int           // MB reported for every database
+	hold  chan struct{} // keeps setups from finishing
 }
 
 func (f *fakeExecutor) record(name string, t orchestrator.Target) error {
@@ -146,7 +147,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	exec := &fakeExecutor{}
-	a.Deployments.Executor = exec
+	a.Deployments.Executor, a.Nodes.Executor, a.Nodes.Monitor, a.Monitoring.Monitor = exec, exec, exec, exec
 	if err := a.Start(ctx); err != nil {
 		t.Fatal(err)
 	}

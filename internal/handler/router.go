@@ -27,6 +27,7 @@ type API struct {
 	Billing     *service.Billing
 	Templates   *service.Templates
 	Vouchers    *service.Vouchers
+	Monitoring  *service.Monitoring
 	Registrar   registrar.Registrar
 	// Mock is set only while the mock payment gateway is in use.
 	Mock *payment.MockGateway
@@ -125,6 +126,13 @@ func (a *API) Routes() (http.Handler, error) {
 				r.Method(http.MethodPut, "/nodes/{id}", endpoint(a.adminUpdateNode))
 				r.Method(http.MethodDelete, "/nodes/{id}", endpoint(a.adminDeleteNode))
 				post(r, "/nodes/{id}/test", a.adminTestNode)
+				post(r, "/nodes/{id}/setup", a.adminSetupNode)
+				get(r, "/nodes/{id}/logs", a.adminNodeLogs)
+
+				get(r, "/monitoring/nodes", a.adminNodeMetrics)
+				get(r, "/monitoring/nodes/{id}", a.adminNodeSeries)
+				get(r, "/monitoring/sites", a.adminSiteUsage)
+				get(r, "/monitoring/sites/{id}", a.adminSiteSeries)
 
 				get(r, "/deployments", a.adminListDeployments)
 				get(r, "/deployments/{id}", a.adminGetDeployment)

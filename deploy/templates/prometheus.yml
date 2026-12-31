@@ -1,0 +1,39 @@
+# Keeps only the series that internal/orchestrator/metrics.go reads.
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: server
+    static_configs:
+      - targets: [127.0.0.1:19100]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: node_(boot_time_seconds|cpu_seconds_total|filesystem_(avail|free|size)_bytes|load1|memory_Mem(Available|Total)_bytes|network_(receive|transmit)_bytes_total)
+        action: keep
+
+  - job_name: containers
+    static_configs:
+      - targets: [127.0.0.1:19101]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: container_(cpu_usage_seconds_total|memory_working_set_bytes|spec_cpu_period|spec_cpu_quota|spec_memory_limit_bytes)
+        action: keep
+      - source_labels: [name]
+        regex: (hc|heycloud)-.+
+        action: keep
+      - regex: id|image
+        action: labeldrop
+
+  - job_name: websites
+    authorization:
+      credentials_file: /etc/prometheus/caddy-token
+    static_configs:
+      - targets: [127.0.0.1:19180]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: caddy_http_(request_duration_seconds_(bucket|count)|response_size_bytes_sum)
+        action: keep
+      # Requests for names that no site uses, and Prometheus itself.
+      - source_labels: [host]
+        regex: _other
+        action: drop

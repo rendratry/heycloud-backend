@@ -43,6 +43,9 @@ type nodeView struct {
 	RAMMB              int               `json:"ram_mb"`
 	DiskGB             int               `json:"disk_gb"`
 	Status             string            `json:"status"`
+	SetupStatus        string            `json:"setup_status"`
+	SetupError         string            `json:"setup_error"`
+	IsPrepared         bool              `json:"is_prepared"`
 	Tags               domain.StringList `json:"tags"`
 	LastCheckedAt      *int64            `json:"last_checked_at"`
 	CreatedAt          int64             `json:"created_at"`
@@ -53,6 +56,7 @@ func viewNode(n domain.Node) nodeView {
 	v := nodeView{ID: n.ID, Name: n.Name, Provider: n.Provider, Region: n.Region, IPAddress: n.IPAddress, SSHPort: n.SSHPort,
 		SSHUser: n.SSHUser, AuthType: n.AuthType, HasCredential: n.EncryptedCredential != "", MaxDeployments: n.MaxDeployments,
 		CurrentDeployments: n.CurrentDeployments, CPUCores: n.CPUCores, RAMMB: n.RAMMB, DiskGB: n.DiskGB, Status: n.Status, Tags: n.Tags,
+		SetupStatus: n.SetupStatus, SetupError: n.SetupError, IsPrepared: n.IsPrepared,
 		LastCheckedAt: n.LastCheckedAt, CreatedAt: n.CreatedAt, UpdatedAt: n.UpdatedAt}
 	if n.SSHHostKey != nil {
 		if key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(*n.SSHHostKey)); err == nil {
