@@ -218,7 +218,7 @@ func (s *Mining) save(ctx context.Context, found map[int64]domain.MiningSignals,
 		if len(news) == 0 {
 			return nil
 		}
-		return s.Alerts.notify(ctx, tx, miningMessage(news, s.Alerts.Mail.Link("/admin/security")))
+		return s.Alerts.notify(ctx, tx, miningMessage(news, s.Alerts.Mail.Link("/admin/mining")))
 	})
 }
 

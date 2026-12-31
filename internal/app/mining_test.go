@@ -103,7 +103,7 @@ func TestMiningIsSuspendedByStaffOnly(t *testing.T) {
 	if c["level"] != "certain" || len(c["signals"].([]any)) != 2 {
 		t.Fatalf("unexpected case %v", c)
 	}
-	if mail := m.one(m.box, "terdeteksi menambang"); mail.to != "admin@heycloud.id" || !strings.HasSuffix(mail.Button.URL, "/admin/security") {
+	if mail := m.one(m.box, "terdeteksi menambang"); mail.to != "admin@heycloud.id" || !strings.HasSuffix(mail.Button.URL, "/admin/mining") {
 		t.Fatalf("unexpected email %+v", mail)
 	}
 	if got := m.admin.want(200, "GET", "/admin/security/mining/summary", nil); num(got["count"]) != 1 {

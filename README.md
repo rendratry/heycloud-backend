@@ -301,7 +301,7 @@ The API cannot report its own outage. Let an external uptime service watch `/hea
 
 ## Mining guard
 
-Every 5 minutes the API checks each node for services that mine cryptocurrency, and emails staff (`ALERT_EMAILS`, or all superadmins) about new ones. **It never suspends by itself**, because honest work can look the same. Staff decides at `/admin/security`: suspend, or mark as safe, which ignores the same signals for 30 days.
+Every 5 minutes the API checks each node for services that mine cryptocurrency, and emails staff (`ALERT_EMAILS`, or all superadmins) about new ones. **It never suspends by itself**, because honest work can look the same. Staff decides at `/admin/mining`: suspend, or mark as safe, which ignores the same signals for 30 days.
 
 | Signal | Means |
 | --- | --- |
