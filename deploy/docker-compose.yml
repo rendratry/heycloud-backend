@@ -20,6 +20,13 @@ services:
       timeout: 3s
       retries: 30
 
+  # Scans the projects that clients upload. Needs about 2 GB of memory. Has no
+  # published port, because anyone who reaches it can use and stop it.
+  clamav:
+    image: clamav/clamav:stable
+    volumes:
+      - clamav-data:/var/lib/clamav
+
   api:
     build:
       context: ..
@@ -27,6 +34,10 @@ services:
     env_file: ../.env
     environment:
       DB_DSN: heycloud:${MYSQL_PASSWORD}@tcp(mysql:3306)/heycloud?charset=utf8mb4
+      CLAMAV_ADDR: clamav:3310
+      UPLOAD_DIR: /data/uploads
+    volumes:
+      - uploads:/data/uploads
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
@@ -35,3 +46,5 @@ services:
 
 volumes:
   mysql-data:
+  clamav-data:
+  uploads:

@@ -45,6 +45,7 @@ type Deployments struct {
 	Store    *repository.Store
 	Nodes    *Nodes
 	Executor orchestrator.NodeExecutor
+	Uploads  *Uploads
 	// DNS is nil when records are made by hand.
 	DNS *dns.Cloudflare
 	// Resolver is nil when custom domains are simulated: they connect at once.
@@ -371,6 +372,14 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 		if site.Page, err = sitepage.Render(t, d.SiteName, site.WhatsApp, d.Content); err != nil {
 			return d.NodeID, err
 		}
+	}
+	if d.UploadID != nil {
+		project, err := s.Uploads.Open(ctx, *d.UploadID)
+		if err != nil {
+			return d.NodeID, err
+		}
+		defer project.Close()
+		site.Project = project
 	}
 	timeout := provisionTimeout
 	db, err := s.attachDatabase(ctx, d, &site)

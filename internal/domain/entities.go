@@ -177,6 +177,8 @@ const (
 	TemplateDockerApp  = "docker_app"
 	// TemplateGitApp is built on the node from the repository's Dockerfile.
 	TemplateGitApp = "git_app"
+	// TemplateZipApp is built on the node from an AppUpload.
+	TemplateZipApp = "zip_app"
 
 	SSLPending = "pending"
 	SSLActive  = "active"
@@ -201,6 +203,7 @@ type Deployment struct {
 	TemplateID    *int64           `db:"template_id"` // set for TemplatePage
 	Content       Content          `db:"content"`
 	RepoOrImage   string           `db:"repo_or_image"`
+	UploadID      *int64           `db:"upload_id"` // set for TemplateZipApp
 	ContainerPort int              `db:"container_port"`
 	EncryptedEnv  *string          `db:"encrypted_env"`
 	Status        DeploymentStatus `db:"status"`
@@ -222,8 +225,24 @@ const (
 )
 
 // IsApp tells a client's own application from a website.
-func (d Deployment) IsApp() bool {
-	return d.TemplateType == TemplateDockerApp || d.TemplateType == TemplateGitApp
+func (d Deployment) IsApp() bool { return IsAppType(d.TemplateType) }
+
+func IsAppType(templateType string) bool {
+	return templateType == TemplateDockerApp || templateType == TemplateGitApp || templateType == TemplateZipApp
+}
+
+// AppUpload is a project that a client sent as a ZIP and that passed the checks.
+type AppUpload struct {
+	ID            int64      `db:"id" json:"id"`
+	UserID        int64      `db:"user_id" json:"-"`
+	FileName      string     `db:"file_name" json:"file_name"`
+	StorageName   string     `db:"storage_name" json:"-"`
+	SHA256        string     `db:"sha256" json:"-"`
+	Kind          string     `db:"kind" json:"kind"`
+	FileCount     int        `db:"file_count" json:"file_count"`
+	UnpackedBytes int64      `db:"unpacked_bytes" json:"unpacked_bytes"`
+	Skipped       StringList `db:"skipped" json:"skipped"`
+	CreatedAt     int64      `db:"created_at" json:"created_at"`
 }
 
 type EnvVar struct {

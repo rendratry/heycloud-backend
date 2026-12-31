@@ -20,13 +20,24 @@ import (
 
 // AppSource says where a client's own application comes from.
 type AppSource struct {
-	SourceType    string `json:"source_type" validate:"required,oneof=docker_app git_app"`
-	RepoOrImage   string `json:"repo_or_image" validate:"required,max=300"`
+	SourceType string `json:"source_type" validate:"required,oneof=docker_app git_app zip_app"`
+	// RepoOrImage is the name of the ZIP for zip_app, and ignored as input.
+	RepoOrImage   string `json:"repo_or_image" validate:"required_unless=SourceType zip_app,max=300"`
+	UploadID      int64  `json:"upload_id,omitempty" validate:"required_if=SourceType zip_app"`
 	ContainerPort int    `json:"container_port" validate:"required,gte=1,lte=65535"`
 }
 
-func (in AppSource) apply(d *domain.Deployment) error {
+// setSource checks the source and puts it on the client's deployment.
+func (s *Deployments) setSource(ctx context.Context, d *domain.Deployment, in AppSource) error {
 	source := strings.TrimSpace(in.RepoOrImage)
+	d.UploadID = nil
+	if in.SourceType == domain.TemplateZipApp {
+		upload, err := s.Uploads.Own(ctx, d.UserID, in.UploadID)
+		if err != nil {
+			return err
+		}
+		d.UploadID, source = &upload.ID, upload.FileName
+	}
 	if in.SourceType == domain.TemplateDockerApp && !imagePattern.MatchString(source) {
 		return domain.E(domain.KindInvalid, "invalid_image", "repo_or_image must be a public Docker image such as nginx:alpine")
 	}
@@ -80,7 +91,7 @@ func (s *Deployments) SaveApp(ctx context.Context, d domain.Deployment, in AppIn
 	if d.Status != domain.StatusPendingPayment && d.Status != domain.StatusActive && d.Status != domain.StatusFailed {
 		return domain.E(domain.KindConflict, "invalid_state", "the settings of a %s deployment cannot be changed", d.Status)
 	}
-	if err := in.apply(&d); err != nil {
+	if err := s.setSource(ctx, &d, in.AppSource); err != nil {
 		return err
 	}
 	if err := checkEnv(in.Env); err != nil {

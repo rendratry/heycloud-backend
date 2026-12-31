@@ -25,6 +25,25 @@ func TestAppWithDatabase(t *testing.T) {
 	}
 }
 
+func TestUploadedApp(t *testing.T) {
+	s := Site{DeploymentID: 8, Template: "zip_app", RepoOrImage: "toko.zip", Port: 8080, Env: []EnvVar{{"VITE_NAME", "Budi's $(reboot)"}}}
+	compose, err := renderCompose(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`image: "hc-app-8"`, "pull_policy: never", "cap_drop: [ALL]"} {
+		if !strings.Contains(compose, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if kind, repo := s.source(); kind != "build" || repo != "" {
+		t.Errorf("the name of the ZIP must not reach git: %q %q", kind, repo)
+	}
+	if got := s.buildEnv(); got != "export VITE_NAME='Budi'\\''s $(reboot)'\n" {
+		t.Errorf("unexpected build environment %q", got)
+	}
+}
+
 func TestClientOutputIsMarked(t *testing.T) {
 	var got []string
 	log := output(func(level, message string, visible bool) {

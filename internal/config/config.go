@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/mail"
 	"net/url"
 	"os"
@@ -47,6 +48,11 @@ type Config struct {
 	AlertEmails []string
 	ACMEEmail   string
 
+	// UploadDir keeps the projects that clients send as a ZIP.
+	UploadDir string
+	// ClamAVAddr is the host:port of clamd.
+	ClamAVAddr string
+
 	// Both are empty when DNS records are made by hand.
 	CloudflareAPIToken string
 	CloudflareZoneID   string
@@ -83,6 +89,10 @@ type Config struct {
 // GoogleCallbackPath is where the API receives clients back from Google.
 const GoogleCallbackPath = "/api/v1/auth/google/callback"
 
+// AcceptsUploads is false when clients could upload files that no virus scanner
+// has seen. Development makes do with the built-in checks.
+func (c *Config) AcceptsUploads() bool { return c.ClamAVAddr != "" || c.Env == "development" }
+
 func (c *Config) IsProduction() bool { return c.Env == "production" }
 
 // UseMockPayments is true when no iPaymu credentials are set. Load rejects
@@ -106,6 +116,8 @@ func Load() (*Config, error) {
 		SuperadminPassword: os.Getenv("SUPERADMIN_PASSWORD"),
 		OrchestratorMode:   get("ORCHESTRATOR_MODE", ModeMock),
 		ACMEEmail:          get("ACME_EMAIL", ""),
+		UploadDir:          get("UPLOAD_DIR", "data/uploads"),
+		ClamAVAddr:         get("CLAMAV_ADDR", ""),
 		CloudflareAPIToken: get("CLOUDFLARE_API_TOKEN", ""),
 		CloudflareZoneID:   get("CLOUDFLARE_ZONE_ID", ""),
 		Backup: backup.S3Config{Endpoint: get("BACKUP_S3_ENDPOINT", ""), Region: get("BACKUP_S3_REGION", ""), Bucket: get("BACKUP_S3_BUCKET", ""),
@@ -183,6 +195,11 @@ func Load() (*Config, error) {
 			continue
 		}
 		c.AlertEmails = append(c.AlertEmails, address)
+	}
+	if c.ClamAVAddr != "" {
+		if _, _, err := net.SplitHostPort(c.ClamAVAddr); err != nil {
+			fail("CLAMAV_ADDR must be host:port")
+		}
 	}
 	if (c.CloudflareAPIToken == "") != (c.CloudflareZoneID == "") {
 		fail("CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID must be set together")

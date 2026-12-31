@@ -22,6 +22,12 @@ func (a *API) ownApp(r *http.Request) (repository.DeploymentRow, error) {
 	return d, err
 }
 
+type appView struct {
+	service.AppInput
+	// Upload is null unless source_type is zip_app.
+	Upload *uploadView `json:"upload"`
+}
+
 func (a *API) getApp(w http.ResponseWriter, r *http.Request) error {
 	d, err := a.ownApp(r)
 	if err != nil {
@@ -31,8 +37,16 @@ func (a *API) getApp(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return ok(w, http.StatusOK, service.AppInput{Env: env,
-		AppSource: service.AppSource{SourceType: d.TemplateType, RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort}})
+	view := appView{AppInput: service.AppInput{Env: env,
+		AppSource: service.AppSource{SourceType: d.TemplateType, RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort}}}
+	if d.UploadID != nil {
+		upload, err := a.Store.UploadByID(r.Context(), *d.UploadID)
+		if err != nil {
+			return err
+		}
+		view.UploadID, view.Upload = upload.ID, viewUpload(upload)
+	}
+	return ok(w, http.StatusOK, view)
 }
 
 func (a *API) updateApp(w http.ResponseWriter, r *http.Request) error {

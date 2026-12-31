@@ -15,6 +15,7 @@ import (
 	"github.com/go-playground/validator/v10"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/projectzip"
 )
 
 const maxBody = 1 << 20
@@ -23,6 +24,8 @@ type errorBody struct {
 	Code    string            `json:"code"`
 	Message string            `json:"message"`
 	Fields  map[string]string `json:"fields,omitempty"`
+	// Problems say why an uploaded project was refused.
+	Problems []projectzip.Problem `json:"problems,omitempty"`
 }
 
 type pageMeta struct {
@@ -61,16 +64,20 @@ var statusByKind = map[domain.ErrorKind]int{
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var known *domain.Error
 	var invalid validator.ValidationErrors
+	var rejected *projectzip.Rejected
 	switch {
 	case errors.As(err, &known):
 		writeJSON(w, statusByKind[known.Kind], map[string]any{"error": errorBody{Code: known.Code, Message: known.Message}})
+	case errors.As(err, &rejected):
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": errorBody{Code: "project_rejected",
+			Message: "the project did not pass the checks", Problems: rejected.Problems}})
 	case errors.As(err, &invalid):
 		fields := map[string]string{}
 		for _, f := range invalid {
 			_, name, _ := strings.Cut(f.Namespace(), ".")
 			fields[name] = f.Tag()
 		}
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": errorBody{"validation_failed", "some fields are invalid", fields}})
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": errorBody{Code: "validation_failed", Message: "some fields are invalid", Fields: fields}})
 	default:
 		slog.ErrorContext(r.Context(), "request failed", "request_id", requestID(r.Context()), "path", r.URL.Path, "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": errorBody{Code: "internal_error", Message: "something went wrong"}})

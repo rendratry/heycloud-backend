@@ -121,6 +121,31 @@ clone() { # <git url> <target folder in $DIR>
   rm -rf "$DIR/$2/.git"
 }
 
+# Builds run the client's code, so every build gets a BuildKit of its own. The
+# one inside Docker has no limits, lets "FROM hc-app-<id>" read the images of
+# other clients, and shares its cache mounts between them.
+build_image() {
+  builder=hc-build-$ID
+  docker buildx rm -f "$builder" >/dev/null 2>&1 || true
+  trap 'docker buildx rm -f "$builder" >/dev/null 2>&1 || true; rm -rf "$DIR/src" "$DIR/build.env"' EXIT
+  trap 'exit 1' HUP INT PIPE TERM
+  # Half of the server, and between 1 and 4 GB.
+  mem=$(awk '/^MemTotal/{m = int($2 / 2048); if (m < 1024) m = 1024; if (m > 4096) m = 4096; print m}' /proc/meminfo)
+  cores=$((($(nproc) + 1) / 2))
+  quiet docker buildx create --name "$builder" --driver docker-container \
+    --driver-opt "network=hc-net-$ID" --driver-opt "memory=${mem}m" --driver-opt "memory-swap=${mem}m" \
+    --driver-opt "cpu-period=100000" --driver-opt "cpu-quota=$((cores * 100000))"
+  quiet docker buildx inspect --bootstrap "$builder"
+  quiet docker update --pids-limit 2048 "buildx_buildkit_${builder}0"
+  secret=
+  if [ -f "$DIR/build.env" ]; then secret="--secret id=env,src=$DIR/build.env"; fi
+  s=0
+  shown timeout -k 10 720 docker buildx build --builder "$builder" --load --provenance=false --progress plain $secret \
+    --label "hc-site=$ID" -t "hc-app-$ID" "$DIR/src" || s=$?
+  if [ "$s" = 124 ]; then echo "@client Dihentikan: proses build melebihi 12 menit."; fi
+  if [ "$s" != 0 ]; then exit 22; fi
+}
+
 wait_ready() {
   n=0
   until docker exec "$CADDY" nc -z -w 2 "hc-site-$ID" "$1" >/dev/null 2>&1; do
@@ -326,6 +351,11 @@ case $CMD in
     fi
     if [ "$(docker inspect -f '{{.State.Running}}' "$CADDY" 2>/dev/null)" = true ]; then echo "caddy=1"; fi
     ;;
+  unpack) # <id>, reads the project as a .tar.gz from stdin
+    rm -rf "$DIR/src"
+    mkdir -p "$DIR/src"
+    tar -xzf - -C "$DIR/src" --no-same-owner
+    ;;
   provision) # <id> <subnet> <port> <image|files|build> <git url or empty>
     ensure_caddy
     ensure_network "$3"
@@ -339,11 +369,11 @@ case $CMD in
         compose pull --quiet web
         ;;
       build)
-        clone "$6" src
+        # Uploaded projects were put there by "unpack".
+        [ -z "$6" ] || clone "$6" src
         [ -f "$DIR/src/Dockerfile" ] && [ ! -L "$DIR/src/Dockerfile" ] || exit 20
         # The running version stays up until the new image is ready.
-        shown docker build --progress plain --label "hc-site=$ID" -t "hc-app-$ID" "$DIR/src" || exit 22
-        rm -rf "$DIR/src"
+        build_image
         ;;
       *) shown compose pull --quiet web || exit 24 ;;
     esac
@@ -353,7 +383,6 @@ case $CMD in
     activate_config
     if [ "$5" = build ]; then
       docker image prune -f --filter "label=hc-site=$ID" >/dev/null 2>&1 || true
-      docker builder prune -f --filter until=72h >/dev/null 2>&1 || true
     fi
     ;;
   restart) # <id> <port>

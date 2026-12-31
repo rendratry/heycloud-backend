@@ -15,6 +15,9 @@ services:
     mem_limit: {{.RAMMB}}m
     cpus: "{{.CPU}}"
     pids_limit: 256
+    # Enough to start as root and switch to another user, and nothing more.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, NET_BIND_SERVICE, SETGID, SETUID]
     security_opt:
       - no-new-privileges:true
     logging: &logging

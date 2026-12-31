@@ -27,6 +27,7 @@ type API struct {
 	Passwords   *service.Passwords
 	Nodes       *service.Nodes
 	Deployments *service.Deployments
+	Uploads     *service.Uploads
 	Billing     *service.Billing
 	Templates   *service.Templates
 	Vouchers    *service.Vouchers
@@ -118,6 +119,8 @@ func (a *API) Routes() (http.Handler, error) {
 				post(r, "/orders", a.createOrder)
 				post(r, "/deployments/{id}/database", a.addDatabase)
 			})
+			get(r, "/uploads/rules", a.uploadRules)
+			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/uploads", endpoint(a.createUpload))
 			get(r, "/deployments", a.listDeployments)
 			get(r, "/deployments/{id}", a.getDeployment)
 			r.Method(http.MethodPatch, "/deployments/{id}", endpoint(a.updateDeployment))

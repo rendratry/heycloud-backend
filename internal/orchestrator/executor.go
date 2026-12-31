@@ -44,6 +44,8 @@ type Site struct {
 	MoveDatabaseFrom *Target
 	// RestoreDatabase opens the backup that the database starts with.
 	RestoreDatabase func(ctx context.Context) (io.ReadCloser, error)
+	// Project is the checked .tar.gz of a TemplateZipApp, only for Provision.
+	Project io.Reader
 }
 
 type EnvVar struct{ Key, Value string }

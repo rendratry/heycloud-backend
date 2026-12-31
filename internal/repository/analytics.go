@@ -85,8 +85,8 @@ func (s *Store) OrderKinds(ctx context.Context, from, to int64) ([]OrderKind, er
 				WHEN x.dbs THEN 'database'
 				ELSE 'other' END AS kind
 			FROM (SELECT i.amount_idr,
-				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = COALESCE(i.renewal_of, i.id) AND d.template_type NOT IN ('docker_app','git_app')) AS sites,
-				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = COALESCE(i.renewal_of, i.id) AND d.template_type IN ('docker_app','git_app')) AS apps,
+				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = COALESCE(i.renewal_of, i.id) AND d.template_type NOT IN ('docker_app','git_app','zip_app')) AS sites,
+				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = COALESCE(i.renewal_of, i.id) AND d.template_type IN ('docker_app','git_app','zip_app')) AS apps,
 				EXISTS (SELECT 1 FROM client_databases c WHERE c.invoice_id = COALESCE(i.renewal_of, i.id)) AS dbs
 				FROM invoices i WHERE i.status = 'paid' AND i.amount_idr > 0 AND i.paid_at >= ? AND i.paid_at < ?) x) k
 		GROUP BY kind ORDER BY revenue_idr DESC, kind`, from, to)

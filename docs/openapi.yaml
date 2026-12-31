@@ -603,6 +603,85 @@ paths:
           $ref: '#/components/responses/Error'
         '429':
           $ref: '#/components/responses/Error'
+  /api/v1/uploads/rules:
+    get:
+      tags:
+      - Client
+      summary: Whether ZIP uploads work, and how large they can be
+      operationId: getApiV1UploadsRules
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                      max_bytes:
+                        type: integer
+                    required:
+                    - enabled
+                    - max_bytes
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/uploads:
+    post:
+      tags:
+      - Client
+      summary: Check a project and keep it for deployment
+      description: >-
+        Answers after all checks. Use the id as upload_id with source_type zip_app. Uploads that no service uses are
+        deleted after a day, and only the newest 5 are kept.
+      operationId: postApiV1Uploads
+      parameters:
+      - name: name
+        in: query
+        description: File name, only for display.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/zip:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '201':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Upload'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '422':
+          description: >-
+            project_rejected with the list of problems, upload_too_large, upload_interrupted or invalid_upload.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          description: check_failed when a check could not run, queue_full, or uploads_unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/deployments:
     get:
       tags:
@@ -870,7 +949,7 @@ paths:
                 type: object
                 properties:
                   data:
-                    $ref: '#/components/schemas/App'
+                    $ref: '#/components/schemas/AppSettings'
                 required:
                 - data
         '401':
@@ -906,7 +985,7 @@ paths:
                 type: object
                 properties:
                   data:
-                    $ref: '#/components/schemas/App'
+                    $ref: '#/components/schemas/AppSettings'
                 required:
                 - data
         '401':
@@ -4426,6 +4505,11 @@ components:
               additionalProperties:
                 type: string
               description: 'Only for validation_failed: field name to failed rule.'
+            problems:
+              type: array
+              description: 'Only for project_rejected: at most 20.'
+              items:
+                $ref: '#/components/schemas/UploadProblem'
           required:
           - code
           - message
@@ -4932,11 +5016,16 @@ components:
           enum:
           - docker_app
           - git_app
+          - zip_app
         repo_or_image:
           type: string
           maxLength: 300
-          description: 'docker_app: public image such as nginx:alpine. git_app: public https Git URL with a Dockerfile
-            at its root.'
+          description: 'Required except for zip_app. docker_app: public image such as nginx:alpine. git_app: public https
+            Git URL with a Dockerfile at its root. zip_app: ignored, and answered with the name of the ZIP.'
+        upload_id:
+          type: integer
+          format: int64
+          description: Required for zip_app, and only then present. One of the client's own uploads.
         container_port:
           type: integer
           minimum: 1
@@ -4944,8 +5033,89 @@ components:
           description: The port the application listens on, also given to it as PORT.
       required:
       - source_type
-      - repo_or_image
       - container_port
+    Upload:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        file_name:
+          type: string
+        kind:
+          type: string
+          description: >-
+            Detected tech stack: dockerfile, static, react, vue, angular, svelte, astro, gatsby, vite, nextjs, nuxt,
+            sveltekit, nestjs, node, laravel, symfony, codeigniter, php, django, fastapi, flask, python, go, java or dotnet.
+        manages_port:
+          type: boolean
+          description: False when the project itself has to listen on PORT.
+        file_count:
+          type: integer
+        unpacked_bytes:
+          type: integer
+          format: int64
+        skipped:
+          type: array
+          items:
+            type: string
+          description: Names of folders and files that were left out.
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - file_name
+      - kind
+      - manages_port
+      - file_count
+      - unpacked_bytes
+      - skipped
+      - created_at
+    UploadProblem:
+      type: object
+      properties:
+        code:
+          type: string
+          enum:
+          - invalid_zip
+          - too_many_files
+          - unpacked_too_large
+          - unknown_project
+          - no_start_script
+          - encrypted
+          - unsafe_path
+          - duplicate_path
+          - special_file
+          - file_too_large
+          - damaged
+          - program
+          - archive
+          - suspicious_code
+          - virus
+        path:
+          type: string
+          description: Empty when the problem is about the whole ZIP.
+        detail:
+          type: string
+          description: 'virus and suspicious_code: what was found. unknown_project: folders that would work as a ZIP of their own.'
+      required:
+      - code
+      - path
+      - detail
+    AppSettings:
+      allOf:
+      - $ref: '#/components/schemas/App'
+      - type: object
+        properties:
+          upload:
+            description: Null unless source_type is zip_app.
+            anyOf:
+            - $ref: '#/components/schemas/Upload'
+            - type: 'null'
+        required:
+        - upload
     App:
       allOf:
       - $ref: '#/components/schemas/AppSource'
@@ -5217,6 +5387,7 @@ components:
           - static_site
           - docker_app
           - git_app
+          - zip_app
           description: static_site is no longer sold; existing sites keep it.
         template_id:
           type:

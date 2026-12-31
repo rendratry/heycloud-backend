@@ -20,6 +20,7 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/mail"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
 	"github.com/rendratry/heycloud-backend/internal/payment"
+	"github.com/rendratry/heycloud-backend/internal/projectzip"
 	"github.com/rendratry/heycloud-backend/internal/registrar"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/service"
@@ -34,6 +35,7 @@ type App struct {
 	Mail        *service.Mail
 	Deployments *service.Deployments
 	Alerts      *service.Alerts
+	Uploads     *service.Uploads
 	wg          sync.WaitGroup
 }
 
@@ -80,7 +82,16 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	}
 	nodes := &service.Nodes{Store: store, Cipher: cipher, Executor: executor, Monitor: executor, ValidateKeys: live}
 	monitoring := &service.Monitoring{Store: store, Nodes: nodes, Monitor: executor, SitesDomain: cfg.SitesDomain}
-	deployments := &service.Deployments{Store: store, Nodes: nodes, Executor: executor, DNS: records,
+	uploads := &service.Uploads{Store: store, Dir: cfg.UploadDir, Enabled: cfg.AcceptsUploads()}
+	if cfg.ClamAVAddr != "" {
+		uploads.Scanner = projectzip.ClamAV{Addr: cfg.ClamAVAddr}
+	} else {
+		slog.Warn("CLAMAV_ADDR is not set: ZIP uploads are not scanned for viruses, and are only accepted in development")
+	}
+	if err := uploads.Prepare(); err != nil {
+		return nil, err
+	}
+	deployments := &service.Deployments{Uploads: uploads, Store: store, Nodes: nodes, Executor: executor, DNS: records,
 		SitesDomain: cfg.SitesDomain, Workers: cfg.DeployWorkers, SSLAttempts: 6, SSLWait: 5 * time.Second}
 	if err := addBackups(deployments, cfg); err != nil {
 		return nil, err
@@ -99,11 +110,11 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	}
 
 	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Passwords: &service.Passwords{Auth: auth, Mail: mailer}, Nodes: nodes, Deployments: deployments, Billing: billing,
-		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring, Alerts: alerts,
+		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring, Alerts: alerts, Uploads: uploads,
 		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store, Mail: mailer},
 		Registrar: domains, Mock: mock}
 	routes, err := api.Routes()
-	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Mail: mailer, Deployments: deployments, Alerts: alerts}, err
+	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Mail: mailer, Deployments: deployments, Alerts: alerts, Uploads: uploads}, err
 }
 
 // NewSender returns nil when no mail service is configured.
@@ -147,6 +158,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.wg.Go(func() { a.Monitoring.Run(ctx) })
 	a.wg.Go(func() { a.Alerts.Run(ctx) })
 	a.wg.Go(func() { a.Mail.Run(ctx) })
+	a.wg.Go(func() { a.Uploads.Run(ctx) })
 	return nil
 }
 

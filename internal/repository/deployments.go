@@ -32,8 +32,8 @@ func (s *Store) CreateDeployment(ctx context.Context, d *domain.Deployment) (err
 	d.CreatedAt = Now()
 	d.UpdatedAt = d.CreatedAt
 	d.ID, err = s.insert(ctx, `INSERT INTO deployments
-		(user_id, package_id, invoice_id, site_name, subdomain, custom_domain, template_type, template_id, content, repo_or_image, container_port, status, ssl_status, created_at, updated_at)
-		VALUES (:user_id, :package_id, :invoice_id, :site_name, :subdomain, :custom_domain, :template_type, :template_id, :content, :repo_or_image, :container_port, :status, :ssl_status, :created_at, :updated_at)`, d)
+		(user_id, package_id, invoice_id, site_name, subdomain, custom_domain, template_type, template_id, content, repo_or_image, upload_id, container_port, status, ssl_status, created_at, updated_at)
+		VALUES (:user_id, :package_id, :invoice_id, :site_name, :subdomain, :custom_domain, :template_type, :template_id, :content, :repo_or_image, :upload_id, :container_port, :status, :ssl_status, :created_at, :updated_at)`, d)
 	return err
 }
 
@@ -97,8 +97,8 @@ func (s *Store) DeploymentsByInvoice(ctx context.Context, invoiceID int64) (out 
 
 // SaveApp stores where a client's application comes from and its settings.
 func (s *Store) SaveApp(ctx context.Context, d domain.Deployment) error {
-	_, err := s.exec(ctx, `UPDATE deployments SET template_type = ?, repo_or_image = ?, container_port = ?, encrypted_env = ?, updated_at = ?
-		WHERE id = ?`, d.TemplateType, d.RepoOrImage, d.ContainerPort, d.EncryptedEnv, Now(), d.ID)
+	_, err := s.exec(ctx, `UPDATE deployments SET template_type = ?, repo_or_image = ?, upload_id = ?, container_port = ?, encrypted_env = ?, updated_at = ?
+		WHERE id = ?`, d.TemplateType, d.RepoOrImage, d.UploadID, d.ContainerPort, d.EncryptedEnv, Now(), d.ID)
 	return err
 }
 
