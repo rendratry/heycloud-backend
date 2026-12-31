@@ -25,6 +25,7 @@ tags:
 - name: Client
 - name: Admin
 - name: Admin nodes
+- name: Admin monitoring
 - name: Admin deployments
 - name: Admin billing
 - name: System
@@ -1185,6 +1186,221 @@ paths:
           $ref: '#/components/responses/Error'
         '404':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/nodes/{id}/setup:
+    post:
+      tags:
+      - Admin nodes
+      summary: Set a node up again in the background, to repair or update it
+      operationId: postAdminNodesSetup
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Node'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/nodes/{id}/logs:
+    get:
+      tags:
+      - Admin nodes
+      summary: Setup log, oldest first, at most 500 entries
+      operationId: getAdminNodesLogs
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: after_id
+        in: query
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NodeLog'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/monitoring/nodes:
+    get:
+      tags:
+      - Admin monitoring
+      summary: Latest state of every node, measured each 30 seconds
+      operationId: getAdminMonitoringNodes
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NodeState'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/monitoring/nodes/{id}:
+    get:
+      tags:
+      - Admin monitoring
+      summary: History of one node
+      operationId: getAdminMonitoringNode
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: range
+        in: query
+        schema:
+          type: string
+          enum:
+          - 1h
+          - 6h
+          - 24h
+          - 7d
+          default: 1h
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/NodeSeries'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/monitoring/sites:
+    get:
+      tags:
+      - Admin monitoring
+      summary: Traffic and load of every deployed service over a period
+      operationId: getAdminMonitoringSites
+      parameters:
+      - name: node_id
+        in: query
+        schema:
+          type: integer
+          format: int64
+      - name: range
+        in: query
+        schema:
+          type: string
+          enum:
+          - 1h
+          - 6h
+          - 24h
+          - 7d
+          default: 1h
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SiteLoads'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/monitoring/sites/{id}:
+    get:
+      tags:
+      - Admin monitoring
+      summary: History of one deployment on its current node
+      operationId: getAdminMonitoringSite
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: range
+        in: query
+        schema:
+          type: string
+          enum:
+          - 1h
+          - 6h
+          - 24h
+          - 7d
+          default: 1h
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SiteSeries'
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/deployments:
     get:
       tags:
@@ -2137,6 +2353,198 @@ components:
           schema:
             $ref: '#/components/schemas/Error'
   schemas:
+    Points:
+      type: array
+      items:
+        type:
+        - number
+        - 'null'
+    NodeLog:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        vps_node_id:
+          type: integer
+          format: int64
+        level:
+          type: string
+          enum:
+          - info
+          - warn
+          - error
+        message:
+          type: string
+        created_at:
+          type: integer
+          format: int64
+    NodeState:
+      type: object
+      properties:
+        node_id:
+          type: integer
+          format: int64
+        metrics:
+          description: Last known values, also while error is set. null before the first reading.
+          anyOf:
+          - $ref: '#/components/schemas/NodeMetrics'
+          - type: 'null'
+        measured_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        error:
+          type: string
+          description: Why the last reading failed, empty when it did not.
+    NodeMetrics:
+      type: object
+      properties:
+        cpu_percent:
+          type: number
+        load1:
+          type: number
+        ram_used_mb:
+          type: number
+        ram_total_mb:
+          type: number
+        disk_used_gb:
+          type: number
+        disk_total_gb:
+          type: number
+        net_in_bytes_per_second:
+          type: number
+        net_out_bytes_per_second:
+          type: number
+        requests_per_minute:
+          type: number
+        uptime_seconds:
+          type: number
+    SiteUsage:
+      type: object
+      description: CPU and memory include the database of a backend.
+      properties:
+        requests:
+          type: number
+        errors:
+          type: number
+          description: Responses with a 5xx status.
+        bytes_out:
+          type: number
+        p95_ms:
+          type:
+          - number
+          - 'null'
+          description: 95% of the requests were answered within this time. null without requests.
+        cpu_cores:
+          type: number
+          description: Average over the period.
+        cpu_limit:
+          type: number
+          description: 0 while the service is stopped.
+        ram_mb:
+          type: number
+          description: Average over the period.
+        ram_limit_mb:
+          type: number
+          description: 0 while the service is stopped.
+    SiteLoads:
+      type: object
+      properties:
+        sites:
+          type: array
+          items:
+            type: object
+            properties:
+              deployment_id:
+                type: integer
+                format: int64
+              site_name:
+                type: string
+              hostname:
+                type: string
+              template_type:
+                type: string
+              package_name:
+                type: string
+              user_name:
+                type: string
+              status:
+                type: string
+              vps_node_id:
+                type: integer
+                format: int64
+              node_name:
+                type: string
+              usage:
+                description: 'null when the node could not be read.'
+                anyOf:
+                - $ref: '#/components/schemas/SiteUsage'
+                - type: 'null'
+        failed_nodes:
+          type: array
+          items:
+            type: string
+          description: Names of nodes that could not be read.
+    NodeSeries:
+      type: object
+      description: Values at from, from + step_ms and so on. null means not measured.
+      properties:
+        from:
+          type: integer
+          format: int64
+        step_ms:
+          type: integer
+          format: int64
+        values:
+          type: object
+          properties:
+            cpu_percent:
+              $ref: '#/components/schemas/Points'
+            load1:
+              $ref: '#/components/schemas/Points'
+            ram_used_mb:
+              $ref: '#/components/schemas/Points'
+            ram_total_mb:
+              $ref: '#/components/schemas/Points'
+            disk_used_gb:
+              $ref: '#/components/schemas/Points'
+            disk_total_gb:
+              $ref: '#/components/schemas/Points'
+            net_in_bytes_per_second:
+              $ref: '#/components/schemas/Points'
+            net_out_bytes_per_second:
+              $ref: '#/components/schemas/Points'
+            requests_per_minute:
+              $ref: '#/components/schemas/Points'
+    SiteSeries:
+      type: object
+      description: Values at from, from + step_ms and so on. null means not measured.
+      properties:
+        from:
+          type: integer
+          format: int64
+        step_ms:
+          type: integer
+          format: int64
+        values:
+          type: object
+          properties:
+            requests_ok:
+              $ref: '#/components/schemas/Points'
+            requests_client_error:
+              $ref: '#/components/schemas/Points'
+            requests_server_error:
+              $ref: '#/components/schemas/Points'
+            bytes_out_per_second:
+              $ref: '#/components/schemas/Points'
+            p95_ms:
+              $ref: '#/components/schemas/Points'
+            cpu_cores:
+              $ref: '#/components/schemas/Points'
+            ram_mb:
+              $ref: '#/components/schemas/Points'
     Error:
       type: object
       properties:
@@ -3375,6 +3783,21 @@ components:
           - maintenance
           - offline
           - full
+        setup_status:
+          type: string
+          enum:
+          - none
+          - queued
+          - running
+          - ready
+          - failed
+          description: 'none: added before automatic setup existed.'
+        setup_error:
+          type: string
+          description: Why the last setup failed.
+        is_prepared:
+          type: boolean
+          description: Only prepared nodes receive deployments.
         tags:
           type: array
           items:

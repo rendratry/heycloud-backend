@@ -33,31 +33,42 @@ const (
 	NodeOffline     = "offline"
 	NodeFull        = "full"
 
+	// SetupNone marks nodes that were prepared by hand before setup existed.
+	SetupNone    = "none"
+	SetupQueued  = "queued"
+	SetupRunning = "running"
+	SetupReady   = "ready"
+	SetupFailed  = "failed"
+
 	AuthSSHKey   = "ssh_key"
 	AuthPassword = "password"
 )
 
 type Node struct {
-	ID                  int64      `db:"id"`
-	Name                string     `db:"name"`
-	Provider            string     `db:"provider"`
-	Region              string     `db:"region"`
-	IPAddress           string     `db:"ip_address"`
-	SSHPort             int        `db:"ssh_port"`
-	SSHUser             string     `db:"ssh_user"`
-	AuthType            string     `db:"auth_type"`
-	EncryptedCredential string     `db:"encrypted_credential"`
-	SSHHostKey          *string    `db:"ssh_host_key"`
-	MaxDeployments      int        `db:"max_deployments"`
-	CurrentDeployments  int        `db:"current_deployments"`
-	CPUCores            int        `db:"cpu_cores"`
-	RAMMB               int        `db:"ram_mb"`
-	DiskGB              int        `db:"disk_gb"`
-	Status              string     `db:"status"`
-	Tags                StringList `db:"tags"`
-	LastCheckedAt       *int64     `db:"last_checked_at"`
-	CreatedAt           int64      `db:"created_at"`
-	UpdatedAt           int64      `db:"updated_at"`
+	ID                  int64   `db:"id"`
+	Name                string  `db:"name"`
+	Provider            string  `db:"provider"`
+	Region              string  `db:"region"`
+	IPAddress           string  `db:"ip_address"`
+	SSHPort             int     `db:"ssh_port"`
+	SSHUser             string  `db:"ssh_user"`
+	AuthType            string  `db:"auth_type"`
+	EncryptedCredential string  `db:"encrypted_credential"`
+	SSHHostKey          *string `db:"ssh_host_key"`
+	MaxDeployments      int     `db:"max_deployments"`
+	CurrentDeployments  int     `db:"current_deployments"`
+	CPUCores            int     `db:"cpu_cores"`
+	RAMMB               int     `db:"ram_mb"`
+	DiskGB              int     `db:"disk_gb"`
+	Status              string  `db:"status"`
+	SetupStatus         string  `db:"setup_status"`
+	SetupError          string  `db:"setup_error"`
+	// IsPrepared nodes can receive sites. A failed repeat of the setup keeps it.
+	IsPrepared    bool       `db:"is_prepared"`
+	Tags          StringList `db:"tags"`
+	LastCheckedAt *int64     `db:"last_checked_at"`
+	CreatedAt     int64      `db:"created_at"`
+	UpdatedAt     int64      `db:"updated_at"`
 }
 
 // PackageFeatures carries the resource limits enforced on the node and the
@@ -290,6 +301,14 @@ type DeploymentLog struct {
 	Message         string `db:"message" json:"message"`
 	IsClientVisible bool   `db:"is_client_visible" json:"is_client_visible"`
 	CreatedAt       int64  `db:"created_at" json:"created_at"`
+}
+
+type NodeLog struct {
+	ID        int64  `db:"id" json:"id"`
+	NodeID    int64  `db:"vps_node_id" json:"vps_node_id"`
+	Level     string `db:"level" json:"level"`
+	Message   string `db:"message" json:"message"`
+	CreatedAt int64  `db:"created_at" json:"created_at"`
 }
 
 // StringList maps a JSON array column.

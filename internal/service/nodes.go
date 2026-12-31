@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/crypto"
@@ -21,6 +22,11 @@ type Nodes struct {
 	Executor orchestrator.NodeExecutor
 	// ValidateKeys rejects unusable SSH keys. It is off in mock mode.
 	ValidateKeys bool
+	Monitor      orchestrator.Monitor
+
+	setups  chan int64
+	running sync.Map // node id -> *setupRun
+	wg      sync.WaitGroup
 }
 
 type NodeInput struct {
@@ -89,9 +95,11 @@ func (s *Nodes) Create(ctx context.Context, in NodeInput) (domain.Node, error) {
 	if err := s.apply(&n, in); err != nil {
 		return n, err
 	}
+	n.SetupStatus = domain.SetupQueued
 	if err := s.Store.CreateNode(ctx, &n); err != nil {
 		return n, nodeSaveError(err)
 	}
+	s.wakeSetup(n.ID)
 	return s.Get(ctx, n.ID)
 }
 
@@ -105,11 +113,20 @@ func (s *Nodes) Update(ctx context.Context, id int64, in NodeInput) (domain.Node
 	if err != nil {
 		return n, err
 	}
+	old := n
 	if err := s.apply(&n, in); err != nil {
 		return n, err
 	}
 	if err := s.Store.UpdateNode(ctx, &n); err != nil {
 		return n, nodeSaveError(err)
+	}
+	// Without a pinned key the next connection may reach another server.
+	moved := old.SSHHostKey != nil && n.SSHHostKey == nil || old.IPAddress != n.IPAddress || old.SSHPort != n.SSHPort
+	// Corrected details are usually the answer to a failed setup.
+	if moved || old.SetupStatus == domain.SetupFailed {
+		if err := s.queueSetup(ctx, id, moved); err != nil {
+			return n, err
+		}
 	}
 	return s.Get(ctx, id)
 }

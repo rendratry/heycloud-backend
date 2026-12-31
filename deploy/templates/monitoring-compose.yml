@@ -1,0 +1,80 @@
+# Everything listens on 127.0.0.1. The API reads Prometheus through SSH, so no
+# port has to be opened.
+name: heycloud-monitoring
+
+x-service: &service
+  restart: unless-stopped
+  network_mode: host
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "2"
+
+services:
+  prometheus:
+    <<: *service
+    image: prom/prometheus:v3.17.0
+    container_name: heycloud-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+      - --web.listen-address=127.0.0.1:19090
+    mem_limit: 512m
+    cpus: "0.5"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./caddy-token:/etc/prometheus/caddy-token:ro
+      - data:/prometheus
+
+  # The server itself: CPU, memory, disk and network.
+  node-exporter:
+    <<: *service
+    image: prom/node-exporter:v1.13.1
+    container_name: heycloud-node-exporter
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=127.0.0.1:19100
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.filesystem
+      - --collector.filesystem.mount-points-include=^/$$
+      - --collector.filesystem.fs-types-exclude=^$$
+      - --collector.loadavg
+      - --collector.meminfo
+      - --collector.netdev
+      - --collector.stat
+    mem_limit: 64m
+    cpus: "0.25"
+    volumes:
+      - /:/host:ro,rslave
+
+  # CPU and memory of every container.
+  cadvisor:
+    <<: *service
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    container_name: heycloud-cadvisor
+    privileged: true
+    command:
+      - --listen_ip=127.0.0.1
+      - --port=19101
+      - --docker=unix:///run/docker.sock
+      - --containerd=${CONTAINERD_SOCKET}
+      - --docker_only=true
+      - --store_container_labels=false
+      - --housekeeping_interval=15s
+      - --disable_metrics=advtcp,cpuset,cpu_topology,disk,diskIO,hugetlb,memory_numa,percpu,process,referenced_memory,resctrl,sched,tcp,udp
+    mem_limit: 256m
+    cpus: "0.25"
+    volumes:
+      - /:/rootfs:ro
+      - /run:/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+
+volumes:
+  data:
+    name: heycloud-prometheus-data

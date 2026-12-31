@@ -21,13 +21,18 @@ import (
 type App struct {
 	Handler     http.Handler
 	Billing     *service.Billing
+	Nodes       *service.Nodes
+	Monitoring  *service.Monitoring
 	Deployments *service.Deployments
 	wg          sync.WaitGroup
 }
 
 func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*App, error) {
 	live := cfg.OrchestratorMode == config.ModeLive
-	var executor orchestrator.NodeExecutor = orchestrator.MockExecutor{StepDelay: 700 * time.Millisecond}
+	var executor interface {
+		orchestrator.NodeExecutor
+		orchestrator.Monitor
+	} = orchestrator.MockExecutor{StepDelay: 700 * time.Millisecond}
 	if live {
 		executor = orchestrator.SSHExecutor{ACMEEmail: cfg.ACMEEmail}
 	}
@@ -48,15 +53,17 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	if err != nil {
 		return nil, err
 	}
-	nodes := &service.Nodes{Store: store, Cipher: cipher, Executor: executor, ValidateKeys: live}
+	nodes := &service.Nodes{Store: store, Cipher: cipher, Executor: executor, Monitor: executor, ValidateKeys: live}
+	monitoring := &service.Monitoring{Store: store, Nodes: nodes, Monitor: executor, SitesDomain: cfg.SitesDomain}
 	deployments := &service.Deployments{Store: store, Nodes: nodes, Executor: executor, Registrar: domains,
 		SitesDomain: cfg.SitesDomain, Workers: cfg.DeployWorkers, SSLAttempts: 6, SSLWait: 5 * time.Second}
 	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
 
 	api := &handler.API{Config: cfg, Store: store, Auth: auth, Nodes: nodes, Deployments: deployments, Billing: billing,
-		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Registrar: domains, Mock: mock}
+		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring,
+		Registrar: domains, Mock: mock}
 	routes, err := api.Routes()
-	return &App{Handler: routes, Billing: billing, Deployments: deployments}, err
+	return &App{Handler: routes, Billing: billing, Nodes: nodes, Monitoring: monitoring, Deployments: deployments}, err
 }
 
 // Start runs the background work until ctx is cancelled.
@@ -64,11 +71,16 @@ func (a *App) Start(ctx context.Context) error {
 	if err := a.Deployments.Start(ctx); err != nil {
 		return err
 	}
+	if err := a.Nodes.Start(ctx); err != nil {
+		return err
+	}
 	a.wg.Go(func() { a.Billing.Run(ctx) })
+	a.wg.Go(func() { a.Monitoring.Run(ctx) })
 	return nil
 }
 
 func (a *App) Wait() {
 	a.Deployments.Wait()
+	a.Nodes.Wait()
 	a.wg.Wait()
 }

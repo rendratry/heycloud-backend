@@ -1,7 +1,9 @@
 # Runs on a VPS node through "sh -s". Usage: node.sh <command> <id> [args]
-# Needs Docker with the compose plugin, and write access to /opt/heycloud.
+# "prepare" turns a fresh server into a node. Everything else needs Docker with
+# the compose plugin, and write access to /opt/heycloud.
 #
-# Exit codes 20 to 24 are problems the client can solve; ssh.go explains them.
+# Exit codes 20 to 24 are problems the client can solve, and 30 to 33 problems
+# the superadmin can solve. ssh.go and setup.go explain them.
 set -eu
 
 ROOT=/opt/heycloud
@@ -20,13 +22,18 @@ reload_caddy() { docker exec "$CADDY" caddy reload --config /etc/caddy/Caddyfile
 lock() { exec 9>"$ROOT/caddy/.lock"; flock 9; }
 unlock() { flock -u 9; }
 
+# Port 19180 serves metrics to this server only. See caddy_metrics.
+run_caddy() {
+  docker run -d --name "$CADDY" --restart unless-stopped \
+    -p 80:80 -p 443:443 -p 443:443/udp -p 127.0.0.1:19180:9180 \
+    -v "$ROOT/caddy:/etc/caddy" -v heycloud-caddy-data:/data caddy:2-alpine
+}
+
 ensure_caddy() {
   lock
   if ! docker inspect "$CADDY" >/dev/null 2>&1; then
     echo "installing Caddy on this node"
-    docker run -d --name "$CADDY" --restart unless-stopped \
-      -p 80:80 -p 443:443 -p 443:443/udp \
-      -v "$ROOT/caddy:/etc/caddy" -v heycloud-caddy-data:/data caddy:2-alpine
+    run_caddy
   fi
   docker start "$CADDY" >/dev/null
   unlock
@@ -132,7 +139,173 @@ activate_config() {
   unlock
 }
 
+installed() { command -v "$1" >/dev/null 2>&1; }
+
+docker_ready() { $SUDO docker info >/dev/null 2>&1 && $SUDO docker compose version >/dev/null 2>&1 && $SUDO docker buildx version >/dev/null 2>&1; }
+
+# Shows the output of a command only when it fails.
+quiet() {
+  out=$(mktemp)
+  "$@" >"$out" 2>&1 || {
+    s=$?
+    tail -n 40 "$out"
+    rm -f "$out"
+    return "$s"
+  }
+  rm -f "$out"
+}
+
+# Docker's own package repository, as its documentation describes.
+install_docker() {
+  . /etc/os-release
+  if installed apt-get; then
+    case $ID in
+      ubuntu | debian) distro=$ID codename=${VERSION_CODENAME:-} ;;
+      *)
+        case " ${ID_LIKE:-} " in
+          *" ubuntu "*) distro=ubuntu codename=${UBUNTU_CODENAME:-} ;;
+          *" debian "*) distro=debian codename=${DEBIAN_CODENAME:-${VERSION_CODENAME:-}} ;;
+          *) exit 31 ;;
+        esac
+        ;;
+    esac
+    [ -n "$codename" ] || exit 31
+    # A new server often still runs its first automatic updates, so wait.
+    apt="$SUDO env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -q -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confold"
+    quiet $apt update
+    quiet $apt install -y ca-certificates curl util-linux
+    $SUDO install -m 0755 -d /etc/apt/keyrings
+    $SUDO curl -fsSL "https://download.docker.com/linux/$distro/gpg" -o /etc/apt/keyrings/docker.asc
+    $SUDO chmod a+r /etc/apt/keyrings/docker.asc
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$distro $codename stable" |
+      $SUDO tee /etc/apt/sources.list.d/docker.list >/dev/null
+    quiet $apt update
+    quiet $apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  elif installed dnf; then
+    case $ID in
+      fedora | rhel) distro=$ID ;;
+      *) distro=centos ;; # AlmaLinux and Rocky Linux use the CentOS packages.
+    esac
+    quiet $SUDO dnf -y install curl util-linux
+    $SUDO curl -fsSL "https://download.docker.com/linux/$distro/docker-ce.repo" -o /etc/yum.repos.d/docker-ce.repo
+    quiet $SUDO dnf -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  else
+    exit 31
+  fi
+}
+
+start_docker() {
+  if installed systemctl && [ -d /run/systemd/system ]; then
+    $SUDO systemctl enable --now docker
+  else
+    $SUDO service docker start
+  fi
+  n=0
+  until docker_ready; do
+    n=$((n + 1))
+    [ "$n" -lt 30 ] || return 1
+    sleep 1
+  done
+}
+
+# Another web server would keep Caddy from starting.
+check_ports() {
+  if $SUDO docker inspect "$CADDY" >/dev/null 2>&1 || ! installed ss; then return 0; fi
+  used=$($SUDO ss -Hltnp '( sport = :80 or sport = :443 )')
+  if [ -n "$used" ]; then
+    echo "$used"
+    exit 32
+  fi
+}
+
+# Client containers can reach Caddy, so its metrics need a password.
+caddy_metrics() {
+  mkdir -p "$ROOT/monitoring" "$ROOT/caddy/metrics"
+  [ -s "$ROOT/monitoring/caddy-token" ] || od -An -N24 -tx1 /dev/urandom | tr -d ' \n' >"$ROOT/monitoring/caddy-token"
+  # Prometheus runs as another user.
+  chmod 644 "$ROOT/monitoring/caddy-token"
+  cat >"$ROOT/caddy/metrics/metrics.caddy" <<CADDYFILE
+http://:9180 {
+	@prometheus header Authorization "Bearer $(cat "$ROOT/monitoring/caddy-token")"
+	handle @prometheus {
+		metrics
+	}
+	handle {
+		respond 404
+	}
+}
+CADDYFILE
+}
+
+# Ports of a container cannot change, so a Caddy without the metrics port is
+# replaced. Certificates are in a volume; sites are away for a few seconds.
+replace_old_caddy() {
+  lock
+  if docker inspect "$CADDY" >/dev/null 2>&1 && [ -z "$(docker port "$CADDY" 9180/tcp 2>/dev/null)" ]; then
+    echo "replacing Caddy to open its metrics port"
+    networks=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$CADDY")
+    docker pull -q caddy:2-alpine
+    docker rm -f "$CADDY" >/dev/null
+    run_caddy
+    for network in $networks; do
+      [ "$network" = bridge ] || docker network connect "$network" "$CADDY"
+    done
+  fi
+  unlock
+}
+
+start_monitoring() {
+  # cAdvisor needs containerd, which Docker may run by itself.
+  containerd=/run/containerd/containerd.sock
+  [ -S "$containerd" ] || containerd=/run/docker/containerd/containerd.sock
+  echo "CONTAINERD_SOCKET=$containerd" >"$ROOT/monitoring/.env"
+  mon="docker compose --ansi never --progress plain -f $ROOT/monitoring/compose.yml"
+  $mon pull --quiet
+  $mon up -d --remove-orphans 2>&1
+  # Prometheus only reads its configuration at the start.
+  $mon restart prometheus 2>&1
+  n=0
+  until docker exec heycloud-prometheus wget -q -O /dev/null http://127.0.0.1:19090/-/ready 2>/dev/null; do
+    n=$((n + 1))
+    if [ "$n" -ge 60 ]; then
+      docker logs --tail 20 heycloud-prometheus 2>&1
+      exit 33
+    fi
+    sleep 1
+  done
+}
+
 case $CMD in
+  prepare)
+    # The script itself is on stdin, so nothing here may read it.
+    SUDO=
+    if [ "$(id -u)" != 0 ]; then
+      SUDO="sudo -n"
+      $SUDO true </dev/null || exit 30
+    fi
+    check_ports </dev/null
+    if docker_ready </dev/null; then
+      echo "Docker is already installed"
+    else
+      installed dockerd || (install_docker) </dev/null
+      # Older servers may have Docker without its plugins.
+      start_docker </dev/null || { (install_docker) </dev/null && start_docker </dev/null; }
+    fi
+    $SUDO mkdir -p "$ROOT"
+    if [ -n "$SUDO" ]; then
+      $SUDO chown "$(id -u):$(id -g)" "$ROOT"
+      # Counts from the next login.
+      $SUDO usermod -aG docker "$(id -un)" </dev/null
+    fi
+    echo "Docker $($SUDO docker version --format '{{.Server.Version}}' </dev/null)"
+    ;;
+  caddy)
+    caddy_metrics
+    replace_old_caddy </dev/null
+    ensure_caddy </dev/null
+    reload_caddy </dev/null
+    ;;
+  monitoring) start_monitoring </dev/null ;;
   probe)
     echo "cpu=$(nproc)"
     awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{printf "ram_total=%d\nram_used=%d\n", t/1024, (t-a)/1024}' /proc/meminfo

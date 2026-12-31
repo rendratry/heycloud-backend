@@ -192,6 +192,7 @@ func seedMockNodes(ctx context.Context, store *repository.Store, cipher *crypto.
 	} {
 		n.SSHPort, n.SSHUser, n.AuthType = 22, "root", domain.AuthPassword
 		n.EncryptedCredential, n.Status = credential, domain.NodeActive
+		n.SetupStatus, n.IsPrepared = domain.SetupReady, true
 		if err := store.CreateNode(ctx, &n); err != nil {
 			return err
 		}

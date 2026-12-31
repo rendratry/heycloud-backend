@@ -90,17 +90,32 @@ Every field may be empty, so wrap optional parts in `{{if .address}}...{{end}}`.
 
 ## Real nodes
 
-Set `ORCHESTRATOR_MODE=live`. Each node needs:
+Set `ORCHESTRATOR_MODE=live`. A server needs:
 
-- Docker with the compose and buildx plugins, plus `flock` (part of `util-linux`)
+- Ubuntu, Debian, Fedora, AlmaLinux or Rocky Linux, freshly installed is best
 - ports 80 and 443 free and reachable
-- an SSH user that can run Docker and write to `/opt/heycloud`, normally `root`
+- SSH as `root`, or as a user with passwordless `sudo`, with TCP forwarding allowed (the default)
 
-Add the node through `POST /api/v1/admin/nodes`, then call its `/test` endpoint. The first deployment installs Caddy, which obtains HTTPS certificates by itself. Every site gets its own container, network, and memory and CPU limits.
+Add the node through `POST /api/v1/admin/nodes`. The API then sets it up over SSH in the background: Docker, Caddy (which obtains HTTPS certificates by itself), node-exporter, cAdvisor and Prometheus. `GET /nodes/{id}/logs` shows the progress. A node receives sites once `is_prepared` is true. `POST /nodes/{id}/setup` repeats the setup, which repairs a node or updates it to the versions in `deploy/templates`; running sites keep working. Every site gets its own container, network, and memory and CPU limits.
 
 The default catalogue needs nodes tagged `umkm-shared` (landing pages) and `high-cpu` (backends). One node can have both tags. `max_deployments` counts services, not memory: a backend with a database can use 1 GB or more, so set it with the sizes you sell in mind.
 
 The server's SSH host key is pinned on first contact, and a changed key is refused. After a reinstall, update the node with `reset_host_key: true`.
+
+## Monitoring
+
+Each node measures itself, and the superadmin console at `/admin/monitoring` draws the charts.
+
+| Source on the node | Measures |
+| --- | --- |
+| node-exporter | CPU, memory, disk and network of the server |
+| cAdvisor | CPU and memory of every container |
+| Caddy | requests, status codes, response times and traffic per hostname |
+| Prometheus | collects the above every 15 seconds and keeps 15 days, at most 2 GB |
+
+They listen on `127.0.0.1` only (ports 19090, 19100, 19101 and 19180). The API queries Prometheus through its SSH connection, so no port has to be opened. It reads the latest state of every node each 30 seconds and keeps that in memory; history is read when a chart is opened. On an almost empty node they used about 80 MB of memory together. Prometheus is limited to 512 MB, cAdvisor to 256 MB and node-exporter to 64 MB.
+
+Visits to `http://` addresses are counted once, after the redirect. A site that moves to another node starts with an empty history there.
 
 ## Going to production
 
@@ -120,6 +135,8 @@ The server's SSH host key is pinned on first contact, and a changed key is refus
 - **Sizes cannot be changed** after ordering, and databases are not sold without a backend.
 - **No image uploads.** Photos in page templates are links to images hosted elsewhere.
 - **No backups** are taken, of databases either.
+- **No alerts.** Monitoring shows problems in the console but sends no messages.
+- **Disk use per site is not measured**, only per server.
 
 ## Tests
 
@@ -142,7 +159,7 @@ internal/app            wiring, full-flow tests
 internal/config         environment
 internal/domain         entities, errors
 internal/repository     MySQL queries
-internal/service        auth, orders, billing, routing, deployment workers
+internal/service        auth, orders, billing, routing, node setup, monitoring, deployment workers
 internal/handler        HTTP handlers and middleware
 internal/sitepage       page templates: checks, rendering, built-ins
 internal/orchestrator   SSHExecutor, MockExecutor

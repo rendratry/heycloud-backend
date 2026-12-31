@@ -1,6 +1,11 @@
-{{- if .Email}}{
+{
+{{- if .Email}}
 	email {{.Email}}
+{{- end}}
+	metrics {
+		per_host
+	}
 }
 
-{{end -}}
+import metrics/*.caddy
 import sites/*.caddy
