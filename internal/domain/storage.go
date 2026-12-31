@@ -1,7 +1,12 @@
 package domain
 
-// AddonStorage is extra storage for a landing page or a backend, in GB.
-const AddonStorage = "storage"
+const (
+	// AddonStorage is extra storage for a landing page or a backend, in GB.
+	AddonStorage = "storage"
+	// AddonBackup lets a client download and restore the daily backups of a
+	// database. The amount is the number of days that they are kept.
+	AddonBackup = "database_backup"
+)
 
 // Addon is one size of something that clients can buy on top of a package. The
 // superadmin sets the sizes and prices.
@@ -22,11 +27,12 @@ type Addon struct {
 const (
 	ItemSiteStorage = "landing_page_storage"
 	ItemAppStorage  = "backend_storage"
+	ItemBackup      = "database_backup"
 )
 
 // IsAddon tells an add-on from a package.
 func (i OrderItem) IsAddon() bool {
-	return i.Product == ItemSiteStorage || i.Product == ItemAppStorage
+	return i.Product == ItemSiteStorage || i.Product == ItemAppStorage || i.Product == ItemBackup
 }
 
 // StorageItem is the OrderItem.Product of the service's extra storage.

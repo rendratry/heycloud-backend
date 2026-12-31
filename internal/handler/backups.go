@@ -121,6 +121,53 @@ func (a *API) downloadBackup(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+func (a *API) backupPlan(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	p, err := a.Billing.BackupPlan(r.Context(), d.Deployment)
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, p)
+}
+
+func (a *API) buyBackups(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[struct {
+		AddonID int64 `json:"addon_id" validate:"required"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	inv, err := a.Billing.BuyBackups(r.Context(), d.Deployment, in.AddonID)
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, inv)
+}
+
+func (a *API) keepBackups(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownApp(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[struct {
+		Renew *bool `json:"renew" validate:"required"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	if err := a.Billing.RenewBackups(r.Context(), d.Deployment, *in.Renew); err != nil {
+		return err
+	}
+	return a.backupPlan(w, r)
+}
+
 // --- Console ---------------------------------------------------------------
 
 func (a *API) adminListProtected(w http.ResponseWriter, r *http.Request) error {

@@ -29,7 +29,7 @@ func (s *Store) Totals(ctx context.Context, from, to int64) (t Totals, err error
 	if err = s.get(ctx, &t, `SELECT CAST(COALESCE(SUM(amount_idr), 0) AS SIGNED) AS revenue_idr,
 		CAST(COALESCE(SUM(amount_idr > 0), 0) AS SIGNED) AS paid_orders,
 		CAST(COALESCE(SUM(amount_idr = 0), 0) AS SIGNED) AS free_orders,
-		CAST(COALESCE(SUM(discount_idr), 0) AS SIGNED) AS discount_idr
+		CAST(COALESCE(SUM(IF(voucher_id IS NULL, 0, discount_idr)), 0) AS SIGNED) AS discount_idr
 		FROM invoices WHERE status = 'paid' AND paid_at >= ? AND paid_at < ?`, from, to); err != nil {
 		return t, err
 	}

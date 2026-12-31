@@ -68,6 +68,8 @@ type OrderInput struct {
 	VoucherCode    string     `json:"voucher_code" validate:"max=40"`
 	Site           *SiteInput `json:"site"`
 	App            *AppOrder  `json:"app"`
+	// BackupAddonID adds the backup add-on to the database of the order.
+	BackupAddonID int64 `json:"backup_addon_id"`
 }
 
 // Placed is a new order. The database, if any, belongs to a backend.
@@ -240,7 +242,10 @@ func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (
 		}
 	}
 	if databasePackage == 0 {
-		return o, nil
+		if in.BackupAddonID != 0 {
+			err = domain.E(domain.KindInvalid, "wrong_product", "backup_addon_id needs a database")
+		}
+		return o, err
 	}
 	if pkg.Product == domain.ProductBackend {
 		add, err := b.databasePackage(ctx, databasePackage)
@@ -249,7 +254,10 @@ func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (
 		}
 		o.lines = append(o.lines, orderLine(add, in.BillingCycle))
 	}
-	o.database, err = b.Deployments.newDatabase(databasePackage, in.DatabaseEngine)
+	if o.database, err = b.Deployments.newDatabase(databasePackage, in.DatabaseEngine); err != nil {
+		return o, err
+	}
+	o.lines, err = b.withBackups(ctx, o.lines, o.database, in.BackupAddonID, in.BillingCycle)
 	return o, err
 }
 
@@ -271,7 +279,13 @@ func (b *Billing) saveOrder(ctx context.Context, tx *repository.Store, inv *doma
 		return err
 	}
 	for _, l := range lines {
-		if err := tx.CreateOrderItem(ctx, domain.OrderItem{InvoiceID: inv.ID, Product: l.Product, PackageID: &l.PackageID, Name: l.Name, NameEN: l.NameEN, PriceIDR: l.PriceIDR}); err != nil {
+		item := domain.OrderItem{InvoiceID: inv.ID, Product: l.Product, Amount: l.Amount, Name: l.Name, NameEN: l.NameEN, PriceIDR: l.PriceIDR}
+		if l.AddonID != 0 {
+			item.AddonID = &l.AddonID
+		} else {
+			item.PackageID = &l.PackageID
+		}
+		if err := tx.CreateOrderItem(ctx, item); err != nil {
 			return err
 		}
 	}
@@ -362,6 +376,8 @@ type DatabaseOrder struct {
 	Engine       string `json:"engine" validate:"omitempty,oneof=mysql mariadb postgresql valkey"`
 	BillingCycle string `json:"billing_cycle" validate:"required,oneof=monthly yearly"`
 	VoucherCode  string `json:"voucher_code" validate:"max=40"`
+	// BackupAddonID adds the backup add-on.
+	BackupAddonID int64 `json:"backup_addon_id"`
 }
 
 // AddDatabase orders a database for a backend that already runs.
@@ -383,7 +399,10 @@ func (b *Billing) AddDatabase(ctx context.Context, d domain.Deployment, in Datab
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	lines := []domain.OrderLine{orderLine(pkg, in.BillingCycle)}
+	lines, err := b.withBackups(ctx, []domain.OrderLine{orderLine(pkg, in.BillingCycle)}, db, in.BackupAddonID, in.BillingCycle)
+	if err != nil {
+		return domain.Invoice{}, err
+	}
 	inv := newInvoice(d.UserID, in.BillingCycle, lines)
 	inv.DeploymentID = d.ID
 	var queued []int64

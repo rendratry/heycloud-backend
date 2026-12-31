@@ -201,6 +201,13 @@ func (t paidTerm) cost(difference int64) (int64, int) {
 	return domain.UpgradeCost(difference, t.start, t.end, t.now)
 }
 
+// credit is how much cost asks above the price, see Invoice.CreditIDR.
+func (t paidTerm) credit(difference int64) int64 {
+	exact, _ := domain.ProratedCost(difference, t.start, t.end, t.now)
+	amount, _ := t.cost(difference)
+	return amount - exact
+}
+
 func currentTerm(ctx context.Context, store *repository.Store, order domain.Invoice, expiresAt int64) (paidTerm, error) {
 	t := paidTerm{end: time.UnixMilli(expiresAt).In(wib), now: time.Now()}
 	t.start = addMonths(t.end, -termMonths(order.BillingCycle))
@@ -433,7 +440,11 @@ func (b *Billing) settleUpgrade(ctx context.Context, tx *repository.Store, inv d
 	}
 	if target.IsAddon() {
 		// The node gets the new limit without a deployment, see CheckFiles.
-		if err := growStorage(ctx, tx, inv, target, items[order.ID]); err != nil {
+		apply := growStorage
+		if target.Product == domain.ItemBackup {
+			apply = keepBackups
+		}
+		if err := apply(ctx, tx, inv, target, items[order.ID]); err != nil {
 			return nil, err
 		}
 		return nil, b.Mail.paymentReceived(ctx, tx, inv, provider, now, false)

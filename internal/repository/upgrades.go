@@ -51,7 +51,7 @@ func (s *Store) ReplaceOrderItem(ctx context.Context, orderID int64, to domain.O
 // ItemTerm returns when the paid term of one product of an order ends, or nil
 // when nothing of it is in use.
 func (s *Store) ItemTerm(ctx context.Context, orderID int64, product string) (expiresAt *int64, err error) {
-	if product == domain.ProductDatabase {
+	if product == domain.ProductDatabase || product == domain.ItemBackup {
 		return expiresAt, s.get(ctx, &expiresAt, `SELECT MAX(expires_at) FROM client_databases WHERE invoice_id = ? AND status IN ('queued','active')`, orderID)
 	}
 	return expiresAt, s.get(ctx, &expiresAt, `SELECT MAX(expires_at) FROM deployments WHERE invoice_id = ? AND status NOT IN ('pending_payment','cancelled')`, orderID)

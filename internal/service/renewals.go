@@ -86,6 +86,11 @@ func (b *Billing) renewIn(ctx context.Context, tx *repository.Store, orderID int
 			Description: shorten("Perpanjangan "+name, 255), DescriptionEN: shorten("Renewal of "+nameEN, 255), SubtotalIDR: price, AmountIDR: price,
 			PeriodStart: term, PeriodEnd: &end, Status: domain.InvoiceUnpaid,
 			DueAt: max(*term, now.Add(domain.RenewalMinNotice).UnixMilli())}
+		if inv.DiscountIDR = min(order.CreditIDR, price-domain.MinPaymentIDR); inv.DiscountIDR > 0 {
+			inv.AmountIDR -= inv.DiscountIDR
+		} else {
+			inv.DiscountIDR = 0
+		}
 		if replaces != nil {
 			inv.DueAt = replaces.DueAt
 		}
@@ -159,6 +164,9 @@ func (b *Billing) settleRenewal(ctx context.Context, tx *repository.Store, inv d
 		return err
 	}
 	if err := b.dropUpgrades(ctx, tx, order); err != nil {
+		return err
+	}
+	if err := tx.AddCredit(ctx, order.ID, -inv.DiscountIDR); err != nil {
 		return err
 	}
 	if err := endAddons(ctx, tx, order.ID, inv); err != nil {

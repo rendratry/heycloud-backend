@@ -37,6 +37,10 @@ const (
 	// StorageEnding means that the extra storage is not renewed. The client
 	// takes that back before buying more.
 	StorageEnding = "storage_ending"
+	// BackupsEnding is the same for the backup add-on, BackupsDisabled means that
+	// no storage for backups is configured.
+	BackupsEnding   = "backups_ending"
+	BackupsDisabled = "backups_disabled"
 )
 
 // Covers reports whether no limit is lower than in old.
@@ -49,7 +53,13 @@ func (f PackageFeatures) Covers(old PackageFeatures) bool {
 // was renewed early has more days left than one term. termStart and termEnd
 // are the last term.
 func UpgradeCost(difference int64, termStart, termEnd, now time.Time) (amount int64, daysLeft int) {
+	exact, daysLeft := ProratedCost(difference, termStart, termEnd, now)
+	return max(exact, MinPaymentIDR), daysLeft
+}
+
+// ProratedCost is UpgradeCost before the least amount that can be paid.
+func ProratedCost(difference int64, termStart, termEnd, now time.Time) (amount int64, daysLeft int) {
 	daysLeft = max(0, int((termEnd.Sub(now)+day-1)/day))
 	total := max(1, int64((termEnd.Sub(termStart)+day/2)/day))
-	return max(difference*int64(daysLeft)/total, MinPaymentIDR), daysLeft
+	return difference * int64(daysLeft) / total, daysLeft
 }

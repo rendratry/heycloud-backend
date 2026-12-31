@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"golang.org/x/crypto/bcrypt"
@@ -166,13 +167,25 @@ var defaultPackages = []domain.Package{
 	},
 }
 
-// seedAddons creates one size with a placeholder price, like the packages.
+// seedAddons creates one size of each kind. The price of the storage is a
+// placeholder, like those of the packages.
 func seedAddons(ctx context.Context, store *repository.Store) error {
 	existing, err := store.Addons(ctx, "", false)
-	if err != nil || len(existing) > 0 {
+	if err != nil {
 		return err
 	}
-	return store.CreateAddon(ctx, &domain.Addon{Kind: domain.AddonStorage, Amount: 10, PriceMonthlyIDR: 20_000, PriceYearlyIDR: 200_000, IsActive: true})
+	for _, a := range []domain.Addon{
+		{Kind: domain.AddonStorage, Amount: 10, PriceMonthlyIDR: 20_000, PriceYearlyIDR: 200_000, IsActive: true},
+		{Kind: domain.AddonBackup, Amount: 7, PriceMonthlyIDR: 5_000, PriceYearlyIDR: 50_000, IsActive: true},
+	} {
+		if slices.ContainsFunc(existing, func(e domain.Addon) bool { return e.Kind == a.Kind }) {
+			continue
+		}
+		if err := store.CreateAddon(ctx, &a); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func seedSiteTemplates(ctx context.Context, store *repository.Store) error {

@@ -401,6 +401,8 @@ type ClientDatabase struct {
 	// BackupDays is how long the client paid to keep daily backups. 0 without
 	// the add-on.
 	BackupDays int `db:"backup_days"`
+	// BackupEndsAt is when an add-on that is not renewed stops.
+	BackupEndsAt *int64 `db:"backup_ends_at"`
 }
 
 const (
@@ -424,13 +426,16 @@ type Invoice struct {
 	UpgradeOf   *int64 `db:"upgrade_of" json:"upgrade_of"`
 	Description string `db:"description" json:"description"`
 	// DescriptionEN is empty on invoices from before there was English.
-	DescriptionEN string  `db:"description_en" json:"description_en"`
-	SubtotalIDR   int64   `db:"subtotal_idr" json:"subtotal_idr"`
-	DiscountIDR   int64   `db:"discount_idr" json:"discount_idr"`
-	AmountIDR     int64   `db:"amount_idr" json:"amount_idr"` // to pay, after the discount
-	VoucherID     *int64  `db:"voucher_id" json:"voucher_id"`
-	VoucherCode   *string `db:"voucher_code" json:"voucher_code"`
-	BillingCycle  string  `db:"billing_cycle" json:"billing_cycle"`
+	DescriptionEN string `db:"description_en" json:"description_en"`
+	SubtotalIDR   int64  `db:"subtotal_idr" json:"subtotal_idr"`
+	DiscountIDR   int64  `db:"discount_idr" json:"discount_idr"` // of the voucher, or credit on a renewal
+	AmountIDR     int64  `db:"amount_idr" json:"amount_idr"`     // to pay, after the discount
+	// CreditIDR is what the client pays above the price, because the gateway takes
+	// no smaller amount. An order keeps the sum here until renewals gave it back.
+	CreditIDR    int64   `db:"credit_idr" json:"credit_idr"`
+	VoucherID    *int64  `db:"voucher_id" json:"voucher_id"`
+	VoucherCode  *string `db:"voucher_code" json:"voucher_code"`
+	BillingCycle string  `db:"billing_cycle" json:"billing_cycle"`
 	// The term this invoice pays for. Nil on orders that are not paid.
 	PeriodStart      *int64  `db:"period_start" json:"period_start"`
 	PeriodEnd        *int64  `db:"period_end" json:"period_end"`

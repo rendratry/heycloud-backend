@@ -74,6 +74,9 @@ func (s *Deployments) startBackups(ctx context.Context) error {
 
 // PlanBackups queues the daily backups and deletes the old ones.
 func (s *Deployments) PlanBackups(ctx context.Context) error {
+	if err := s.Store.EndBackupAddons(ctx); err != nil {
+		return err
+	}
 	err := s.Store.QueueDueBackups(ctx, lastBackupTime(time.Now()).UnixMilli())
 	old, listErr := s.Store.OldBackups(ctx, s.RetentionDays, s.FilesRetentionDays)
 	for _, b := range old {

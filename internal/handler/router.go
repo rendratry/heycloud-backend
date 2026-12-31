@@ -203,8 +203,11 @@ func (a *API) Routes() (http.Handler, error) {
 				post(r, "/deployments/{id}/database/upgrade", a.upgrade(true))
 				post(r, "/deployments/{id}/storage", a.addStorage)
 				r.Method(http.MethodPut, "/deployments/{id}/storage/renewal", endpoint(a.keepStorage))
+				post(r, "/deployments/{id}/backups/addon", a.buyBackups)
+				r.Method(http.MethodPut, "/deployments/{id}/backups/addon/renewal", endpoint(a.keepBackups))
 			})
 			get(r, "/deployments/{id}/backups", a.listBackups)
+			get(r, "/deployments/{id}/backups/addon", a.backupPlan)
 			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/deployments/{id}/restore", endpoint(a.restoreBackup))
 			r.With(limit(10, time.Minute)).Method(http.MethodGet, "/deployments/{id}/backups/{backup}/download", endpoint(a.downloadBackup))
 			r.Group(func(r chi.Router) {
