@@ -14,6 +14,7 @@ import (
 // client and staff differently: a client only reaches their own tickets.
 type Tickets struct {
 	Store *repository.Store
+	Mail  *Mail
 }
 
 // Viewer is who reads or writes a ticket, and in which capacity.
@@ -112,7 +113,10 @@ func (s *Tickets) Reply(ctx context.Context, v Viewer, id int64, in TicketReply)
 	return s.change(ctx, v, id, func(tx *repository.Store, t *domain.Ticket) error {
 		m := domain.TicketMessage{TicketID: id, UserID: v.UserID, IsStaff: v.Staff, Body: body, CreatedAt: repository.Now()}
 		t.Receive(m)
-		return tx.AddTicketMessage(ctx, &m)
+		if err := tx.AddTicketMessage(ctx, &m); err != nil || !v.Staff {
+			return err
+		}
+		return s.Mail.ticketAnswered(ctx, tx, *t, m)
 	})
 }
 

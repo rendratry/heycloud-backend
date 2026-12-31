@@ -29,6 +29,7 @@ type Billing struct {
 	Store       *repository.Store
 	Gateway     payment.PaymentGateway
 	Deployments *Deployments
+	Mail        *Mail
 	SitesDomain string
 	WebURL      string
 }
@@ -318,8 +319,10 @@ func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (
 			}
 		}
 		var err error
-		queued, err = b.settleFree(ctx, tx, inv)
-		return err
+		if queued, err = b.settleFree(ctx, tx, inv); err != nil {
+			return err
+		}
+		return b.Mail.orderPlaced(ctx, tx, *inv)
 	})
 	if repository.IsDuplicate(err) {
 		return Placed{}, domain.E(domain.KindConflict, "hostname_taken", "this subdomain or domain is already in use")
@@ -373,8 +376,10 @@ func (b *Billing) AddDatabase(ctx context.Context, d domain.Deployment, in Datab
 			return err
 		}
 		var err error
-		queued, err = b.settleFree(ctx, tx, inv)
-		return err
+		if queued, err = b.settleFree(ctx, tx, inv); err != nil {
+			return err
+		}
+		return b.Mail.orderPlaced(ctx, tx, *inv)
 	})
 	if repository.IsDuplicate(err) {
 		err = domain.E(domain.KindConflict, "database_exists", "this backend already has a database, or an unpaid order for one")
@@ -514,6 +519,10 @@ func (b *Billing) settleIn(ctx context.Context, tx *repository.Store, inv domain
 	if err != nil {
 		return nil, err
 	}
+	tooLate := backend == 0 && len(queued) == 0
+	if err := b.Mail.paymentReceived(ctx, tx, inv, provider, now, tooLate); err != nil {
+		return nil, err
+	}
 	switch {
 	case backend != 0 && !slices.Contains(queued, backend):
 		if err := note(backend, domain.LevelInfo, "Pembayaran diterima, database sedang disiapkan", true); err != nil {
@@ -530,7 +539,7 @@ func (b *Billing) settleIn(ctx context.Context, tx *repository.Store, inv domain
 				break
 			}
 		}
-	case backend == 0 && len(queued) == 0:
+	case tooLate:
 		return nil, note(inv.DeploymentID, domain.LevelError,
 			"payment for "+inv.InvoiceNumber+" arrived after the order was closed; refund it or place a new order for the client", false)
 	}

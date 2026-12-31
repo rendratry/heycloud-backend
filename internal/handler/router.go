@@ -24,6 +24,7 @@ type API struct {
 	Auth   *service.Auth
 	// Google is nil when Google sign-in is not configured.
 	Google      *service.Google
+	Passwords   *service.Passwords
 	Nodes       *service.Nodes
 	Deployments *service.Deployments
 	Billing     *service.Billing
@@ -90,6 +91,8 @@ func (a *API) Routes() (http.Handler, error) {
 			r.Use(limit(10, time.Minute))
 			post(r, "/auth/register", a.register)
 			post(r, "/auth/login", a.login)
+			post(r, "/auth/password/forgot", a.forgotPassword)
+			post(r, "/auth/password/reset", a.resetPassword)
 		})
 		post(r, "/auth/logout", a.logout)
 		get(r, "/auth/providers", a.authProviders)

@@ -4,14 +4,13 @@ package invoicepdf
 import (
 	"bytes"
 	_ "embed"
-	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
 	"codeberg.org/go-pdf/fpdf"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/format"
 )
 
 // Plus Jakarta Sans, the typeface of the website. License: fonts/OFL.txt.
@@ -61,28 +60,6 @@ const (
 
 	paymentHeight = 55.0 // with the longest reference
 )
-
-var wib = time.FixedZone("WIB", 7*3600)
-
-var months = [...]string{"Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"}
-
-func date(ms int64) string {
-	t := time.UnixMilli(ms).In(wib)
-	return fmt.Sprintf("%d %s %d", t.Day(), months[t.Month()-1], t.Year())
-}
-
-func dateTime(ms int64) string {
-	return date(ms) + time.UnixMilli(ms).In(wib).Format(", 15.04 WIB")
-}
-
-// rupiah turns 150000 into "Rp 150.000".
-func rupiah(n int64) string {
-	digits := strconv.FormatInt(n, 10)
-	for i := len(digits) - 3; i > 0; i -= 3 {
-		digits = digits[:i] + "." + digits[i:]
-	}
-	return "Rp\u00a0" + digits
-}
 
 // printable drops what the typeface has no glyph for, such as emoji.
 func printable(s string) string {
@@ -258,9 +235,9 @@ func (s sheet) facts(y float64, inv domain.Invoice, now time.Time) float64 {
 	facts := []struct {
 		title, value string
 		tone         color
-	}{{"Tanggal invoice", date(inv.CreatedAt), ink}, {"Batas pembayaran", dateTime(inv.DueAt), ink}, {"Status", label, tone}}
+	}{{"Tanggal invoice", format.Date(inv.CreatedAt), ink}, {"Batas pembayaran", format.DateTime(inv.DueAt), ink}, {"Status", label, tone}}
 	if inv.PaidAt != nil {
-		facts[1].title, facts[1].value = "Tanggal lunas", dateTime(*inv.PaidAt)
+		facts[1].title, facts[1].value = "Tanggal lunas", format.DateTime(*inv.PaidAt)
 	}
 	s.SetFillColor(canvas[0], canvas[1], canvas[2])
 	s.RoundedRect(left, y, width, 18, 2, "1234", "F")
@@ -289,7 +266,7 @@ func (s sheet) items(y float64, d Data) float64 {
 	}
 	s.font("", 9.5, ink)
 	s.at(periodX, y, 30, 5, period, "L")
-	s.at(right-40, y, 40, 5, rupiah(inv.SubtotalIDR), "R")
+	s.at(right-40, y, 40, 5, format.Rupiah(inv.SubtotalIDR), "R")
 	s.font("B", 9.5, ink)
 	y = s.block(left, y, nameWidth, 5, printable(inv.Description))
 	if site := printable(d.SiteName); site != "" {
@@ -309,8 +286,8 @@ func (s sheet) totals(y float64, inv domain.Invoice) float64 {
 		y += 6.5
 	}
 	if inv.DiscountIDR > 0 {
-		row("Subtotal", rupiah(inv.SubtotalIDR))
-		row("Diskon voucher", "-"+rupiah(inv.DiscountIDR))
+		row("Subtotal", format.Rupiah(inv.SubtotalIDR))
+		row("Diskon voucher", "-"+format.Rupiah(inv.DiscountIDR))
 		if inv.VoucherCode != nil {
 			// Codes have up to 32 characters, too many for the same line.
 			s.font("", 8.5, muted)
@@ -319,7 +296,7 @@ func (s sheet) totals(y float64, inv domain.Invoice) float64 {
 	}
 	s.font("B", 12, ink)
 	s.at(columnB, y+1, 38, 7, "Total", "L")
-	s.at(right-40, y+1, 40, 7, rupiah(inv.AmountIDR), "R")
+	s.at(right-40, y+1, 40, 7, format.Rupiah(inv.AmountIDR), "R")
 	return y + 8
 }
 
@@ -334,8 +311,8 @@ func (s sheet) payment(y float64, inv domain.Invoice) {
 		y = s.block(left+38, y, width-38, 4.8, value) + 1
 	}
 	row("Metode", method(inv.PaymentProvider))
-	row("Diterima", dateTime(*inv.PaidAt))
-	row("Jumlah dibayar", rupiah(inv.AmountIDR))
+	row("Diterima", format.DateTime(*inv.PaidAt))
+	row("Jumlah dibayar", format.Rupiah(inv.AmountIDR))
 	// The other references are a voucher code and the note of an admin.
 	if inv.PaymentReference != nil && inv.PaymentProvider == "ipaymu" {
 		row("ID transaksi", printable(*inv.PaymentReference))
