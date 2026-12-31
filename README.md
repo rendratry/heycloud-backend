@@ -117,6 +117,20 @@ They listen on `127.0.0.1` only (ports 19090, 19100, 19101 and 19180). The API q
 
 Visits to `http://` addresses are counted once, after the redirect. A site that moves to another node starts with an empty history there.
 
+## Automatic DNS
+
+With `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` set, the API manages one record per free subdomain:
+
+- **First deployment:** the record is created just before the site is deployed.
+- **Migration, or a changed node address:** the record follows the site. It moves once the new node serves it.
+- **Every 5 minutes:** missing or wrong records of live sites are repaired, which also covers sites from before this was set up. Records of released names are removed.
+
+Create the token at *User settings > API credentials > API tokens* with the *Edit Zone DNS* template, limited to the zone of `SITES_DOMAIN`. Do not use the Global API Key.
+
+Managed records carry a comment such as `heycloud:production:42`. Records without it are never changed or removed, and their names cannot be ordered. The exception is a record made by hand for a client site that already has the right address, which is adopted. Staging and production can share a zone, but give them different `SITES_DOMAIN` values.
+
+Records are *DNS only*, because Caddy on the node obtains the certificate. Check the [record quota](https://developers.cloudflare.com/dns/manage-dns-records/) of your Cloudflare plan: it caps the number of client sites with a free subdomain.
+
 ## Going to production
 
 - Use `APP_ENV=production`. It refuses mock payments and the mock orchestrator, and marks the session cookie `Secure`.
@@ -127,7 +141,7 @@ Visits to `http://` addresses are counted once, after the redirect. A site that 
 
 ### Known limits
 
-- **Domains and DNS are simulated.** `MockRegistrar` returns made-up availability and creates no records. Until a real registrar is connected, `*.heycloud.id` records must be created by hand; each deployment log says which.
+- **Domain sales are simulated.** `MockRegistrar` returns made-up availability.
 - **No renewals.** `expires_at` is stored, but nothing bills or suspends a site when it passes.
 - **Storage is only enforced for databases.** Between two checks a database can pass its limit.
 - **Builds have no memory or CPU limit.** Git builds run on the node that serves clients.
@@ -164,6 +178,7 @@ internal/handler        HTTP handlers and middleware
 internal/sitepage       page templates: checks, rendering, built-ins
 internal/orchestrator   SSHExecutor, MockExecutor
 internal/payment        iPaymu v2, mock gateway
+internal/dns            Cloudflare records of client subdomains
 internal/registrar      registrar interface, mock
 internal/crypto         AES-256-GCM
 migrations              versioned SQL

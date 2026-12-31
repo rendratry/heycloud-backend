@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,8 @@ const (
 	ModeMock = "mock"
 	ModeLive = "live"
 )
+
+var zoneID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type Config struct {
 	Env               string
@@ -38,6 +41,10 @@ type Config struct {
 	OrchestratorMode string
 	DeployWorkers    int
 	ACMEEmail        string
+
+	// Both are empty when DNS records are made by hand.
+	CloudflareAPIToken string
+	CloudflareZoneID   string
 
 	IPaymuEnv         string
 	IPaymuVA          string
@@ -68,6 +75,8 @@ func Load() (*Config, error) {
 		SuperadminPassword: os.Getenv("SUPERADMIN_PASSWORD"),
 		OrchestratorMode:   get("ORCHESTRATOR_MODE", ModeMock),
 		ACMEEmail:          get("ACME_EMAIL", ""),
+		CloudflareAPIToken: get("CLOUDFLARE_API_TOKEN", ""),
+		CloudflareZoneID:   get("CLOUDFLARE_ZONE_ID", ""),
 		IPaymuEnv:          get("IPAYMU_ENV", "sandbox"),
 		IPaymuVA:           get("IPAYMU_VA", ""),
 		IPaymuAPIKey:       get("IPAYMU_API_KEY", ""),
@@ -116,6 +125,16 @@ func Load() (*Config, error) {
 	}
 	if c.DeployWorkers, err = strconv.Atoi(get("DEPLOY_WORKERS", "3")); err != nil || c.DeployWorkers < 1 {
 		fail("DEPLOY_WORKERS must be a positive integer")
+	}
+	if (c.CloudflareAPIToken == "") != (c.CloudflareZoneID == "") {
+		fail("CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID must be set together")
+	}
+	if c.CloudflareZoneID != "" && !zoneID.MatchString(c.CloudflareZoneID) {
+		fail("CLOUDFLARE_ZONE_ID must be the 32 character ID from the zone's Overview page")
+	}
+	// The nodes of the mock orchestrator have made-up addresses.
+	if c.CloudflareAPIToken != "" && c.OrchestratorMode != ModeLive {
+		fail("CLOUDFLARE_API_TOKEN needs ORCHESTRATOR_MODE=live")
 	}
 	if c.IPaymuEnv != "sandbox" && c.IPaymuEnv != "production" {
 		fail("IPAYMU_ENV must be sandbox or production")
