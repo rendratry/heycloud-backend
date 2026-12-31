@@ -1,0 +1,377 @@
+package handler
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/registrar"
+	"github.com/rendratry/heycloud-backend/internal/repository"
+	"github.com/rendratry/heycloud-backend/internal/service"
+)
+
+// --- Session ---------------------------------------------------------------
+
+// The __Host- prefix stops client sites on *.heycloud.id from planting a
+// session cookie. The cookie must also never get a Domain attribute, because
+// that would send the session to every one of those sites.
+func (a *API) cookieName() string {
+	if a.secureCookies() {
+		return "__Host-hc_session"
+	}
+	return "hc_session"
+}
+
+func (a *API) secureCookies() bool { return a.Config.Env != "development" }
+
+func (a *API) setSession(w http.ResponseWriter, token string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: a.cookieName(), Value: token, Path: "/", MaxAge: maxAge,
+		HttpOnly: true, Secure: a.secureCookies(), SameSite: http.SameSiteLaxMode})
+}
+
+func (a *API) startSession(w http.ResponseWriter, status int, u domain.User) error {
+	token, err := a.Auth.IssueToken(u)
+	if err != nil {
+		return err
+	}
+	a.setSession(w, token, int(a.Config.JWTTTL/time.Second))
+	return ok(w, status, u)
+}
+
+func (a *API) register(w http.ResponseWriter, r *http.Request) error {
+	in, err := decode[service.RegisterInput](w, r)
+	if err != nil {
+		return err
+	}
+	u, err := a.Auth.Register(r.Context(), in)
+	if err != nil {
+		return err
+	}
+	return a.startSession(w, http.StatusCreated, u)
+}
+
+func (a *API) login(w http.ResponseWriter, r *http.Request) error {
+	in, err := decode[service.LoginInput](w, r)
+	if err != nil {
+		return err
+	}
+	u, err := a.Auth.Login(r.Context(), in)
+	if err != nil {
+		return err
+	}
+	return a.startSession(w, http.StatusOK, u)
+}
+
+func (a *API) logout(w http.ResponseWriter, _ *http.Request) error {
+	a.setSession(w, "", -1)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *API) me(w http.ResponseWriter, r *http.Request) error {
+	return ok(w, http.StatusOK, currentUser(r))
+}
+
+// --- Public catalogue ------------------------------------------------------
+
+func (a *API) listPackages(w http.ResponseWriter, r *http.Request) error {
+	list, err := a.Store.Packages(r.Context(), true)
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, list)
+}
+
+var domainLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// checkDomain accepts "tokoku" (checks every supported TLD) or "tokoku.id".
+func (a *API) checkDomain(w http.ResponseWriter, r *http.Request) error {
+	name := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("name")))
+	label, names := name, []string{name}
+	if strings.Contains(name, ".") {
+		var supported bool
+		if label, _, supported = registrar.SplitDomain(name); !supported {
+			return domain.E(domain.KindInvalid, "unsupported_tld", "supported extensions: .%s", strings.Join(registrar.SupportedTLDs, ", ."))
+		}
+	} else {
+		names = nil
+		for _, tld := range registrar.SupportedTLDs {
+			names = append(names, name+"."+tld)
+		}
+	}
+	if !domainLabel.MatchString(label) {
+		return domain.E(domain.KindInvalid, "invalid_domain", "the domain name is not valid")
+	}
+	results := []registrar.Availability{}
+	for _, n := range names {
+		result, err := a.Registrar.CheckAvailability(r.Context(), n)
+		if err != nil {
+			return err
+		}
+		results = append(results, result)
+	}
+	return ok(w, http.StatusOK, map[string]any{"results": results, "simulated": a.Registrar.Simulated()})
+}
+
+func (a *API) checkSubdomain(w http.ResponseWriter, r *http.Request) error {
+	name, err := a.Billing.CheckSubdomain(r.Context(), r.URL.Query().Get("name"))
+	var known *domain.Error
+	if err != nil && (!errors.As(err, &known) || known.Kind != domain.KindConflict) {
+		return err
+	}
+	return ok(w, http.StatusOK, map[string]any{"subdomain": name, "hostname": name + "." + a.Config.SitesDomain, "available": err == nil})
+}
+
+// --- Deployments -----------------------------------------------------------
+
+type dnsRecord struct {
+	Type  string `json:"type"`
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type deploymentView struct {
+	ID            int64                   `json:"id"`
+	PackageID     int64                   `json:"package_id"`
+	PackageName   string                  `json:"package_name"`
+	SiteName      string                  `json:"site_name"`
+	Subdomain     *string                 `json:"subdomain"`
+	CustomDomain  *string                 `json:"custom_domain"`
+	TemplateType  string                  `json:"template_type"`
+	RepoOrImage   string                  `json:"repo_or_image"`
+	ContainerPort int                     `json:"container_port"`
+	Status        domain.DeploymentStatus `json:"status"`
+	SSLStatus     string                  `json:"ssl_status"`
+	LiveURL       *string                 `json:"live_url"`
+	// DNSRecords is what the client must set for a custom domain.
+	DNSRecords []dnsRecord `json:"dns_records"`
+	DeployedAt *int64      `json:"deployed_at"`
+	ExpiresAt  *int64      `json:"expires_at"`
+	CreatedAt  int64       `json:"created_at"`
+	UpdatedAt  int64       `json:"updated_at"`
+}
+
+func (a *API) view(d repository.DeploymentRow) deploymentView {
+	v := deploymentView{ID: d.ID, PackageID: d.PackageID, PackageName: d.PackageName, SiteName: d.SiteName, Subdomain: d.Subdomain,
+		CustomDomain: d.CustomDomain, TemplateType: d.TemplateType, RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort,
+		Status: d.Status, SSLStatus: d.SSLStatus, DNSRecords: []dnsRecord{}, DeployedAt: d.DeployedAt, ExpiresAt: d.ExpiresAt,
+		CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt}
+	if hosts := service.Hosts(d.Deployment, a.Config.SitesDomain); len(hosts) > 0 && d.DeployedAt != nil {
+		live := "https://" + hosts[0]
+		v.LiveURL = &live
+	}
+	if d.CustomDomain != nil && d.NodeIP != nil {
+		recordType := "A"
+		if strings.Contains(*d.NodeIP, ":") {
+			recordType = "AAAA"
+		}
+		v.DNSRecords = append(v.DNSRecords, dnsRecord{recordType, *d.CustomDomain, *d.NodeIP})
+	}
+	return v
+}
+
+// ownDeployment hides other people's deployments behind a 404.
+func (a *API) ownDeployment(r *http.Request) (repository.DeploymentRow, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return repository.DeploymentRow{}, err
+	}
+	d, err := a.Store.DeploymentRowByID(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && d.UserID != currentUser(r).ID {
+		return repository.DeploymentRow{}, domain.NotFound("deployment")
+	}
+	return d, err
+}
+
+func (a *API) createOrder(w http.ResponseWriter, r *http.Request) error {
+	in, err := decode[service.OrderInput](w, r)
+	if err != nil {
+		return err
+	}
+	d, inv, err := a.Billing.PlaceOrder(r.Context(), currentUser(r).ID, in)
+	if err != nil {
+		return err
+	}
+	row, err := a.Store.DeploymentRowByID(r.Context(), d.ID)
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusCreated, map[string]any{"deployment": a.view(row), "invoice": inv})
+}
+
+func (a *API) listDeployments(w http.ResponseWriter, r *http.Request) error {
+	p, err := pagination(r)
+	if err != nil {
+		return err
+	}
+	rows, total, err := a.Store.DeploymentRows(r.Context(), repository.DeploymentFilter{UserID: currentUser(r).ID,
+		Status: r.URL.Query().Get("status"), Limit: p.PerPage, Offset: p.offset()})
+	if err != nil {
+		return err
+	}
+	views := make([]deploymentView, len(rows))
+	for i, d := range rows {
+		views[i] = a.view(d)
+	}
+	return okPage(w, views, p, total)
+}
+
+func (a *API) getDeployment(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDeployment(r)
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, a.view(d))
+}
+
+func (a *API) updateDeployment(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDeployment(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[struct {
+		SiteName string `json:"site_name" validate:"required,min=2,max=120"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	if err := a.Deployments.Rename(r.Context(), d.Deployment, strings.TrimSpace(in.SiteName)); err != nil {
+		return err
+	}
+	return a.getDeployment(w, r)
+}
+
+type clientLog struct {
+	ID        int64  `json:"id"`
+	Action    string `json:"action"`
+	Level     string `json:"level"`
+	Message   string `json:"message"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+func (a *API) deploymentLogs(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDeployment(r)
+	if err != nil {
+		return err
+	}
+	after, err := queryInt(r, "after_id")
+	if err != nil {
+		return err
+	}
+	logs, err := a.Store.Logs(r.Context(), d.ID, after, true, 500)
+	if err != nil {
+		return err
+	}
+	views := make([]clientLog, len(logs))
+	for i, l := range logs {
+		views[i] = clientLog{l.ID, l.Action, l.Level, l.Message, l.CreatedAt}
+	}
+	return ok(w, http.StatusOK, views)
+}
+
+// --- Invoices --------------------------------------------------------------
+
+func (a *API) ownInvoice(r *http.Request) (repository.InvoiceRow, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return repository.InvoiceRow{}, err
+	}
+	inv, err := a.Store.InvoiceRowByID(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && inv.UserID != currentUser(r).ID {
+		return repository.InvoiceRow{}, domain.NotFound("invoice")
+	}
+	return inv, err
+}
+
+func (a *API) listInvoices(w http.ResponseWriter, r *http.Request) error {
+	return a.invoices(w, r, currentUser(r).ID)
+}
+
+func (a *API) invoices(w http.ResponseWriter, r *http.Request, userID int64) error {
+	p, err := pagination(r)
+	if err != nil {
+		return err
+	}
+	deploymentID, err := queryInt(r, "deployment_id")
+	if err != nil {
+		return err
+	}
+	rows, total, err := a.Store.InvoiceRows(r.Context(), repository.InvoiceFilter{UserID: userID, DeploymentID: deploymentID,
+		Status: r.URL.Query().Get("status"), Limit: p.PerPage, Offset: p.offset()})
+	if err != nil {
+		return err
+	}
+	return okPage(w, rows, p, total)
+}
+
+func (a *API) getInvoice(w http.ResponseWriter, r *http.Request) error {
+	inv, err := a.ownInvoice(r)
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, inv)
+}
+
+func (a *API) payInvoice(w http.ResponseWriter, r *http.Request) error {
+	inv, err := a.ownInvoice(r)
+	if err != nil {
+		return err
+	}
+	paid, err := a.Billing.Pay(r.Context(), currentUser(r), inv.Invoice)
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, paid)
+}
+
+func (a *API) simulatePayment(w http.ResponseWriter, r *http.Request) error {
+	inv, err := a.ownInvoice(r)
+	if err != nil {
+		return err
+	}
+	if inv.Status != domain.InvoiceUnpaid {
+		return domain.E(domain.KindConflict, "invoice_not_payable", "this invoice can no longer be paid")
+	}
+	id := a.Mock.Pay(inv.InvoiceNumber, inv.AmountIDR)
+	if err := a.Billing.HandleNotification(r.Context(), id, inv.InvoiceNumber); err != nil {
+		return err
+	}
+	return a.getInvoice(w, r)
+}
+
+// ipaymuWebhook accepts both content types iPaymu can be configured to send.
+func (a *API) ipaymuWebhook(w http.ResponseWriter, r *http.Request) error {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		return domain.E(domain.KindInvalid, "invalid_payload", "the payload is too large or unreadable")
+	}
+	var transactionID, reference string
+	if kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); kind == "application/json" {
+		var body struct {
+			TransactionID json.RawMessage `json:"trx_id"` // number or string
+			Reference     string          `json:"reference_id"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return domain.E(domain.KindInvalid, "invalid_payload", "the payload is not valid JSON")
+		}
+		transactionID, reference = strings.Trim(string(body.TransactionID), `"`), body.Reference
+	} else {
+		form, err := url.ParseQuery(string(raw))
+		if err != nil {
+			return domain.E(domain.KindInvalid, "invalid_payload", "the payload is not a valid form")
+		}
+		transactionID, reference = form.Get("trx_id"), form.Get("reference_id")
+	}
+	if err := a.Billing.HandleNotification(r.Context(), transactionID, reference); err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, map[string]string{"status": "ok"})
+}

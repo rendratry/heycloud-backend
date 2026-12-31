@@ -60,7 +60,7 @@ func seedPackages(ctx context.Context, store *repository.Store) error {
 			Description:     "Website pertama untuk usaha kecil, langsung online tanpa urusan teknis.",
 			PriceMonthlyIDR: 49_000, PriceYearlyIDR: 490_000, TargetNodeTag: "umkm-shared",
 			Features: domain.PackageFeatures{StorageGB: 5, RAMMB: 256, CPU: 0.5, Items: []string{
-				"Penyimpanan SSD 5 GB", "Subdomain gratis di heycloud.id", "SSL gratis", "Dukungan WhatsApp jam kerja",
+				"Penyimpanan SSD 5 GB", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp jam kerja",
 			}},
 		},
 		{
@@ -68,7 +68,7 @@ func seedPackages(ctx context.Context, store *repository.Store) error {
 			Description:     "Untuk bisnis yang sudah punya domain sendiri dan pengunjung rutin setiap hari.",
 			PriceMonthlyIDR: 149_000, PriceYearlyIDR: 1_490_000, TargetNodeTag: "umkm-shared",
 			Features: domain.PackageFeatures{StorageGB: 25, RAMMB: 1024, CPU: 1, Items: []string{
-				"Penyimpanan SSD 25 GB", "Domain sendiri atau subdomain heycloud.id", "SSL gratis", "Dukungan WhatsApp prioritas",
+				"Penyimpanan SSD 25 GB", "RAM 1 GB dan 1 vCPU", "SSL gratis", "Dukungan WhatsApp prioritas",
 			}},
 		},
 		{
@@ -76,7 +76,7 @@ func seedPackages(ctx context.Context, store *repository.Store) error {
 			Description:     "Sumber daya lebih besar untuk aplikasi Docker dan toko online yang ramai.",
 			PriceMonthlyIDR: 499_000, PriceYearlyIDR: 4_990_000, TargetNodeTag: "high-cpu",
 			Features: domain.PackageFeatures{StorageGB: 100, RAMMB: 4096, CPU: 2, Items: []string{
-				"Penyimpanan SSD 100 GB", "RAM 4 GB dan 2 vCPU", "Aplikasi Docker sendiri", "SSL gratis", "Dukungan WhatsApp prioritas",
+				"Penyimpanan SSD 100 GB", "RAM 4 GB dan 2 vCPU", "Cocok untuk aplikasi Docker", "SSL gratis", "Dukungan WhatsApp prioritas",
 			}},
 		},
 	} {

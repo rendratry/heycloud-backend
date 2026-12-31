@@ -1,0 +1,74 @@
+// Package app wires the services together.
+package app
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/rendratry/heycloud-backend/internal/config"
+	"github.com/rendratry/heycloud-backend/internal/crypto"
+	"github.com/rendratry/heycloud-backend/internal/handler"
+	"github.com/rendratry/heycloud-backend/internal/orchestrator"
+	"github.com/rendratry/heycloud-backend/internal/payment"
+	"github.com/rendratry/heycloud-backend/internal/registrar"
+	"github.com/rendratry/heycloud-backend/internal/repository"
+	"github.com/rendratry/heycloud-backend/internal/service"
+)
+
+type App struct {
+	Handler     http.Handler
+	Billing     *service.Billing
+	Deployments *service.Deployments
+	wg          sync.WaitGroup
+}
+
+func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*App, error) {
+	live := cfg.OrchestratorMode == config.ModeLive
+	var executor orchestrator.NodeExecutor = orchestrator.MockExecutor{StepDelay: 700 * time.Millisecond}
+	if live {
+		executor = orchestrator.SSHExecutor{ACMEEmail: cfg.ACMEEmail}
+	}
+	var gateway payment.PaymentGateway
+	var mock *payment.MockGateway
+	if cfg.UseMockPayments() {
+		mock = &payment.MockGateway{WebURL: cfg.WebURL}
+		gateway = mock
+	} else {
+		gateway = payment.NewIPaymu(cfg.IPaymuEnv, cfg.IPaymuVA, cfg.IPaymuAPIKey, cfg.IPaymuCallbackURL)
+	}
+	domains := registrar.MockRegistrar{}
+	if cfg.IsProduction() {
+		slog.Warn("domain checks and DNS updates are simulated until a real registrar is configured")
+	}
+
+	auth, err := service.NewAuth(store, cfg.JWTSecret, cfg.JWTTTL)
+	if err != nil {
+		return nil, err
+	}
+	nodes := &service.Nodes{Store: store, Cipher: cipher, Executor: executor, ValidateKeys: live}
+	deployments := &service.Deployments{Store: store, Nodes: nodes, Executor: executor, Registrar: domains,
+		SitesDomain: cfg.SitesDomain, Workers: cfg.DeployWorkers, SSLAttempts: 6, SSLWait: 5 * time.Second}
+	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
+
+	api := &handler.API{Config: cfg, Store: store, Auth: auth, Nodes: nodes, Deployments: deployments, Billing: billing,
+		Registrar: domains, Mock: mock}
+	routes, err := api.Routes()
+	return &App{Handler: routes, Billing: billing, Deployments: deployments}, err
+}
+
+// Start runs the background work until ctx is cancelled.
+func (a *App) Start(ctx context.Context) error {
+	if err := a.Deployments.Start(ctx); err != nil {
+		return err
+	}
+	a.wg.Go(func() { a.Billing.Run(ctx) })
+	return nil
+}
+
+func (a *App) Wait() {
+	a.Deployments.Wait()
+	a.wg.Wait()
+}

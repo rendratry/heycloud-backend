@@ -1,0 +1,105 @@
+package repository
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/rendratry/heycloud-backend/internal/domain"
+)
+
+type InvoiceRow struct {
+	domain.Invoice
+	UserName         string `db:"user_name" json:"user_name"`
+	UserEmail        string `db:"user_email" json:"user_email"`
+	SiteName         string `db:"site_name" json:"site_name"`
+	PackageName      string `db:"package_name" json:"package_name"`
+	DeploymentStatus string `db:"deployment_status" json:"deployment_status"`
+}
+
+const invoiceRows = `SELECT i.*, u.name AS user_name, u.email AS user_email, d.site_name, p.name AS package_name, d.status AS deployment_status
+	FROM invoices i
+	JOIN users u ON u.id = i.user_id
+	JOIN deployments d ON d.id = i.deployment_id
+	JOIN packages p ON p.id = d.package_id`
+
+// NextInvoiceNumber must run inside the transaction that creates the invoice.
+func (s *Store) NextInvoiceNumber(ctx context.Context, year int) (string, error) {
+	res, err := s.q.ExecContext(ctx, `INSERT INTO invoice_sequences (year, last_number) VALUES (?, LAST_INSERT_ID(1))
+		ON DUPLICATE KEY UPDATE last_number = LAST_INSERT_ID(last_number + 1)`, year)
+	if err != nil {
+		return "", err
+	}
+	n, err := res.LastInsertId()
+	return fmt.Sprintf("HC-%d-%04d", year, n), err
+}
+
+func (s *Store) CreateInvoice(ctx context.Context, i *domain.Invoice) (err error) {
+	i.CreatedAt = Now()
+	i.ID, err = s.insert(ctx, `INSERT INTO invoices
+		(invoice_number, user_id, deployment_id, amount_idr, billing_cycle, status, payment_provider, due_at, created_at)
+		VALUES (:invoice_number, :user_id, :deployment_id, :amount_idr, :billing_cycle, :status, :payment_provider, :due_at, :created_at)`, i)
+	return err
+}
+
+func (s *Store) InvoiceByID(ctx context.Context, id int64) (i domain.Invoice, err error) {
+	return i, s.get(ctx, &i, `SELECT * FROM invoices WHERE id = ?`, id)
+}
+
+func (s *Store) InvoiceByNumber(ctx context.Context, number string) (i domain.Invoice, err error) {
+	return i, s.get(ctx, &i, `SELECT * FROM invoices WHERE invoice_number = ?`, number)
+}
+
+func (s *Store) InvoiceRowByID(ctx context.Context, id int64) (i InvoiceRow, err error) {
+	return i, s.get(ctx, &i, invoiceRows+` WHERE i.id = ?`, id)
+}
+
+type InvoiceFilter struct {
+	UserID, DeploymentID int64
+	Status               string
+	Limit, Offset        int
+}
+
+func (s *Store) InvoiceRows(ctx context.Context, f InvoiceFilter) ([]InvoiceRow, int, error) {
+	where, args := " WHERE 1 = 1", []any{}
+	if f.UserID != 0 {
+		where, args = where+" AND i.user_id = ?", append(args, f.UserID)
+	}
+	if f.DeploymentID != 0 {
+		where, args = where+" AND i.deployment_id = ?", append(args, f.DeploymentID)
+	}
+	if f.Status != "" {
+		where, args = where+" AND i.status = ?", append(args, f.Status)
+	}
+	var total int
+	if err := s.get(ctx, &total, `SELECT COUNT(*) FROM invoices i`+where, args...); err != nil {
+		return nil, 0, err
+	}
+	out := []InvoiceRow{}
+	err := s.list(ctx, &out, invoiceRows+where+` ORDER BY i.id DESC LIMIT ? OFFSET ?`, append(args, f.Limit, f.Offset)...)
+	return out, total, err
+}
+
+// SavePaymentSession keeps the first session when two requests race.
+func (s *Store) SavePaymentSession(ctx context.Context, id int64, reference, url string) error {
+	_, err := s.exec(ctx, `UPDATE invoices SET payment_reference = ?, payment_url = ?
+		WHERE id = ? AND status = 'unpaid' AND payment_url IS NULL`, reference, url, id)
+	return err
+}
+
+// MarkInvoicePaid returns false when the invoice was already paid. Expired and
+// cancelled invoices still become paid, because the money has arrived.
+func (s *Store) MarkInvoicePaid(ctx context.Context, id int64, provider, reference string, paidAt int64) (bool, error) {
+	n, err := s.exec(ctx, `UPDATE invoices SET status = 'paid', payment_provider = ?, payment_reference = ?, paid_at = ?
+		WHERE id = ? AND status <> 'paid'`, provider, reference, paidAt, id)
+	return n > 0, err
+}
+
+// CloseInvoice moves an unpaid invoice to expired or cancelled.
+func (s *Store) CloseInvoice(ctx context.Context, id int64, status string) (bool, error) {
+	n, err := s.exec(ctx, `UPDATE invoices SET status = ? WHERE id = ? AND status = 'unpaid'`, status, id)
+	return n > 0, err
+}
+
+func (s *Store) OverdueInvoices(ctx context.Context, before int64) (out []domain.Invoice, err error) {
+	return out, s.list(ctx, &out, `SELECT * FROM invoices WHERE status = 'unpaid' AND due_at < ? ORDER BY due_at LIMIT 100`, before)
+}

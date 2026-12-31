@@ -1,0 +1,30 @@
+name: hc-site-{{.ID}}
+
+services:
+  web:
+    image: {{quote .Image}}
+    container_name: hc-site-{{.ID}}
+    restart: unless-stopped
+    environment:
+      PORT: "{{.Port}}"
+    mem_limit: {{.RAMMB}}m
+    cpus: "{{.CPU}}"
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+{{- if .Static}}
+    volumes:
+      - ./public:/usr/share/nginx/html:ro
+{{- end}}
+    networks:
+      - site
+
+networks:
+  site:
+    name: hc-net-{{.ID}}
+    external: true

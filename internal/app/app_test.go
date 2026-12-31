@@ -1,0 +1,538 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
+
+	"github.com/rendratry/heycloud-backend/internal/config"
+	"github.com/rendratry/heycloud-backend/internal/crypto"
+	"github.com/rendratry/heycloud-backend/internal/orchestrator"
+	"github.com/rendratry/heycloud-backend/internal/repository"
+	"github.com/rendratry/heycloud-backend/internal/service"
+	"github.com/rendratry/heycloud-backend/migrations"
+)
+
+// fakeExecutor is instant and can be told to fail.
+type fakeExecutor struct {
+	orchestrator.MockExecutor
+	mu    sync.Mutex
+	fail  error
+	calls []string
+}
+
+func (f *fakeExecutor) record(name string, t orchestrator.Target) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, name+"@"+t.IP)
+	return f.fail
+}
+
+func (f *fakeExecutor) setFail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail = err
+}
+
+func (f *fakeExecutor) count(call string) (n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls {
+		if c == call {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeExecutor) Provision(ctx context.Context, t orchestrator.Target, s orchestrator.Site, log orchestrator.LogFunc) error {
+	if t.Credential != "mock-credential" && t.Credential != "hunter2-secret" {
+		return errors.New("credential was not decrypted")
+	}
+	if err := f.record("provision", t); err != nil {
+		return err
+	}
+	return f.MockExecutor.Provision(ctx, t, s, log)
+}
+
+func (f *fakeExecutor) Teardown(_ context.Context, t orchestrator.Target, _ orchestrator.Site, _ orchestrator.LogFunc) error {
+	return f.record("teardown", t)
+}
+
+type env struct {
+	t     *testing.T
+	url   string
+	store *repository.Store
+	exec  *fakeExecutor
+	app   *App
+	dsn   string
+}
+
+// newEnv runs the whole API on a throwaway database. TEST_DB_DSN needs the
+// right to create databases.
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	base := os.Getenv("TEST_DB_DSN")
+	if base == "" {
+		t.Skip("TEST_DB_DSN is not set")
+	}
+	dsn, err := mysql.ParseDSN(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dsn.DBName = ""
+	admin, err := sql.Open("mysql", dsn.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("hc_test_%d", time.Now().UnixNano())
+	if _, err := admin.Exec("CREATE DATABASE " + name); err != nil {
+		t.Fatal(err)
+	}
+	dsn.DBName = name
+	cfg := &config.Config{Env: "development", WebURL: "http://localhost:3000", SitesDomain: "heycloud.id", AllowedOrigins: []string{"http://localhost:3000"},
+		DBDSN: dsn.FormatDSN(), JWTSecret: bytes.Repeat([]byte("k"), 32), JWTTTL: time.Hour, EncryptionKey: bytes.Repeat([]byte{1}, 32),
+		SuperadminName: "Admin", SuperadminEmail: "admin@heycloud.id", SuperadminPassword: "admin-password", OrchestratorMode: "mock", DeployWorkers: 3}
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := repository.Migrate(cfg.DBDSN, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	store, err := repository.Open(ctx, cfg.DBDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher, _ := crypto.New(cfg.EncryptionKey)
+	if err := service.Seed(ctx, cfg, store, cipher); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(cfg, store, cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := &fakeExecutor{}
+	a.Deployments.Executor = exec
+	if err := a.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(a.Handler)
+	t.Cleanup(func() {
+		srv.Close()
+		cancel()
+		a.Wait()
+		store.Close()
+		admin.Exec("DROP DATABASE " + name) //nolint:errcheck
+		admin.Close()
+	})
+	return &env{t: t, url: srv.URL, store: store, exec: exec, app: a, dsn: cfg.DBDSN}
+}
+
+type session struct {
+	*env
+	http *http.Client
+}
+
+type object = map[string]any
+
+func (e *env) anonymous() *session {
+	jar, _ := cookiejar.New(nil)
+	return &session{e, &http.Client{Jar: jar}}
+}
+
+func (e *env) admin() *session {
+	s := e.anonymous()
+	s.want(200, "POST", "/auth/login", object{"email": "ADMIN@heycloud.id", "password": "admin-password"})
+	return s
+}
+
+func (e *env) client(email string) *session {
+	s := e.anonymous()
+	s.want(201, "POST", "/auth/register", object{"name": "Budi", "email": email, "phone": "081234567890", "password": "rahasia-123"})
+	return s
+}
+
+func (s *session) do(method, path string, body any, headers ...string) (int, object, string) {
+	s.t.Helper()
+	raw, _ := json.Marshal(body)
+	req, _ := http.NewRequest(method, s.url+"/api/v1"+path, bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	for i := 0; i < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	res, err := s.http.Do(req)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	text, _ := io.ReadAll(res.Body)
+	var out object
+	json.Unmarshal(text, &out) //nolint:errcheck // some replies have no body
+	return res.StatusCode, out, string(text)
+}
+
+// want returns the data object, or the error object for failures.
+func (s *session) want(status int, method, path string, body any) object {
+	s.t.Helper()
+	got, out, text := s.do(method, path, body)
+	if got != status {
+		s.t.Fatalf("%s %s: got %d, want %d: %s", method, path, got, status, text)
+	}
+	if d, ok := out["data"].(object); ok {
+		return d
+	}
+	if e, ok := out["error"].(object); ok {
+		return e
+	}
+	return out
+}
+
+func (s *session) order(subdomain string) (deployment, invoice int) {
+	s.t.Helper()
+	d := s.want(201, "POST", "/orders", object{"package_id": 1, "billing_cycle": "monthly", "site_name": "Toko Budi", "subdomain": subdomain, "template_type": "company_profile"})
+	return num(d["deployment"].(object)["id"]), num(d["invoice"].(object)["id"])
+}
+
+func (s *session) awaitStatus(id int, status string) object {
+	s.t.Helper()
+	var d object
+	for range 100 {
+		d = s.want(200, "GET", fmt.Sprintf("/admin/deployments/%d", id), nil)
+		if d["status"] == status && (status != "active" || d["previous_node_id"] == nil) {
+			return d
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	s.t.Fatalf("deployment %d stayed %v, want %s", id, d["status"], status)
+	return nil
+}
+
+func num(v any) int { return int(v.(float64)) }
+
+func (s *session) slots(node int) int {
+	return num(s.want(200, "GET", fmt.Sprintf("/admin/nodes/%d", node), nil)["current_deployments"])
+}
+
+func TestOrderPayDeployFlow(t *testing.T) {
+	e := newEnv(t)
+	admin, client := e.admin(), e.client("budi@example.com")
+	id, inv := client.order("tokobudi")
+
+	paid := client.want(200, "POST", fmt.Sprintf("/invoices/%d/pay", inv), nil)
+	if !strings.Contains(paid["payment_url"].(string), "mock_payment=1") || paid["invoice_number"] != fmt.Sprintf("HC-%d-0001", time.Now().UTC().Add(7*time.Hour).Year()) {
+		t.Fatalf("unexpected invoice %v", paid)
+	}
+	again := client.want(200, "POST", fmt.Sprintf("/invoices/%d/pay", inv), nil)
+	if again["payment_reference"] != paid["payment_reference"] {
+		t.Fatal("paying twice must reuse the session")
+	}
+	if got := client.want(200, "POST", fmt.Sprintf("/dev/invoices/%d/simulate-payment", inv), nil); got["status"] != "paid" {
+		t.Fatalf("unexpected invoice %v", got)
+	}
+	d := admin.awaitStatus(id, "active")
+	if d["node_name"] != "jkt-shared-01" || d["ssl_status"] != "active" || d["live_url"] != "https://tokobudi.heycloud.id" || num(d["expires_at"]) == 0 {
+		t.Fatalf("unexpected deployment %v", d)
+	}
+	if admin.slots(1) != 1 {
+		t.Fatal("the node must hold one slot")
+	}
+	_, _, visible := client.do("GET", fmt.Sprintf("/deployments/%d/logs", id), nil)
+	_, _, all := admin.do("GET", fmt.Sprintf("/admin/deployments/%d/logs", id), nil)
+	if !strings.Contains(visible, "Website aktif") || strings.Contains(visible, "203.0.113") || !strings.Contains(all, "203.0.113.10") {
+		t.Fatalf("infrastructure details must stay with the superadmin: %s", visible)
+	}
+
+	admin.want(202, "POST", fmt.Sprintf("/admin/deployments/%d/suspend", id), nil)
+	admin.awaitStatus(id, "suspended")
+	admin.want(409, "POST", fmt.Sprintf("/admin/deployments/%d/restart", id), nil)
+	admin.want(202, "POST", fmt.Sprintf("/admin/deployments/%d/unsuspend", id), nil)
+	admin.awaitStatus(id, "active")
+
+	client.want(200, "PATCH", fmt.Sprintf("/deployments/%d", id), object{"site_name": "Toko Budi Jaya"})
+	admin.awaitStatus(id, "active")
+	if n := num(admin.want(200, "GET", "/admin/overview", nil)["paid_revenue_idr"]); n != 49000 {
+		t.Fatalf("got revenue %d", n)
+	}
+}
+
+func TestWebhookCannotBeForgedOrReplayed(t *testing.T) {
+	e := newEnv(t)
+	admin, client, anyone := e.admin(), e.client("budi@example.com"), e.anonymous()
+	id, inv := client.order("tokobudi")
+	row, _ := e.store.InvoiceByID(t.Context(), int64(inv))
+	mock := e.app.Billing.Gateway.(interface{ Pay(string, int64) string })
+	hook := func(trx, ref string) int {
+		status, _, _ := anyone.do("POST", "/webhooks/ipaymu", object{"trx_id": trx, "reference_id": ref, "status": "berhasil", "status_code": 1})
+		return status
+	}
+	if got := hook("123", row.InvoiceNumber); got != 422 {
+		t.Errorf("forged transaction: got %d", got)
+	}
+	if got := hook(mock.Pay("HC-OTHER", row.AmountIDR), row.InvoiceNumber); got != 422 {
+		t.Errorf("transaction for another invoice: got %d", got)
+	}
+	if got := hook(mock.Pay(row.InvoiceNumber, 1), row.InvoiceNumber); got != 422 {
+		t.Errorf("underpaid: got %d", got)
+	}
+	if got := hook("1", "HC-NONE"); got != 404 {
+		t.Errorf("unknown invoice: got %d", got)
+	}
+	if d := client.want(200, "GET", fmt.Sprintf("/deployments/%d", id), nil); d["status"] != "pending_payment" {
+		t.Fatalf("nothing may be paid yet: %v", d)
+	}
+
+	trx := mock.Pay(row.InvoiceNumber, row.AmountIDR)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			// iPaymu's default content type.
+			res, err := http.Post(e.url+"/api/v1/webhooks/ipaymu", "application/x-www-form-urlencoded", strings.NewReader("trx_id="+trx+"&reference_id="+row.InvoiceNumber))
+			if err != nil || res.StatusCode != 200 {
+				t.Errorf("got %v, %v", res, err)
+			}
+		})
+	}
+	wg.Wait()
+	admin.awaitStatus(id, "active")
+	if n := e.exec.count("provision@203.0.113.10"); n != 1 {
+		t.Fatalf("provisioned %d times", n)
+	}
+}
+
+func TestMigrationAndRevert(t *testing.T) {
+	e := newEnv(t)
+	admin, client := e.admin(), e.client("budi@example.com")
+	id, inv := client.order("tokobudi")
+	node := fmt.Sprintf("/admin/deployments/%d/node", id)
+
+	// Choosing a node before payment overrides the package tag.
+	admin.want(200, "PUT", node, object{"node_id": 2})
+	admin.want(200, "PUT", node, object{"node_id": 1})
+	admin.want(200, "PUT", node, object{"node_id": 2})
+	if admin.slots(1) != 0 || admin.slots(2) != 1 {
+		t.Fatal("unpaid moves must not leak slots")
+	}
+	admin.want(200, "POST", fmt.Sprintf("/admin/invoices/%d/mark-paid", inv), object{"note": "transfer BCA"})
+	if d := admin.awaitStatus(id, "active"); num(d["vps_node_id"]) != 2 {
+		t.Fatalf("override ignored: %v", d)
+	}
+
+	admin.want(200, "PUT", node, object{"node_id": 1})
+	admin.awaitStatus(id, "active")
+	if admin.slots(1) != 1 || admin.slots(2) != 0 || e.exec.count("teardown@203.0.113.20") != 1 {
+		t.Fatal("the old node must be cleaned up and released")
+	}
+
+	// A failed migration keeps both slots until it is reverted.
+	e.exec.setFail(errors.New("docker is down"))
+	admin.want(200, "PUT", node, object{"node_id": 2})
+	d := admin.awaitStatus(id, "failed")
+	if num(d["previous_node_id"]) != 1 || admin.slots(1) != 1 || admin.slots(2) != 1 {
+		t.Fatalf("unexpected state %v", d)
+	}
+	e.exec.setFail(nil)
+	admin.want(200, "PUT", node, object{"node_id": 1})
+	admin.want(202, "POST", fmt.Sprintf("/admin/deployments/%d/provision", id), nil)
+	admin.awaitStatus(id, "active")
+	if admin.slots(1) != 1 || admin.slots(2) != 0 {
+		t.Fatal("the revert must release the failed node")
+	}
+}
+
+func TestRoutingRespectsCapacityAndTags(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	admin, client := e.admin(), e.client("budi@example.com")
+	n, _ := e.store.NodeByID(ctx, 1)
+	n.MaxDeployments = 1
+	if err := e.store.UpdateNode(ctx, &n); err != nil {
+		t.Fatal(err)
+	}
+	var wins int
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			if ok, err := e.store.ReserveSlot(ctx, 1); err != nil {
+				t.Error(err)
+			} else if ok {
+				mu.Lock()
+				wins++
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if n, _ = e.store.NodeByID(ctx, 1); wins != 1 || n.CurrentDeployments != 1 || n.Status != "full" {
+		t.Fatalf("%d winners, node %+v", wins, n)
+	}
+
+	// Node 2 has room but not the tag, so the paid order fails visibly.
+	id, inv := client.order("tokobudi")
+	client.want(200, "POST", fmt.Sprintf("/dev/invoices/%d/simulate-payment", inv), nil)
+	if d := admin.awaitStatus(id, "failed"); d["vps_node_id"] != nil {
+		t.Fatalf("unexpected node %v", d)
+	}
+	if err := e.store.ReleaseSlot(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	admin.want(202, "POST", fmt.Sprintf("/admin/deployments/%d/provision", id), nil)
+	admin.awaitStatus(id, "active")
+}
+
+func TestNodeCredentialsNeverLeak(t *testing.T) {
+	e := newEnv(t)
+	admin := e.admin()
+	in := object{"name": "fra-01", "provider": "Contabo", "region": "Germany", "ip_address": "198.51.100.7", "ssh_port": 22, "ssh_user": "root",
+		"auth_type": "password", "ssh_credential": "hunter2-secret", "max_deployments": 5, "tags": []string{"eu"}}
+	n := admin.want(201, "POST", "/admin/nodes", in)
+	if n["has_credential"] != true || n["status"] != "active" {
+		t.Fatalf("unexpected node %v", n)
+	}
+	row, _ := e.store.NodeByID(t.Context(), int64(num(n["id"])))
+	if !strings.HasPrefix(row.EncryptedCredential, "v1:") {
+		t.Fatal("the credential must be encrypted at rest")
+	}
+	path := fmt.Sprintf("/admin/nodes/%d", num(n["id"]))
+	delete(in, "ssh_credential")
+	in["status"] = "maintenance"
+	if got := admin.want(200, "PUT", path, in); got["has_credential"] != true || got["status"] != "maintenance" {
+		t.Fatalf("the credential must survive an update: %v", got)
+	}
+	in["auth_type"] = "ssh_key"
+	admin.want(422, "PUT", path, in)
+	for _, p := range []string{"/admin/nodes", path} {
+		if _, _, body := admin.do("GET", p, nil); strings.Contains(body, "hunter2") || strings.Contains(body, row.EncryptedCredential) || strings.Contains(body, "encrypted") {
+			t.Fatalf("credential leaked: %s", body)
+		}
+	}
+	if got := admin.want(200, "POST", path+"/test", nil); got["ok"] != true {
+		t.Fatalf("unexpected result %v", got)
+	}
+	admin.want(204, "DELETE", path, nil)
+	admin.want(404, "GET", path, nil)
+}
+
+func TestAccessControl(t *testing.T) {
+	e := newEnv(t)
+	budi, sari, anyone := e.client("budi@example.com"), e.client("sari@example.com"), e.anonymous()
+	id, inv := budi.order("tokobudi")
+
+	anyone.want(401, "GET", "/auth/me", nil)
+	anyone.want(401, "GET", "/admin/nodes", nil)
+	budi.want(403, "GET", "/admin/nodes", nil)
+	for _, p := range []string{"/deployments/%d", "/deployments/%d/logs"} {
+		sari.want(404, "GET", fmt.Sprintf(p, id), nil)
+	}
+	sari.want(404, "PATCH", fmt.Sprintf("/deployments/%d", id), object{"site_name": "Punya Sari"})
+	sari.want(404, "GET", fmt.Sprintf("/invoices/%d", inv), nil)
+	sari.want(404, "POST", fmt.Sprintf("/invoices/%d/pay", inv), nil)
+	sari.want(404, "POST", fmt.Sprintf("/dev/invoices/%d/simulate-payment", inv), nil)
+
+	anyone.want(401, "POST", "/auth/login", object{"email": "budi@example.com", "password": "salah-salah"})
+	anyone.want(401, "POST", "/auth/login", object{"email": "nobody@example.com", "password": "salah-salah"})
+	anyone.want(409, "POST", "/auth/register", object{"name": "Budi", "email": "Budi@Example.com", "phone": "081234567890", "password": "rahasia-123"})
+	// role is not a registration field.
+	anyone.want(422, "POST", "/auth/register", object{"name": "Eve", "email": "eve@example.com", "phone": "081234567890", "password": "rahasia-123", "role": "superadmin"})
+
+	// A client site on a sibling subdomain must not act for a signed-in user.
+	status, _, body := budi.do("POST", "/orders", object{}, "Origin", "https://evil.heycloud.id", "Sec-Fetch-Site", "same-site")
+	if status != 403 || !strings.Contains(body, "origin_not_allowed") {
+		t.Fatalf("got %d %s", status, body)
+	}
+	if status, _, _ := budi.do("POST", "/orders", object{}, "Origin", "http://localhost:3000", "Sec-Fetch-Site", "same-site"); status != 422 {
+		t.Fatalf("the frontend origin must pass, got %d", status)
+	}
+	budi.want(204, "POST", "/auth/logout", nil)
+}
+
+func TestOrderValidationAndExpiry(t *testing.T) {
+	e := newEnv(t)
+	client := e.client("budi@example.com")
+	base := func(extra object) object {
+		o := object{"package_id": 1, "billing_cycle": "monthly", "site_name": "Toko", "template_type": "company_profile"}
+		for k, v := range extra {
+			o[k] = v
+		}
+		return o
+	}
+	for _, c := range []struct {
+		status int
+		code   string
+		extra  object
+	}{
+		{422, "hostname_required", object{}},
+		{422, "validation_failed", object{"subdomain": "tokoa", "billing_cycle": "weekly"}},
+		{409, "subdomain_taken", object{"subdomain": "admin"}},
+		{422, "invalid_custom_domain", object{"custom_domain": "admin.heycloud.id"}},
+		{422, "invalid_image", object{"subdomain": "tokoa", "template_type": "docker_app", "repo_or_image": "nginx; reboot"}},
+		{422, "invalid_repo", object{"subdomain": "tokoa", "template_type": "static_site", "repo_or_image": "file:///etc"}},
+		{404, "not_found", object{"subdomain": "tokoa", "package_id": 99}},
+	} {
+		if got := client.want(c.status, "POST", "/orders", base(c.extra)); got["code"] != c.code {
+			t.Errorf("%v: got %v, want %s", c.extra, got["code"], c.code)
+		}
+	}
+
+	id, inv := client.order("tokobudi")
+	client.want(409, "POST", "/orders", base(object{"subdomain": "TokoBudi"}))
+	db, err := sql.Open("mysql", e.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("UPDATE invoices SET due_at = 1 WHERE id = ?", inv); err != nil {
+		t.Fatal(err)
+	}
+	client.want(409, "POST", fmt.Sprintf("/invoices/%d/pay", inv), nil)
+	if err := e.app.Billing.ExpireOverdue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if d := client.want(200, "GET", fmt.Sprintf("/deployments/%d", id), nil); d["status"] != "cancelled" {
+		t.Fatalf("unexpected deployment %v", d)
+	}
+	client.order("tokobudi")
+}
+
+func TestInterruptedDeploymentResumes(t *testing.T) {
+	e := newEnv(t)
+	admin, client := e.admin(), e.client("budi@example.com")
+	id, inv := client.order("tokobudi")
+	client.want(200, "POST", fmt.Sprintf("/dev/invoices/%d/simulate-payment", inv), nil)
+	admin.awaitStatus(id, "active")
+	// Leave the row as a crashed process would, then recover as on startup.
+	if _, err := e.store.Transition(t.Context(), int64(id), "active", "provisioning"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.store.RequeueInterrupted(t.Context()); err != nil || n != 1 {
+		t.Fatalf("got %d, %v", n, err)
+	}
+	if ids, _ := e.store.QueuedDeployments(t.Context()); len(ids) != 1 {
+		t.Fatalf("got %v", ids)
+	}
+}
+
+func TestDomainCheck(t *testing.T) {
+	s := newEnv(t).anonymous()
+	if got := s.want(200, "GET", "/domains/check?name=tokobudi", nil); len(got["results"].([]any)) != 4 || got["simulated"] != true {
+		t.Fatalf("unexpected %v", got)
+	}
+	s.want(200, "GET", "/domains/check?name=tokobudi.my.id", nil)
+	s.want(422, "GET", "/domains/check?name=tokobudi.xyz", nil)
+	s.want(422, "GET", "/domains/check?name=-bad-", nil)
+	if got := s.want(200, "GET", "/subdomains/check?name=admin", nil); got["available"] != false {
+		t.Fatalf("unexpected %v", got)
+	}
+}

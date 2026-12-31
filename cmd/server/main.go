@@ -17,9 +17,9 @@ import (
 
 	"github.com/joho/godotenv"
 
+	"github.com/rendratry/heycloud-backend/internal/app"
 	"github.com/rendratry/heycloud-backend/internal/config"
 	"github.com/rendratry/heycloud-backend/internal/crypto"
-	"github.com/rendratry/heycloud-backend/internal/handler"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/service"
 	"github.com/rendratry/heycloud-backend/migrations"
@@ -75,8 +75,18 @@ func run() error {
 		return nil
 	}
 
-	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: handler.New(store), ReadHeaderTimeout: 10 * time.Second}
-	return serve(ctx, srv)
+	application, err := app.New(cfg, store, cipher)
+	if err != nil {
+		return err
+	}
+	if err := application.Start(ctx); err != nil {
+		return err
+	}
+	// The deferred stop runs first, so workers finish before the pool closes.
+	defer application.Wait()
+	defer stop()
+	return serve(ctx, &http.Server{Addr: cfg.HTTPAddr, Handler: application.Handler,
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute})
 }
 
 func serve(ctx context.Context, srv *http.Server) error {

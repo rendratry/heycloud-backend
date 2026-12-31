@@ -1,0 +1,452 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/rendratry/heycloud-backend/internal/domain"
+	"github.com/rendratry/heycloud-backend/internal/orchestrator"
+	"github.com/rendratry/heycloud-backend/internal/registrar"
+	"github.com/rendratry/heycloud-backend/internal/repository"
+)
+
+const (
+	provisionTimeout = 10 * time.Minute
+	actionTimeout    = 3 * time.Minute
+	pickupInterval   = 15 * time.Second
+	sslRecheck       = 5 * time.Minute
+)
+
+type job struct {
+	id     int64
+	action string
+}
+
+// Deployments owns the state machine and the worker pool. Queued work lives in
+// MySQL, so it survives restarts. Run one API process per database: startup
+// recovery assumes nobody else is provisioning.
+type Deployments struct {
+	Store       *repository.Store
+	Nodes       *Nodes
+	Executor    orchestrator.NodeExecutor
+	Registrar   registrar.Registrar
+	SitesDomain string
+	Workers     int
+	// SSLAttempts and SSLWait bound the certificate check after provisioning.
+	SSLAttempts int
+	SSLWait     time.Duration
+
+	jobs  chan job
+	locks sync.Map // deployment id -> *sync.Mutex
+	wg    sync.WaitGroup
+}
+
+// Start launches the workers. They stop when ctx is cancelled; Wait blocks
+// until they are done.
+func (s *Deployments) Start(ctx context.Context) error {
+	s.jobs = make(chan job, 256)
+	n, err := s.Store.RequeueInterrupted(ctx)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		slog.Warn("requeued interrupted deployments", "count", n)
+	}
+	for range s.Workers {
+		s.wg.Go(func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case j := <-s.jobs:
+					s.process(ctx, j)
+				}
+			}
+		})
+	}
+	s.wg.Go(func() { every(ctx, pickupInterval, s.pickUpQueued) })
+	s.wg.Go(func() { every(ctx, sslRecheck, s.recheckSSL) })
+	return nil
+}
+
+func (s *Deployments) Wait() { s.wg.Wait() }
+
+func every(ctx context.Context, interval time.Duration, fn func(context.Context) error) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		if err := fn(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("background task failed", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Deployments) pickUpQueued(ctx context.Context) error {
+	ids, err := s.Store.QueuedDeployments(ctx)
+	for _, id := range ids {
+		s.wake(id)
+	}
+	return err
+}
+
+// wake asks for a queued deployment to be processed now. Dropping the request
+// is safe, because pickUpQueued finds it again.
+func (s *Deployments) wake(id int64) {
+	select {
+	case s.jobs <- job{id, domain.ActionProvision}:
+	default:
+	}
+}
+
+// Provision queues a failed deployment again, or redeploys an active one.
+func (s *Deployments) Provision(ctx context.Context, id int64) error {
+	d, err := s.Store.DeploymentByID(ctx, id)
+	if err != nil {
+		return orNotFound(err, "deployment")
+	}
+	if d.Status != domain.StatusFailed && d.Status != domain.StatusActive {
+		return domain.E(domain.KindConflict, "invalid_state", "a %s deployment cannot be provisioned", d.Status)
+	}
+	ok, err := s.Store.Transition(ctx, id, d.Status, domain.StatusQueued)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return domain.E(domain.KindConflict, "invalid_state", "the deployment changed, reload and try again")
+	}
+	s.wake(id)
+	return nil
+}
+
+var requiredStatus = map[string]domain.DeploymentStatus{
+	domain.ActionRestart:   domain.StatusActive,
+	domain.ActionSuspend:   domain.StatusActive,
+	domain.ActionUnsuspend: domain.StatusSuspended,
+}
+
+// Request starts a restart, suspend or unsuspend in the background.
+func (s *Deployments) Request(ctx context.Context, id int64, action string) error {
+	d, err := s.Store.DeploymentByID(ctx, id)
+	if err != nil {
+		return orNotFound(err, "deployment")
+	}
+	if d.Status != requiredStatus[action] {
+		return domain.E(domain.KindConflict, "invalid_state", "cannot %s a %s deployment", action, d.Status)
+	}
+	select {
+	case s.jobs <- job{id, action}:
+		return nil
+	default:
+		return domain.E(domain.KindUnavailable, "queue_full", "too many jobs are waiting, try again shortly")
+	}
+}
+
+// Rename saves a new site name and republishes sites whose page shows it.
+func (s *Deployments) Rename(ctx context.Context, d domain.Deployment, name string) error {
+	if d.Status == domain.StatusQueued || d.Status == domain.StatusProvisioning {
+		return domain.E(domain.KindConflict, "invalid_state", "wait until the current deployment finishes")
+	}
+	if err := s.Store.RenameSite(ctx, d.ID, name); err != nil {
+		return err
+	}
+	usesName := d.TemplateType == domain.TemplateCompanyProfile || d.TemplateType == domain.TemplateProductCatalog
+	if d.Status == domain.StatusActive && usesName && name != d.SiteName {
+		return s.Provision(ctx, d.ID)
+	}
+	return nil
+}
+
+func (s *Deployments) process(ctx context.Context, j job) {
+	value, _ := s.locks.LoadOrStore(j.id, &sync.Mutex{})
+	mu := value.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("deployment job panicked", "deployment_id", j.id, "action", j.action, "panic", p)
+			s.settleFailure(ctx, j, nil, fmt.Errorf("internal error: %v", p))
+		}
+	}()
+	if j.action == domain.ActionProvision {
+		s.provision(ctx, j)
+		return
+	}
+	s.act(ctx, j)
+}
+
+func (s *Deployments) logger(ctx context.Context, id int64, node *int64, action string) orchestrator.LogFunc {
+	return func(level, message string, visible bool) {
+		if r := []rune(message); len(r) > 2000 {
+			message = string(r[:2000])
+		}
+		entry := domain.DeploymentLog{DeploymentID: id, NodeID: node, Action: action, Level: level, Message: message, IsClientVisible: visible}
+		// Logs of a cancelled job still matter.
+		if err := s.Store.AddLog(context.WithoutCancel(ctx), &entry); err != nil {
+			slog.Error("cannot save deployment log", "deployment_id", id, "error", err)
+		}
+	}
+}
+
+// settleFailure records a failed provisioning run, or puts it back in the
+// queue when the process is shutting down.
+func (s *Deployments) settleFailure(ctx context.Context, j job, node *int64, cause error) {
+	log := s.logger(ctx, j.id, node, j.action)
+	to := domain.StatusFailed
+	if ctx.Err() != nil {
+		to = domain.StatusQueued
+		log(domain.LevelWarn, "interrupted by a server restart, will resume", false)
+	} else {
+		log(domain.LevelError, cause.Error(), false)
+	}
+	if j.action != domain.ActionProvision {
+		return
+	}
+	if to == domain.StatusFailed {
+		log(domain.LevelError, "Proses belum berhasil. Tim Hey Cloud akan menindaklanjuti.", true)
+	}
+	if _, err := s.Store.Transition(context.WithoutCancel(ctx), j.id, domain.StatusProvisioning, to); err != nil {
+		slog.Error("cannot save deployment status", "deployment_id", j.id, "error", err)
+	}
+}
+
+func (s *Deployments) provision(parent context.Context, j job) {
+	claimed, err := s.Store.Transition(parent, j.id, domain.StatusQueued, domain.StatusProvisioning)
+	if err != nil || !claimed {
+		if err != nil {
+			slog.Error("cannot claim deployment", "deployment_id", j.id, "error", err)
+		}
+		return
+	}
+	ctx, cancel := context.WithTimeout(parent, provisionTimeout)
+	defer cancel()
+	node, err := s.runProvision(ctx, j.id)
+	if err != nil {
+		s.settleFailure(parent, j, node, err)
+	}
+}
+
+func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error) {
+	d, err := s.Store.DeploymentByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	pkg, err := s.Store.PackageByID(ctx, d.PackageID)
+	if err != nil {
+		return d.NodeID, err
+	}
+	if d.NodeID == nil {
+		err := s.Store.InTx(ctx, func(tx *repository.Store) error {
+			nodeID, err := autoAssign(ctx, tx, id, pkg.TargetNodeTag)
+			d.NodeID = &nodeID
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	node, target, err := s.target(ctx, *d.NodeID)
+	if err != nil {
+		return d.NodeID, err
+	}
+	site, err := s.site(ctx, d, pkg)
+	if err != nil {
+		return d.NodeID, err
+	}
+	log := s.logger(ctx, id, d.NodeID, domain.ActionProvision)
+	log(domain.LevelInfo, fmt.Sprintf("deploying to node %s (%s)", node.Name, node.IPAddress), false)
+	if err := s.Executor.Provision(ctx, target, site, log); err != nil {
+		return d.NodeID, err
+	}
+	s.updateDNS(ctx, d, node, log)
+
+	log(domain.LevelInfo, "Memeriksa sertifikat SSL", true)
+	ssl := s.awaitSSL(ctx, node.IPAddress, site.Hosts)
+	if ssl == domain.SSLActive {
+		log(domain.LevelInfo, "Sertifikat SSL aktif", true)
+	} else {
+		log(domain.LevelWarn, "Sertifikat SSL menunggu DNS domain mengarah ke server", true)
+	}
+	if err := s.Store.MarkDeployed(ctx, id, ssl); err != nil {
+		return d.NodeID, err
+	}
+	log(domain.LevelInfo, "Website aktif", true)
+	if d.PreviousNodeID != nil {
+		s.leavePreviousNode(ctx, d, site)
+	}
+	return d.NodeID, nil
+}
+
+// updateDNS covers free subdomains only; clients manage custom domains.
+func (s *Deployments) updateDNS(ctx context.Context, d domain.Deployment, node domain.Node, log orchestrator.LogFunc) {
+	if d.Subdomain == nil {
+		return
+	}
+	host := *d.Subdomain + "." + s.SitesDomain
+	if err := s.Registrar.UpdateDNS(ctx, host, node.IPAddress); err != nil {
+		log(domain.LevelError, fmt.Sprintf("DNS update for %s failed: %v", host, err), false)
+	} else if s.Registrar.Simulated() {
+		log(domain.LevelWarn, fmt.Sprintf("DNS is simulated: create the A record %s -> %s yourself", host, node.IPAddress), false)
+	}
+}
+
+func (s *Deployments) awaitSSL(ctx context.Context, ip string, hosts []string) string {
+	for attempt := 0; attempt < s.SSLAttempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return domain.SSLPending
+			case <-time.After(s.SSLWait):
+			}
+		}
+		if s.allSecure(ctx, ip, hosts) {
+			return domain.SSLActive
+		}
+	}
+	return domain.SSLPending
+}
+
+func (s *Deployments) allSecure(ctx context.Context, ip string, hosts []string) bool {
+	for _, h := range hosts {
+		if s.Executor.CheckSSL(ctx, ip, h) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Deployments) recheckSSL(ctx context.Context) error {
+	rows, err := s.Store.AwaitingSSL(ctx)
+	if err != nil {
+		return err
+	}
+	for _, d := range rows {
+		if d.NodeIP != nil && s.allSecure(ctx, *d.NodeIP, Hosts(d.Deployment, s.SitesDomain)) {
+			if err := s.Store.SetSSLStatus(ctx, d.ID, domain.SSLActive); err != nil {
+				return err
+			}
+			s.logger(ctx, d.ID, d.NodeID, domain.ActionHealthCheck)(domain.LevelInfo, "Sertifikat SSL aktif", true)
+		}
+	}
+	return nil
+}
+
+// leavePreviousNode finishes a migration. The new node already serves the
+// site, so an unreachable old node only leaves a warning.
+func (s *Deployments) leavePreviousNode(ctx context.Context, d domain.Deployment, site orchestrator.Site) {
+	log := s.logger(ctx, d.ID, d.PreviousNodeID, domain.ActionMigrate)
+	_, target, err := s.target(ctx, *d.PreviousNodeID)
+	if err == nil {
+		err = s.Executor.Teardown(ctx, target, site, log)
+	}
+	if err != nil {
+		log(domain.LevelWarn, fmt.Sprintf("old node was not cleaned up, remove %s there by hand: %v", fmt.Sprintf("/opt/heycloud/sites/%d", d.ID), err), false)
+	}
+	ctx = context.WithoutCancel(ctx)
+	err = s.Store.InTx(ctx, func(tx *repository.Store) error {
+		if err := tx.SetDeploymentNodes(ctx, d.ID, d.NodeID, nil); err != nil {
+			return err
+		}
+		return tx.ReleaseSlot(ctx, *d.PreviousNodeID)
+	})
+	if err != nil {
+		slog.Error("cannot finish migration", "deployment_id", d.ID, "error", err)
+		return
+	}
+	log(domain.LevelInfo, "migration finished", false)
+	if d.CustomDomain != nil {
+		log(domain.LevelWarn, "Website pindah server. Perbarui A record domain Anda ke alamat IP baru.", true)
+	}
+}
+
+func (s *Deployments) act(parent context.Context, j job) {
+	ctx, cancel := context.WithTimeout(parent, actionTimeout)
+	defer cancel()
+	d, err := s.Store.DeploymentByID(ctx, j.id)
+	if err != nil {
+		slog.Error("cannot load deployment", "deployment_id", j.id, "error", err)
+		return
+	}
+	// The state may have changed while the job waited.
+	if d.Status != requiredStatus[j.action] || d.NodeID == nil {
+		return
+	}
+	if err := s.runAction(ctx, d, j.action); err != nil {
+		s.settleFailure(parent, j, d.NodeID, err)
+	}
+}
+
+func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, action string) error {
+	pkg, err := s.Store.PackageByID(ctx, d.PackageID)
+	if err != nil {
+		return err
+	}
+	site, err := s.site(ctx, d, pkg)
+	if err != nil {
+		return err
+	}
+	_, target, err := s.target(ctx, *d.NodeID)
+	if err != nil {
+		return err
+	}
+	log := s.logger(ctx, d.ID, d.NodeID, action)
+	log(domain.LevelInfo, action+" started", false)
+	switch action {
+	case domain.ActionRestart:
+		if err := s.Executor.Restart(ctx, target, site, log); err != nil {
+			return err
+		}
+		log(domain.LevelInfo, "Website dimulai ulang", true)
+	case domain.ActionSuspend:
+		if err := s.Executor.Suspend(ctx, target, site, log); err != nil {
+			return err
+		}
+		if _, err := s.Store.Transition(ctx, d.ID, domain.StatusActive, domain.StatusSuspended); err != nil {
+			return err
+		}
+		log(domain.LevelWarn, "Layanan ditangguhkan", true)
+	case domain.ActionUnsuspend:
+		if err := s.Executor.Unsuspend(ctx, target, site, log); err != nil {
+			return err
+		}
+		if _, err := s.Store.Transition(ctx, d.ID, domain.StatusSuspended, domain.StatusActive); err != nil {
+			return err
+		}
+		log(domain.LevelInfo, "Layanan aktif kembali", true)
+	}
+	return nil
+}
+
+func (s *Deployments) target(ctx context.Context, nodeID int64) (domain.Node, orchestrator.Target, error) {
+	n, err := s.Store.NodeByID(ctx, nodeID)
+	if err != nil {
+		return n, orchestrator.Target{}, err
+	}
+	t, err := s.Nodes.Target(ctx, n)
+	return n, t, err
+}
+
+func (s *Deployments) site(ctx context.Context, d domain.Deployment, pkg domain.Package) (orchestrator.Site, error) {
+	u, err := s.Store.UserByID(ctx, d.UserID)
+	return orchestrator.Site{DeploymentID: d.ID, Name: d.SiteName, Hosts: Hosts(d, s.SitesDomain), Template: d.TemplateType,
+		RepoOrImage: d.RepoOrImage, Port: d.ContainerPort, WhatsApp: u.Phone, RAMMB: pkg.Features.RAMMB, CPU: pkg.Features.CPU}, err
+}
+
+// Hosts lists the site's hostnames, the preferred one first.
+func Hosts(d domain.Deployment, sitesDomain string) []string {
+	hosts := []string{}
+	if d.CustomDomain != nil {
+		hosts = append(hosts, *d.CustomDomain)
+	}
+	if d.Subdomain != nil {
+		hosts = append(hosts, *d.Subdomain+"."+sitesDomain)
+	}
+	return hosts
+}

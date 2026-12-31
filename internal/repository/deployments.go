@@ -1,0 +1,194 @@
+package repository
+
+import (
+	"context"
+	"strings"
+
+	"github.com/rendratry/heycloud-backend/internal/domain"
+)
+
+// DeploymentRow adds the joined columns that lists and detail views show.
+type DeploymentRow struct {
+	domain.Deployment
+	PackageName string  `db:"package_name"`
+	UserName    string  `db:"user_name"`
+	UserEmail   string  `db:"user_email"`
+	NodeName    *string `db:"node_name"`
+	NodeIP      *string `db:"node_ip"`
+}
+
+const deploymentRows = `SELECT d.*, p.name AS package_name, u.name AS user_name, u.email AS user_email,
+	n.name AS node_name, n.ip_address AS node_ip
+	FROM deployments d
+	JOIN packages p ON p.id = d.package_id
+	JOIN users u ON u.id = d.user_id
+	LEFT JOIN vps_nodes n ON n.id = d.vps_node_id`
+
+func (s *Store) CreateDeployment(ctx context.Context, d *domain.Deployment) (err error) {
+	d.CreatedAt = Now()
+	d.UpdatedAt = d.CreatedAt
+	d.ID, err = s.insert(ctx, `INSERT INTO deployments
+		(user_id, package_id, site_name, subdomain, custom_domain, template_type, repo_or_image, container_port, status, ssl_status, created_at, updated_at)
+		VALUES (:user_id, :package_id, :site_name, :subdomain, :custom_domain, :template_type, :repo_or_image, :container_port, :status, :ssl_status, :created_at, :updated_at)`, d)
+	return err
+}
+
+func (s *Store) DeploymentByID(ctx context.Context, id int64) (d domain.Deployment, err error) {
+	return d, s.get(ctx, &d, `SELECT * FROM deployments WHERE id = ?`, id)
+}
+
+// LockDeployment must run inside InTx.
+func (s *Store) LockDeployment(ctx context.Context, id int64) (d domain.Deployment, err error) {
+	return d, s.get(ctx, &d, `SELECT * FROM deployments WHERE id = ? FOR UPDATE`, id)
+}
+
+func (s *Store) DeploymentRowByID(ctx context.Context, id int64) (d DeploymentRow, err error) {
+	return d, s.get(ctx, &d, deploymentRows+` WHERE d.id = ?`, id)
+}
+
+type DeploymentFilter struct {
+	UserID, NodeID int64
+	Status, Query  string
+	Limit, Offset  int
+}
+
+func (s *Store) DeploymentRows(ctx context.Context, f DeploymentFilter) ([]DeploymentRow, int, error) {
+	where, args := " WHERE 1 = 1", []any{}
+	if f.UserID != 0 {
+		where, args = where+" AND d.user_id = ?", append(args, f.UserID)
+	}
+	if f.NodeID != 0 {
+		where, args = where+" AND d.vps_node_id = ?", append(args, f.NodeID)
+	}
+	if f.Status != "" {
+		where, args = where+" AND d.status = ?", append(args, f.Status)
+	}
+	if f.Query != "" {
+		like := "%" + escapeLike(f.Query) + "%"
+		where += " AND (d.site_name LIKE ? OR d.subdomain LIKE ? OR d.custom_domain LIKE ? OR u.email LIKE ?)"
+		args = append(args, like, like, like, like)
+	}
+	var total int
+	if err := s.get(ctx, &total, `SELECT COUNT(*) FROM deployments d JOIN users u ON u.id = d.user_id`+where, args...); err != nil {
+		return nil, 0, err
+	}
+	out := []DeploymentRow{}
+	err := s.list(ctx, &out, deploymentRows+where+` ORDER BY d.id DESC LIMIT ? OFFSET ?`, append(args, f.Limit, f.Offset)...)
+	return out, total, err
+}
+
+func escapeLike(q string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
+}
+
+func (s *Store) CountPendingOrders(ctx context.Context, userID int64) (n int, err error) {
+	return n, s.get(ctx, &n, `SELECT COUNT(*) FROM deployments WHERE user_id = ? AND status = 'pending_payment'`, userID)
+}
+
+func (s *Store) SubdomainTaken(ctx context.Context, name string) (ok bool, err error) {
+	return ok, s.get(ctx, &ok, `SELECT EXISTS (SELECT 1 FROM deployments WHERE subdomain = ?)`, name)
+}
+
+// Transition is a compare-and-set on status. Only one caller can win it.
+func (s *Store) Transition(ctx context.Context, id int64, from, to domain.DeploymentStatus) (bool, error) {
+	n, err := s.exec(ctx, `UPDATE deployments SET status = ?, updated_at = ? WHERE id = ? AND status = ?`, to, Now(), id, from)
+	return n > 0, err
+}
+
+func (s *Store) SetDeploymentNodes(ctx context.Context, id int64, node, previous *int64) error {
+	_, err := s.exec(ctx, `UPDATE deployments SET vps_node_id = ?, previous_node_id = ?, updated_at = ? WHERE id = ?`, node, previous, Now(), id)
+	return err
+}
+
+func (s *Store) SetExpiry(ctx context.Context, id, expiresAt int64) error {
+	_, err := s.exec(ctx, `UPDATE deployments SET expires_at = ? WHERE id = ?`, expiresAt, id)
+	return err
+}
+
+func (s *Store) RenameSite(ctx context.Context, id int64, name string) error {
+	_, err := s.exec(ctx, `UPDATE deployments SET site_name = ?, updated_at = ? WHERE id = ?`, name, Now(), id)
+	return err
+}
+
+func (s *Store) MarkDeployed(ctx context.Context, id int64, ssl string) error {
+	now := Now()
+	_, err := s.exec(ctx, `UPDATE deployments SET status = 'active', ssl_status = ?, deployed_at = ?, updated_at = ?
+		WHERE id = ? AND status = 'provisioning'`, ssl, now, now, id)
+	return err
+}
+
+func (s *Store) SetSSLStatus(ctx context.Context, id int64, ssl string) error {
+	_, err := s.exec(ctx, `UPDATE deployments SET ssl_status = ?, updated_at = ? WHERE id = ?`, ssl, Now(), id)
+	return err
+}
+
+// ReleaseHostname cancels an unpaid order and frees its names for others.
+func (s *Store) ReleaseHostname(ctx context.Context, id int64) error {
+	_, err := s.exec(ctx, `UPDATE deployments SET status = 'cancelled', subdomain = NULL, custom_domain = NULL, vps_node_id = NULL,
+		updated_at = ? WHERE id = ? AND status = 'pending_payment'`, Now(), id)
+	return err
+}
+
+func (s *Store) QueuedDeployments(ctx context.Context) (ids []int64, err error) {
+	return ids, s.list(ctx, &ids, `SELECT id FROM deployments WHERE status = 'queued' ORDER BY updated_at LIMIT 100`)
+}
+
+// RequeueInterrupted recovers work a previous process did not finish.
+func (s *Store) RequeueInterrupted(ctx context.Context) (int64, error) {
+	return s.exec(ctx, `UPDATE deployments SET status = 'queued', updated_at = ? WHERE status = 'provisioning'`, Now())
+}
+
+func (s *Store) AwaitingSSL(ctx context.Context) ([]DeploymentRow, error) {
+	out := []DeploymentRow{}
+	return out, s.list(ctx, &out, deploymentRows+` WHERE d.status = 'active' AND d.ssl_status <> 'active' ORDER BY d.updated_at LIMIT 50`)
+}
+
+func (s *Store) AddLog(ctx context.Context, l *domain.DeploymentLog) (err error) {
+	l.CreatedAt = Now()
+	l.ID, err = s.insert(ctx, `INSERT INTO deployment_logs (deployment_id, vps_node_id, action, level, message, is_client_visible, created_at)
+		VALUES (:deployment_id, :vps_node_id, :action, :level, :message, :is_client_visible, :created_at)`, l)
+	return err
+}
+
+// Logs returns entries after a cursor, oldest first.
+func (s *Store) Logs(ctx context.Context, deploymentID, afterID int64, clientOnly bool, limit int) ([]domain.DeploymentLog, error) {
+	out := []domain.DeploymentLog{}
+	return out, s.list(ctx, &out, `SELECT * FROM deployment_logs
+		WHERE deployment_id = ? AND id > ? AND (is_client_visible OR NOT ?) ORDER BY id LIMIT ?`,
+		deploymentID, afterID, clientOnly, limit)
+}
+
+type Overview struct {
+	Deployments    map[string]int `json:"deployments"`
+	Nodes          map[string]int `json:"nodes"`
+	Invoices       map[string]int `json:"invoices"`
+	Clients        int            `json:"clients"`
+	PaidRevenueIDR int64          `json:"paid_revenue_idr"`
+}
+
+func (s *Store) Overview(ctx context.Context) (o Overview, err error) {
+	for _, t := range []struct {
+		dst   *map[string]int
+		query string
+	}{
+		{&o.Deployments, `SELECT status, COUNT(*) AS n FROM deployments GROUP BY status`},
+		{&o.Nodes, `SELECT status, COUNT(*) AS n FROM vps_nodes GROUP BY status`},
+		{&o.Invoices, `SELECT status, COUNT(*) AS n FROM invoices GROUP BY status`},
+	} {
+		var rows []struct {
+			Status string `db:"status"`
+			N      int    `db:"n"`
+		}
+		if err = s.list(ctx, &rows, t.query); err != nil {
+			return o, err
+		}
+		*t.dst = map[string]int{}
+		for _, r := range rows {
+			(*t.dst)[r.Status] = r.N
+		}
+	}
+	if err = s.get(ctx, &o.Clients, `SELECT COUNT(*) FROM users WHERE role = 'client'`); err != nil {
+		return o, err
+	}
+	return o, s.get(ctx, &o.PaidRevenueIDR, `SELECT CAST(COALESCE(SUM(amount_idr), 0) AS SIGNED) FROM invoices WHERE status = 'paid'`)
+}

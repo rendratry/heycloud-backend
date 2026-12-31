@@ -48,7 +48,7 @@ type Config struct {
 func (c *Config) IsProduction() bool { return c.Env == "production" }
 
 // UseMockPayments is true when no iPaymu credentials are set. Load rejects
-// that combination in production.
+// that combination outside development.
 func (c *Config) UseMockPayments() bool { return c.IPaymuVA == "" && c.IPaymuAPIKey == "" }
 
 // Load reads the process environment and reports every problem at once.
@@ -126,10 +126,11 @@ func Load() (*Config, error) {
 	if !c.UseMockPayments() && c.IPaymuCallbackURL == "" {
 		fail("IPAYMU_CALLBACK_URL is required with iPaymu credentials")
 	}
+	// Mock payments let any client confirm their own invoice.
+	if c.Env != "development" && c.UseMockPayments() {
+		fail("IPAYMU_VA and IPAYMU_API_KEY are required outside development")
+	}
 	if c.IsProduction() {
-		if c.UseMockPayments() {
-			fail("IPAYMU_VA and IPAYMU_API_KEY are required in production")
-		}
 		if c.OrchestratorMode == ModeMock {
 			fail("ORCHESTRATOR_MODE=mock is not allowed in production")
 		}

@@ -1,0 +1,10 @@
+{{range $i, $h := .Hosts}}{{if $i}}, {{end}}{{$h}}{{end}} {
+{{- if .Suspended}}
+	header Content-Type "text/html; charset=utf-8"
+	header Retry-After "86400"
+	respond "<!doctype html><html lang=id><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Layanan ditangguhkan</title><body style='font-family:system-ui;color:#0f172a;max-width:32rem;margin:20vh auto;padding:0 1.5rem'><h1 style='font-size:1.5rem'>Layanan ditangguhkan</h1><p>Website ini sedang tidak aktif. Pemilik website dapat menghubungi Hey Cloud untuk mengaktifkannya kembali.</p>" 503
+{{- else}}
+	encode zstd gzip
+	reverse_proxy hc-site-{{.ID}}:{{.Port}}
+{{- end}}
+}
