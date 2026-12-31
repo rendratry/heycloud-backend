@@ -50,7 +50,7 @@ func Passphrase(masterKey []byte) (string, error) {
 // Key returns a new storage key. The name of the folder helps people who only
 // have the storage to find a client's files.
 func (v *Vault) Key(folder string, at time.Time) string {
-	return path.Join(v.prefix, "databases", folder, at.UTC().Format("20060102T150405Z")+"-"+rand.Text()[:8]+".sql.gz.age")
+	return path.Join(v.prefix, "databases", folder, at.UTC().Format("20060102T150405Z")+"-"+rand.Text()[:8]+".gz.age")
 }
 
 // Save encrypts and stores what write produces, and returns the stored size.

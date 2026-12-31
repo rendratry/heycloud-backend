@@ -103,6 +103,17 @@ SQL
   echo "db $1 $used $over"
 }
 
+# How this engine writes its data to stdout as a gzipped dump, and replaces its
+# data with one from stdin. Backups only depend on these two. bash, because a
+# failed dump must not look like a short one.
+db_dump() {
+  docker exec "hc-db-$ID" bash -c 'set -o pipefail; MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysqldump -uroot --single-transaction --routines --events --triggers --set-gtid-purged=OFF --max-allowed-packet=1G app | gzip'
+}
+
+db_load() {
+  docker exec -i "hc-db-$ID" bash -c 'set -o pipefail; { echo "DROP DATABASE IF EXISTS app; CREATE DATABASE app; USE app;"; gunzip; } | MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -uroot --max-allowed-packet=1G'
+}
+
 clone() { # <git url> <target folder in $DIR>
   rm -rf "$DIR/$2"
   shown docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GIT_TERMINAL_PROMPT=0 -v "$DIR:/out" \
@@ -389,13 +400,12 @@ case $CMD in
     { echo "DROP DATABASE IF EXISTS app; CREATE DATABASE app; USE app;"; cat; } | db_sql "$ID"
     ;;
   db-backup) # <id>, writes a gzipped dump to stdout while the site keeps running
-    # bash, because a failed dump must not look like a short one.
-    docker exec "hc-db-$ID" bash -c 'set -o pipefail; MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysqldump -uroot --single-transaction --routines --events --triggers --set-gtid-purged=OFF --max-allowed-packet=1G app | gzip'
+    db_dump
     ;;
   db-restore) # <id>, reads a gzipped dump from stdin
     # A backend that was never installed here has no container to stop.
     compose stop web </dev/null >&2 || true
-    docker exec -i "hc-db-$ID" bash -c 'set -o pipefail; { echo "DROP DATABASE IF EXISTS app; CREATE DATABASE app; USE app;"; gunzip; } | MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -uroot --max-allowed-packet=1G'
+    db_load
     ;;
   web-start) # <id>
     compose start web
