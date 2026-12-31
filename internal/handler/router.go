@@ -24,13 +24,16 @@ type API struct {
 	Auth   *service.Auth
 	// Google is nil when Google sign-in is not configured.
 	Google      *service.Google
+	Passwords   *service.Passwords
 	Nodes       *service.Nodes
 	Deployments *service.Deployments
+	Uploads     *service.Uploads
 	Billing     *service.Billing
 	Templates   *service.Templates
 	Vouchers    *service.Vouchers
 	Admins      *service.Admins
 	Monitoring  *service.Monitoring
+	Alerts      *service.Alerts
 	Analytics   *service.Analytics
 	Tickets     *service.Tickets
 	Registrar   registrar.Registrar
@@ -79,6 +82,7 @@ func (a *API) Routes() (http.Handler, error) {
 
 	r.Route("/api/v1", func(r chi.Router) {
 		get(r, "/packages", a.listPackages)
+		get(r, "/backup-policy", a.backupPolicy)
 		get(r, "/templates", a.listTemplates)
 		get(r, "/templates/{id}/preview", a.previewTemplate)
 		r.Group(func(r chi.Router) {
@@ -90,6 +94,8 @@ func (a *API) Routes() (http.Handler, error) {
 			r.Use(limit(10, time.Minute))
 			post(r, "/auth/register", a.register)
 			post(r, "/auth/login", a.login)
+			post(r, "/auth/password/forgot", a.forgotPassword)
+			post(r, "/auth/password/reset", a.resetPassword)
 		})
 		post(r, "/auth/logout", a.logout)
 		get(r, "/auth/providers", a.authProviders)
@@ -113,6 +119,8 @@ func (a *API) Routes() (http.Handler, error) {
 				post(r, "/orders", a.createOrder)
 				post(r, "/deployments/{id}/database", a.addDatabase)
 			})
+			get(r, "/uploads/rules", a.uploadRules)
+			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/uploads", endpoint(a.createUpload))
 			get(r, "/deployments", a.listDeployments)
 			get(r, "/deployments/{id}", a.getDeployment)
 			r.Method(http.MethodPatch, "/deployments/{id}", endpoint(a.updateDeployment))
@@ -123,6 +131,10 @@ func (a *API) Routes() (http.Handler, error) {
 			r.Method(http.MethodPut, "/deployments/{id}/app", endpoint(a.updateApp))
 			post(r, "/deployments/{id}/redeploy", a.redeploy)
 			get(r, "/deployments/{id}/database", a.getDatabase)
+			post(r, "/deployments/{id}/renewal", a.renew(a.ownDeployment, false))
+			post(r, "/deployments/{id}/database/renewal", a.renew(a.ownDeployment, true))
+			get(r, "/deployments/{id}/backups", a.listBackups)
+			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/deployments/{id}/restore", endpoint(a.restoreDatabase))
 			r.Group(func(r chi.Router) {
 				// These cause DNS lookups.
 				r.Use(limit(30, time.Minute))
@@ -157,6 +169,7 @@ func (a *API) Routes() (http.Handler, error) {
 				nodes := feature(domain.FeatureNodes)
 				monitoring := feature(domain.FeatureMonitoring)
 				deployments := feature(domain.FeatureDeployments)
+				backups := feature(domain.FeatureBackups)
 				orders := feature(domain.FeatureOrders)
 				customers := feature(domain.FeatureCustomers)
 				packages := feature(domain.FeaturePackages)
@@ -175,7 +188,7 @@ func (a *API) Routes() (http.Handler, error) {
 				get(customers, "/customers", a.adminListCustomers)
 				get(customers, "/customers/{id}", a.adminGetCustomer)
 
-				get(admin.With(allow(domain.FeatureNodes, domain.FeatureMonitoring, domain.FeatureDeployments)), "/nodes", a.adminListNodes)
+				get(admin.With(allow(domain.FeatureNodes, domain.FeatureMonitoring, domain.FeatureDeployments, domain.FeatureBackups)), "/nodes", a.adminListNodes)
 				post(nodes, "/nodes", a.adminCreateNode)
 				get(nodes, "/nodes/{id}", a.adminGetNode)
 				nodes.Method(http.MethodPut, "/nodes/{id}", endpoint(a.adminUpdateNode))
@@ -188,15 +201,26 @@ func (a *API) Routes() (http.Handler, error) {
 				get(monitoring, "/monitoring/nodes/{id}", a.adminNodeSeries)
 				get(monitoring, "/monitoring/sites", a.adminSiteUsage)
 				get(monitoring, "/monitoring/sites/{id}", a.adminSiteSeries)
+				get(monitoring, "/monitoring/incidents", a.adminIncidents)
+				post(monitoring, "/monitoring/alerts/test", a.adminTestAlert)
 
 				get(deployments, "/deployments", a.adminListDeployments)
 				get(admin.With(allow(domain.FeatureDeployments, domain.FeatureMonitoring)), "/deployments/{id}", a.adminGetDeployment)
 				get(deployments, "/deployments/{id}/logs", a.adminDeploymentLogs)
 				deployments.Method(http.MethodPut, "/deployments/{id}/node", endpoint(a.adminAssignNode))
 				post(deployments, "/deployments/{id}/provision", a.adminProvision)
+				post(deployments, "/deployments/{id}/renewal", a.renew(a.anyDeployment, false))
+				post(deployments, "/deployments/{id}/database/renewal", a.renew(a.anyDeployment, true))
 				for _, action := range []string{domain.ActionRestart, domain.ActionSuspend, domain.ActionUnsuspend} {
 					post(deployments, "/deployments/{id}/"+action, a.adminAction(action))
 				}
+
+				get(backups, "/backups", a.adminListDatabases)
+				get(backups, "/backups/summary", a.adminBackupSummary)
+				post(backups, "/backups/check", a.adminCheckStorage)
+				get(backups, "/backups/{id}", a.adminListBackups)
+				post(backups, "/backups/{id}/run", a.adminRunBackup)
+				post(backups, "/backups/{id}/restore", a.adminRestoreDatabase)
 
 				get(packages, "/packages", a.adminListPackages)
 				post(packages, "/packages", a.adminCreatePackage)

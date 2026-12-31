@@ -3,18 +3,24 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/rendratry/heycloud-backend/internal/backup"
 	"github.com/rendratry/heycloud-backend/internal/config"
 	"github.com/rendratry/heycloud-backend/internal/crypto"
 	"github.com/rendratry/heycloud-backend/internal/dns"
 	"github.com/rendratry/heycloud-backend/internal/handler"
+	"github.com/rendratry/heycloud-backend/internal/mail"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
 	"github.com/rendratry/heycloud-backend/internal/payment"
+	"github.com/rendratry/heycloud-backend/internal/projectzip"
 	"github.com/rendratry/heycloud-backend/internal/registrar"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/service"
@@ -26,7 +32,10 @@ type App struct {
 	Billing     *service.Billing
 	Nodes       *service.Nodes
 	Monitoring  *service.Monitoring
+	Mail        *service.Mail
 	Deployments *service.Deployments
+	Alerts      *service.Alerts
+	Uploads     *service.Uploads
 	wg          sync.WaitGroup
 }
 
@@ -38,6 +47,10 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	} = orchestrator.MockExecutor{StepDelay: 700 * time.Millisecond}
 	if live {
 		executor = orchestrator.SSHExecutor{ACMEEmail: cfg.ACMEEmail}
+	}
+	var health orchestrator.HealthChecker = orchestrator.AlwaysUp{}
+	if live {
+		health = orchestrator.NetChecker{}
 	}
 	var gateway payment.PaymentGateway
 	var mock *payment.MockGateway
@@ -58,31 +71,79 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 		slog.Warn("CLOUDFLARE_API_TOKEN is not set: create the DNS record of every subdomain by hand")
 	}
 
+	mailer := &service.Mail{Store: store, Cipher: cipher, Sender: NewSender(cfg), WebURL: cfg.WebURL}
+	if !mailer.Enabled() {
+		slog.Warn("SMTP_HOST is not set: no emails are sent and passwords cannot be reset")
+	}
+
 	auth, err := service.NewAuth(store, cfg.JWTSecret, cfg.JWTTTL)
 	if err != nil {
 		return nil, err
 	}
 	nodes := &service.Nodes{Store: store, Cipher: cipher, Executor: executor, Monitor: executor, ValidateKeys: live}
 	monitoring := &service.Monitoring{Store: store, Nodes: nodes, Monitor: executor, SitesDomain: cfg.SitesDomain}
-	deployments := &service.Deployments{Store: store, Nodes: nodes, Executor: executor, DNS: records,
+	uploads := &service.Uploads{Store: store, Dir: cfg.UploadDir, Enabled: cfg.AcceptsUploads()}
+	if cfg.ClamAVAddr != "" {
+		uploads.Scanner = projectzip.ClamAV{Addr: cfg.ClamAVAddr}
+	} else {
+		slog.Warn("CLAMAV_ADDR is not set: ZIP uploads are not scanned for viruses, and are only accepted in development")
+	}
+	if err := uploads.Prepare(); err != nil {
+		return nil, err
+	}
+	deployments := &service.Deployments{Uploads: uploads, Store: store, Nodes: nodes, Executor: executor, DNS: records,
 		SitesDomain: cfg.SitesDomain, Workers: cfg.DeployWorkers, SSLAttempts: 6, SSLWait: 5 * time.Second}
+	if err := addBackups(deployments, cfg); err != nil {
+		return nil, err
+	}
 	if live {
 		// Not the resolver of the C library, which hides the CNAME of a name.
 		deployments.Resolver = &net.Resolver{PreferGo: true}
 	}
-	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
+	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, Mail: mailer, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
+
+	alerts := &service.Alerts{Store: store, Checker: health, Mail: mailer, SitesDomain: cfg.SitesDomain, Recipients: cfg.AlertEmails}
 
 	var google *service.Google
 	if cfg.GoogleClientID != "" {
 		google = service.NewGoogle(auth, cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
 	}
 
-	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Nodes: nodes, Deployments: deployments, Billing: billing,
-		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring,
-		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store},
+	api := &handler.API{Config: cfg, Store: store, Auth: auth, Google: google, Passwords: &service.Passwords{Auth: auth, Mail: mailer}, Nodes: nodes, Deployments: deployments, Billing: billing,
+		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring, Alerts: alerts, Uploads: uploads,
+		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store, Mail: mailer},
 		Registrar: domains, Mock: mock}
 	routes, err := api.Routes()
-	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Deployments: deployments}, err
+	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Mail: mailer, Deployments: deployments, Alerts: alerts, Uploads: uploads}, err
+}
+
+// NewSender returns nil when no mail service is configured.
+func NewSender(cfg *config.Config) mail.Sender {
+	development := cfg.Env == "development"
+	switch {
+	case cfg.SMTPHost != "":
+		return mail.SMTP{Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername, Password: cfg.SMTPPassword,
+			From: cfg.MailFrom, ReplyTo: cfg.MailReplyTo, AllowPlaintext: development}
+	case development:
+		return mail.Log{}
+	}
+	return nil
+}
+
+func addBackups(d *service.Deployments, cfg *config.Config) (err error) {
+	var storage backup.Storage = backup.Dir(filepath.Join(os.TempDir(), "heycloud-simulated-backups"))
+	if cfg.OrchestratorMode == config.ModeLive {
+		if cfg.Backup.Endpoint == "" {
+			slog.Warn("BACKUP_S3_ENDPOINT is not set: client databases are not backed up")
+			return nil
+		}
+		if storage, err = backup.NewS3(cfg.Backup); err != nil {
+			return fmt.Errorf("backup storage: %w", err)
+		}
+	}
+	d.RetentionDays = cfg.BackupRetentionDays
+	d.Backups, err = backup.NewVault(storage, cfg.EncryptionKey, cfg.Env)
+	return err
 }
 
 // Start runs the background work until ctx is cancelled.
@@ -95,6 +156,9 @@ func (a *App) Start(ctx context.Context) error {
 	}
 	a.wg.Go(func() { a.Billing.Run(ctx) })
 	a.wg.Go(func() { a.Monitoring.Run(ctx) })
+	a.wg.Go(func() { a.Alerts.Run(ctx) })
+	a.wg.Go(func() { a.Mail.Run(ctx) })
+	a.wg.Go(func() { a.Uploads.Run(ctx) })
 	return nil
 }
 

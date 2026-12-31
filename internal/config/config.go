@@ -6,12 +6,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
+	"net/mail"
 	"net/url"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rendratry/heycloud-backend/internal/backup"
 )
 
 const (
@@ -40,11 +44,22 @@ type Config struct {
 
 	OrchestratorMode string
 	DeployWorkers    int
-	ACMEEmail        string
+	// AlertEmails receive outages. Empty means every superadmin.
+	AlertEmails []string
+	ACMEEmail   string
+
+	// UploadDir keeps the projects that clients send as a ZIP.
+	UploadDir string
+	// ClamAVAddr is the host:port of clamd.
+	ClamAVAddr string
 
 	// Both are empty when DNS records are made by hand.
 	CloudflareAPIToken string
 	CloudflareZoneID   string
+
+	// Backup is empty when no storage for database backups is set.
+	Backup              backup.S3Config
+	BackupRetentionDays int
 
 	IPaymuEnv         string
 	IPaymuVA          string
@@ -54,6 +69,14 @@ type Config struct {
 	GoogleClientID     string
 	GoogleClientSecret string
 	GoogleRedirectURL  string
+
+	// SMTPHost is empty when emails are not sent.
+	SMTPHost     string
+	SMTPPort     int
+	SMTPUsername string
+	SMTPPassword string
+	MailFrom     string
+	MailReplyTo  string
 
 	// The business on PDF invoices. Empty fields are left out.
 	InvoiceSellerName    string
@@ -65,6 +88,10 @@ type Config struct {
 
 // GoogleCallbackPath is where the API receives clients back from Google.
 const GoogleCallbackPath = "/api/v1/auth/google/callback"
+
+// AcceptsUploads is false when clients could upload files that no virus scanner
+// has seen. Development makes do with the built-in checks.
+func (c *Config) AcceptsUploads() bool { return c.ClamAVAddr != "" || c.Env == "development" }
 
 func (c *Config) IsProduction() bool { return c.Env == "production" }
 
@@ -89,8 +116,12 @@ func Load() (*Config, error) {
 		SuperadminPassword: os.Getenv("SUPERADMIN_PASSWORD"),
 		OrchestratorMode:   get("ORCHESTRATOR_MODE", ModeMock),
 		ACMEEmail:          get("ACME_EMAIL", ""),
+		UploadDir:          get("UPLOAD_DIR", "data/uploads"),
+		ClamAVAddr:         get("CLAMAV_ADDR", ""),
 		CloudflareAPIToken: get("CLOUDFLARE_API_TOKEN", ""),
 		CloudflareZoneID:   get("CLOUDFLARE_ZONE_ID", ""),
+		Backup: backup.S3Config{Endpoint: get("BACKUP_S3_ENDPOINT", ""), Region: get("BACKUP_S3_REGION", ""), Bucket: get("BACKUP_S3_BUCKET", ""),
+			AccessKeyID: get("BACKUP_S3_ACCESS_KEY_ID", ""), SecretAccessKey: get("BACKUP_S3_SECRET_ACCESS_KEY", "")},
 		IPaymuEnv:          get("IPAYMU_ENV", "sandbox"),
 		IPaymuVA:           get("IPAYMU_VA", ""),
 		IPaymuAPIKey:       get("IPAYMU_API_KEY", ""),
@@ -98,6 +129,12 @@ func Load() (*Config, error) {
 		GoogleClientID:     get("GOOGLE_CLIENT_ID", ""),
 		GoogleClientSecret: get("GOOGLE_CLIENT_SECRET", ""),
 		GoogleRedirectURL:  get("GOOGLE_REDIRECT_URL", "http://localhost:8080"+GoogleCallbackPath),
+
+		SMTPHost:     get("SMTP_HOST", ""),
+		SMTPUsername: get("SMTP_USERNAME", ""),
+		SMTPPassword: os.Getenv("SMTP_PASSWORD"),
+		MailFrom:     get("MAIL_FROM", ""),
+		MailReplyTo:  get("MAIL_REPLY_TO", ""),
 
 		InvoiceSellerName:    get("INVOICE_SELLER_NAME", ""),
 		InvoiceSellerAddress: get("INVOICE_SELLER_ADDRESS", ""),
@@ -149,6 +186,21 @@ func Load() (*Config, error) {
 	if c.DeployWorkers, err = strconv.Atoi(get("DEPLOY_WORKERS", "3")); err != nil || c.DeployWorkers < 1 {
 		fail("DEPLOY_WORKERS must be a positive integer")
 	}
+	for _, address := range strings.Split(get("ALERT_EMAILS", ""), ",") {
+		if address = strings.TrimSpace(address); address == "" {
+			continue
+		}
+		if parsed, err := mail.ParseAddress(address); err != nil || parsed.Address != address {
+			fail("ALERT_EMAILS: %q is not an email address", address)
+			continue
+		}
+		c.AlertEmails = append(c.AlertEmails, address)
+	}
+	if c.ClamAVAddr != "" {
+		if _, _, err := net.SplitHostPort(c.ClamAVAddr); err != nil {
+			fail("CLAMAV_ADDR must be host:port")
+		}
+	}
 	if (c.CloudflareAPIToken == "") != (c.CloudflareZoneID == "") {
 		fail("CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID must be set together")
 	}
@@ -158,6 +210,25 @@ func Load() (*Config, error) {
 	// The nodes of the mock orchestrator have made-up addresses.
 	if c.CloudflareAPIToken != "" && c.OrchestratorMode != ModeLive {
 		fail("CLOUDFLARE_API_TOKEN needs ORCHESTRATOR_MODE=live")
+	}
+	if c.BackupRetentionDays, err = strconv.Atoi(get("BACKUP_RETENTION_DAYS", "14")); err != nil || c.BackupRetentionDays < 1 {
+		fail("BACKUP_RETENTION_DAYS must be a positive integer")
+	}
+	if b := c.Backup; b != (backup.S3Config{}) {
+		// The region is optional, because many providers do not use it.
+		if b.Endpoint == "" || b.Bucket == "" || b.AccessKeyID == "" || b.SecretAccessKey == "" {
+			fail("BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, BACKUP_S3_ACCESS_KEY_ID and BACKUP_S3_SECRET_ACCESS_KEY must be set together")
+		}
+		u, err := url.Parse(b.Endpoint)
+		if err != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" || strings.Trim(u.Path, "/") != "" {
+			fail("BACKUP_S3_ENDPOINT must be an origin such as https://s3.example.com, without the bucket")
+		} else if c.Env != "development" && u.Scheme != "https" {
+			fail("BACKUP_S3_ENDPOINT must start with https:// outside development")
+		}
+		// The databases of the mock orchestrator do not exist.
+		if c.OrchestratorMode != ModeLive {
+			fail("BACKUP_S3_ENDPOINT needs ORCHESTRATOR_MODE=live")
+		}
 	}
 	if c.IPaymuEnv != "sandbox" && c.IPaymuEnv != "production" {
 		fail("IPAYMU_ENV must be sandbox or production")
@@ -178,6 +249,21 @@ func Load() (*Config, error) {
 		} else if c.Env != "development" && u.Scheme != "https" {
 			fail("GOOGLE_REDIRECT_URL must start with https:// outside development")
 		}
+	}
+	if c.SMTPPort, err = strconv.Atoi(get("SMTP_PORT", "587")); err != nil || c.SMTPPort < 1 || c.SMTPPort > 65535 {
+		fail("SMTP_PORT must be a port number, usually 587 or 465")
+	}
+	if (c.SMTPUsername == "") != (c.SMTPPassword == "") {
+		fail("SMTP_USERNAME and SMTP_PASSWORD must be set together")
+	}
+	if c.SMTPHost == "" && (c.SMTPUsername != "" || c.MailFrom != "") {
+		fail("SMTP_HOST is required to send emails")
+	}
+	if _, err := mail.ParseAddress(c.MailFrom); err != nil && c.SMTPHost != "" {
+		fail("MAIL_FROM must be an address, such as Hey Cloud <no-reply@heycloud.id>")
+	}
+	if _, err := mail.ParseAddress(c.MailReplyTo); err != nil && c.MailReplyTo != "" {
+		fail("MAIL_REPLY_TO must be an address")
 	}
 	// Mock payments let any client confirm their own invoice.
 	if c.Env != "development" && c.UseMockPayments() {

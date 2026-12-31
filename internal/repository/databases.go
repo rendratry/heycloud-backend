@@ -14,7 +14,13 @@ type DatabaseRow struct {
 }
 
 // LimitMB is the storage the client paid for.
-func (d DatabaseRow) LimitMB() int { return d.Features.StorageGB * 1024 }
+func (d DatabaseRow) LimitMB() int {
+	limit := d.Features.StorageGB * 1024
+	if d.Engine == domain.EngineValkey {
+		limit = min(limit, domain.ValkeyMaxMemoryMB(d.Features.RAMMB))
+	}
+	return limit
+}
 
 const databaseRows = `SELECT b.*, p.name AS package_name, p.features FROM client_databases b JOIN packages p ON p.id = b.package_id`
 
@@ -22,8 +28,8 @@ func (s *Store) CreateDatabase(ctx context.Context, d *domain.ClientDatabase) (e
 	d.CreatedAt = Now()
 	d.UpdatedAt = d.CreatedAt
 	d.ID, err = s.insert(ctx, `INSERT INTO client_databases
-		(deployment_id, package_id, invoice_id, status, encrypted_password, encrypted_root_password, created_at, updated_at)
-		VALUES (:deployment_id, :package_id, :invoice_id, :status, :encrypted_password, :encrypted_root_password, :created_at, :updated_at)`, d)
+		(deployment_id, package_id, invoice_id, engine, status, encrypted_password, encrypted_root_password, created_at, updated_at)
+		VALUES (:deployment_id, :package_id, :invoice_id, :engine, :status, :encrypted_password, :encrypted_root_password, :created_at, :updated_at)`, d)
 	return err
 }
 
@@ -68,9 +74,10 @@ func (s *Store) CancelDatabase(ctx context.Context, invoiceID int64) error {
 	return err
 }
 
-// PlaceDatabase records that the data now lives on the node.
+// PlaceDatabase records that the data now lives on the node, which also
+// completes a restore.
 func (s *Store) PlaceDatabase(ctx context.Context, id, nodeID int64) error {
-	_, err := s.exec(ctx, `UPDATE client_databases SET status = 'active', vps_node_id = ?, updated_at = ? WHERE id = ?`, nodeID, Now(), id)
+	_, err := s.exec(ctx, `UPDATE client_databases SET status = 'active', vps_node_id = ?, restore_request = NULL, updated_at = ? WHERE id = ?`, nodeID, Now(), id)
 	return err
 }
 
@@ -78,6 +85,11 @@ func (s *Store) PlaceDatabase(ctx context.Context, id, nodeID int64) error {
 func (s *Store) RunningDatabases(ctx context.Context) (out []DatabaseRow, err error) {
 	return out, s.list(ctx, &out, databaseRows+` JOIN deployments d ON d.id = b.deployment_id
 		WHERE b.status = 'active' AND d.status = 'active' AND b.vps_node_id = d.vps_node_id ORDER BY b.vps_node_id, b.id`)
+}
+
+// UnpaidDatabases returns the ids of databases whose renewal was missed.
+func (s *Store) UnpaidDatabases(ctx context.Context) (ids []int64, err error) {
+	return ids, s.list(ctx, &ids, `SELECT b.id FROM client_databases b WHERE b.status = 'active' AND `+cutOff("b"), graceStart())
 }
 
 func (s *Store) SaveDatabaseUsage(ctx context.Context, id int64, usedMB int, overLimit bool) error {

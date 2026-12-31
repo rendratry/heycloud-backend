@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
@@ -29,8 +30,11 @@ type Billing struct {
 	Store       *repository.Store
 	Gateway     payment.PaymentGateway
 	Deployments *Deployments
+	Mail        *Mail
 	SitesDomain string
 	WebURL      string
+
+	attempts sync.Map // renewalAttempt -> time.Time
 }
 
 // Address is where a service is published.
@@ -56,10 +60,13 @@ type OrderInput struct {
 	PackageID    int64  `json:"package_id" validate:"required"`
 	BillingCycle string `json:"billing_cycle" validate:"required,oneof=monthly yearly"`
 	// DatabasePackageID adds a database to a backend.
-	DatabasePackageID int64      `json:"database_package_id"`
-	VoucherCode       string     `json:"voucher_code" validate:"max=40"`
-	Site              *SiteInput `json:"site"`
-	App               *AppOrder  `json:"app"`
+	DatabasePackageID int64 `json:"database_package_id"`
+	// DatabaseEngine applies to a backend's database and to the one in a
+	// bundle. Empty means MySQL.
+	DatabaseEngine string     `json:"database_engine" validate:"omitempty,oneof=mysql mariadb postgresql valkey"`
+	VoucherCode    string     `json:"voucher_code" validate:"max=40"`
+	Site           *SiteInput `json:"site"`
+	App            *AppOrder  `json:"app"`
 }
 
 // Placed is a new order. The database, if any, belongs to a backend.
@@ -153,7 +160,7 @@ func (b *Billing) newApp(ctx context.Context, userID, packageID int64, in *AppOr
 	if err != nil {
 		return nil, err
 	}
-	return d, in.AppSource.apply(d)
+	return d, b.Deployments.setSource(ctx, d, in.AppSource)
 }
 
 // soldPackage returns a package that clients may order now.
@@ -188,7 +195,7 @@ func orderLine(pkg domain.Package, cycle string) domain.OrderLine {
 }
 
 func (b *Billing) checkOpenOrders(ctx context.Context, userID int64) error {
-	open, err := b.Store.CountUnpaidInvoices(ctx, userID)
+	open, err := b.Store.CountUnpaidOrders(ctx, userID)
 	if err == nil && open >= maxPendingOrders {
 		err = domain.E(domain.KindConflict, "too_many_pending_orders", "pay or wait out your %d open orders first", open)
 	}
@@ -241,7 +248,7 @@ func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (
 		}
 		o.lines = append(o.lines, orderLine(add, in.BillingCycle))
 	}
-	o.database, err = b.Deployments.newDatabase(databasePackage)
+	o.database, err = b.Deployments.newDatabase(databasePackage, in.DatabaseEngine)
 	return o, err
 }
 
@@ -318,8 +325,10 @@ func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (
 			}
 		}
 		var err error
-		queued, err = b.settleFree(ctx, tx, inv)
-		return err
+		if queued, err = b.settleFree(ctx, tx, inv); err != nil {
+			return err
+		}
+		return b.Mail.orderPlaced(ctx, tx, *inv)
 	})
 	if repository.IsDuplicate(err) {
 		return Placed{}, domain.E(domain.KindConflict, "hostname_taken", "this subdomain or domain is already in use")
@@ -333,7 +342,9 @@ func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (
 }
 
 type DatabaseOrder struct {
-	PackageID    int64  `json:"package_id" validate:"required"`
+	PackageID int64 `json:"package_id" validate:"required"`
+	// Engine is MySQL when empty.
+	Engine       string `json:"engine" validate:"omitempty,oneof=mysql mariadb postgresql valkey"`
 	BillingCycle string `json:"billing_cycle" validate:"required,oneof=monthly yearly"`
 	VoucherCode  string `json:"voucher_code" validate:"max=40"`
 }
@@ -353,7 +364,7 @@ func (b *Billing) AddDatabase(ctx context.Context, d domain.Deployment, in Datab
 	if err != nil {
 		return domain.Invoice{}, err
 	}
-	db, err := b.Deployments.newDatabase(pkg.ID)
+	db, err := b.Deployments.newDatabase(pkg.ID, in.Engine)
 	if err != nil {
 		return domain.Invoice{}, err
 	}
@@ -373,8 +384,10 @@ func (b *Billing) AddDatabase(ctx context.Context, d domain.Deployment, in Datab
 			return err
 		}
 		var err error
-		queued, err = b.settleFree(ctx, tx, inv)
-		return err
+		if queued, err = b.settleFree(ctx, tx, inv); err != nil {
+			return err
+		}
+		return b.Mail.orderPlaced(ctx, tx, *inv)
 	})
 	if repository.IsDuplicate(err) {
 		err = domain.E(domain.KindConflict, "database_exists", "this backend already has a database, or an unpaid order for one")
@@ -388,11 +401,16 @@ func (b *Billing) AddDatabase(ctx context.Context, d domain.Deployment, in Datab
 
 // Pay returns the invoice with a payment URL, reusing an open session.
 func (b *Billing) Pay(ctx context.Context, user domain.User, inv domain.Invoice) (domain.Invoice, error) {
-	remaining := time.Until(time.UnixMilli(inv.DueAt))
+	expires := time.UnixMilli(inv.DueAt)
+	if inv.RenewalOf != nil {
+		// A renewal can be paid late, so its payment page gets a time of its own.
+		expires = time.Now().Add(paymentWindow)
+	}
+	remaining := time.Until(expires)
 	if inv.Status != domain.InvoiceUnpaid || remaining <= 0 {
 		return inv, domain.E(domain.KindConflict, "invoice_not_payable", "this invoice can no longer be paid")
 	}
-	if inv.PaymentURL != nil {
+	if inv.PaymentURL != nil && (inv.PaymentExpiresAt == nil || *inv.PaymentExpiresAt > repository.Now()) {
 		return inv, nil
 	}
 	back := b.WebURL + "/dashboard/billing?invoice=" + inv.InvoiceNumber
@@ -404,7 +422,7 @@ func (b *Billing) Pay(ctx context.Context, user domain.User, inv domain.Invoice)
 	if err != nil {
 		return inv, upstream(err)
 	}
-	if err := b.Store.SavePaymentSession(ctx, inv.ID, session.Reference, session.URL); err != nil {
+	if err := b.Store.SavePaymentSession(ctx, inv.ID, session.Reference, session.URL, expires.UnixMilli()); err != nil {
 		return inv, err
 	}
 	return b.Store.InvoiceByID(ctx, inv.ID)
@@ -464,6 +482,9 @@ func (b *Billing) settle(ctx context.Context, inv domain.Invoice, provider, refe
 	})
 	if err == nil {
 		b.wake(queued)
+		if inv.RenewalOf != nil {
+			b.resumeRenewed(ctx)
+		}
 	}
 	return err
 }
@@ -477,11 +498,11 @@ func (b *Billing) wake(deployments []int64) {
 // settleIn returns the deployments to wake after the transaction commits.
 func (b *Billing) settleIn(ctx context.Context, tx *repository.Store, inv domain.Invoice, provider, reference string) ([]int64, error) {
 	now := time.Now()
-	months := 1
-	if inv.BillingCycle == domain.CycleYearly {
-		months = 12
-	}
+	months := termMonths(inv.BillingCycle)
 	expires := addMonths(now.In(wib), months).UnixMilli()
+	if inv.RenewalOf != nil {
+		return nil, b.settleRenewal(ctx, tx, inv, provider, reference, months)
+	}
 	var queued []int64
 	first, err := tx.MarkInvoicePaid(ctx, inv.ID, provider, reference, now.UnixMilli())
 	if err != nil || !first {
@@ -514,6 +535,16 @@ func (b *Billing) settleIn(ctx context.Context, tx *repository.Store, inv domain
 	if err != nil {
 		return nil, err
 	}
+	tooLate := backend == 0 && len(queued) == 0
+	if !tooLate {
+		inv.PeriodStart, inv.PeriodEnd = new(now.UnixMilli()), &expires
+		if err := tx.SetPeriod(ctx, inv.ID, *inv.PeriodStart, expires); err != nil {
+			return nil, err
+		}
+	}
+	if err := b.Mail.paymentReceived(ctx, tx, inv, provider, now, tooLate); err != nil {
+		return nil, err
+	}
 	switch {
 	case backend != 0 && !slices.Contains(queued, backend):
 		if err := note(backend, domain.LevelInfo, "Pembayaran diterima, database sedang disiapkan", true); err != nil {
@@ -530,7 +561,7 @@ func (b *Billing) settleIn(ctx context.Context, tx *repository.Store, inv domain
 				break
 			}
 		}
-	case backend == 0 && len(queued) == 0:
+	case tooLate:
 		return nil, note(inv.DeploymentID, domain.LevelError,
 			"payment for "+inv.InvoiceNumber+" arrived after the order was closed; refund it or place a new order for the client", false)
 	}
@@ -577,9 +608,9 @@ func (b *Billing) closeOrder(ctx context.Context, inv domain.Invoice, status str
 	return closed, err
 }
 
-// ExpireOverdue closes orders that were never paid.
+// ExpireOverdue closes orders and renewals that were never paid.
 func (b *Billing) ExpireOverdue(ctx context.Context) error {
-	overdue, err := b.Store.OverdueInvoices(ctx, time.Now().Add(-closeGrace).UnixMilli())
+	overdue, err := b.Store.OverdueInvoices(ctx, time.Now().Add(-closeGrace).UnixMilli(), time.Now().Add(-domain.RenewalOpenFor).UnixMilli())
 	if err != nil {
 		return err
 	}
@@ -591,8 +622,12 @@ func (b *Billing) ExpireOverdue(ctx context.Context) error {
 	return nil
 }
 
-// Run expires overdue orders until ctx is cancelled.
-func (b *Billing) Run(ctx context.Context) { every(ctx, 5*time.Minute, b.ExpireOverdue) }
+// Run closes overdue invoices and renews services until ctx is cancelled.
+func (b *Billing) Run(ctx context.Context) {
+	every(ctx, 5*time.Minute, func(ctx context.Context) error {
+		return errors.Join(b.ExpireOverdue(ctx), b.RenewServices(ctx))
+	})
+}
 
 // addMonths keeps the day of month, clamped: 31 Jan + 1 month = 28 or 29 Feb.
 func addMonths(t time.Time, months int) time.Time {

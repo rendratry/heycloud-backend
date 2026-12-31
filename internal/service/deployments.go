@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rendratry/heycloud-backend/internal/backup"
 	"github.com/rendratry/heycloud-backend/internal/dns"
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
@@ -33,6 +34,8 @@ const actionDomain = "domain"
 type job struct {
 	id     int64
 	action string
+	// unpaid suspends for a missed renewal, or resumes after it was paid.
+	unpaid bool
 }
 
 // Deployments owns the state machine and the worker pool. Queued work lives in
@@ -42,19 +45,29 @@ type Deployments struct {
 	Store    *repository.Store
 	Nodes    *Nodes
 	Executor orchestrator.NodeExecutor
+	Uploads  *Uploads
 	// DNS is nil when records are made by hand.
 	DNS *dns.Cloudflare
 	// Resolver is nil when custom domains are simulated: they connect at once.
-	Resolver    Resolver
-	SitesDomain string
-	Workers     int
+	Resolver Resolver
+	// Backups is nil while no storage for them is set.
+	Backups       *backup.Vault
+	RetentionDays int
+	SitesDomain   string
+	Workers       int
 	// SSLAttempts and SSLWait bound the certificate check after provisioning.
 	SSLAttempts int
 	SSLWait     time.Duration
 
-	jobs  chan job
-	locks sync.Map // deployment id -> *sync.Mutex
-	wg    sync.WaitGroup
+	jobs chan job
+	// databasesDue asks for a check now, instead of at the next interval.
+	databasesDue chan struct{}
+	locks        sync.Map // deployment id -> *sync.Mutex
+	// dataLocks keep a backup from reading a database during a restore.
+	dataLocks   sync.Map // deployment id -> *sync.Mutex
+	backupMu    sync.Mutex
+	backupNodes map[int64]bool // nodes with a running backup
+	wg          sync.WaitGroup
 	// foreignNames are subdomains the zone uses for something else.
 	foreignNames atomic.Pointer[map[string]bool]
 }
@@ -63,6 +76,7 @@ type Deployments struct {
 // until they are done.
 func (s *Deployments) Start(ctx context.Context) error {
 	s.jobs = make(chan job, 256)
+	s.databasesDue = make(chan struct{}, 1)
 	n, err := s.Store.RequeueInterrupted(ctx)
 	if err != nil {
 		return err
@@ -84,10 +98,13 @@ func (s *Deployments) Start(ctx context.Context) error {
 	}
 	s.wg.Go(func() { every(ctx, pickupInterval, s.pickUpQueued) })
 	s.wg.Go(func() { every(ctx, sslRecheck, s.recheckSSL) })
-	s.wg.Go(func() { every(ctx, databaseRecheck, s.CheckDatabases) })
+	s.wg.Go(func() { everyOr(ctx, databaseRecheck, s.databasesDue, s.CheckDatabases) })
 	s.wg.Go(func() { every(ctx, domainRecheck, s.SyncDomains) })
 	if s.DNS != nil {
 		s.wg.Go(func() { every(ctx, dnsRecheck, s.SyncDNS) })
+	}
+	if s.Backups != nil {
+		return s.startBackups(ctx)
 	}
 	return nil
 }
@@ -95,6 +112,11 @@ func (s *Deployments) Start(ctx context.Context) error {
 func (s *Deployments) Wait() { s.wg.Wait() }
 
 func every(ctx context.Context, interval time.Duration, fn func(context.Context) error) {
+	everyOr(ctx, interval, nil, fn)
+}
+
+// everyOr also runs when something arrives on now.
+func everyOr(ctx context.Context, interval time.Duration, now <-chan struct{}, fn func(context.Context) error) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -105,6 +127,7 @@ func every(ctx context.Context, interval time.Duration, fn func(context.Context)
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-now:
 		}
 	}
 }
@@ -121,7 +144,7 @@ func (s *Deployments) pickUpQueued(ctx context.Context) error {
 // is safe, because pickUpQueued finds it again.
 func (s *Deployments) wake(id int64) {
 	select {
-	case s.jobs <- job{id, domain.ActionProvision}:
+	case s.jobs <- job{id: id, action: domain.ActionProvision}:
 	default:
 	}
 }
@@ -161,8 +184,20 @@ func (s *Deployments) Request(ctx context.Context, id int64, action string) erro
 	if d.Status != requiredStatus[action] {
 		return domain.E(domain.KindConflict, "invalid_state", "cannot %s a %s deployment", action, d.Status)
 	}
+	if action == domain.ActionUnsuspend {
+		// It would be suspended again within minutes.
+		if unpaid, err := s.Store.IsCutOff(ctx, id); err != nil {
+			return err
+		} else if unpaid {
+			return domain.E(domain.KindConflict, "renewal_unpaid", "the renewal is not paid; mark its invoice as paid to bring the service back")
+		}
+	}
+	return s.enqueue(job{id: id, action: action})
+}
+
+func (s *Deployments) enqueue(j job) error {
 	select {
-	case s.jobs <- job{id, action}:
+	case s.jobs <- j:
 		return nil
 	default:
 		return domain.E(domain.KindUnavailable, "queue_full", "too many jobs are waiting, try again shortly")
@@ -217,10 +252,7 @@ func (s *Deployments) process(ctx context.Context, j job) {
 		}
 		return
 	}
-	value, _ := s.locks.LoadOrStore(j.id, &sync.Mutex{})
-	mu := value.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
+	defer lock(&s.locks, j.id)()
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("deployment job panicked", "deployment_id", j.id, "action", j.action, "panic", p)
@@ -232,6 +264,14 @@ func (s *Deployments) process(ctx context.Context, j job) {
 		return
 	}
 	s.act(ctx, j)
+}
+
+// lock takes the mutex of one deployment and returns how to release it.
+func lock(locks *sync.Map, id int64) func() {
+	value, _ := locks.LoadOrStore(id, &sync.Mutex{})
+	mu := value.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 func (s *Deployments) logger(ctx context.Context, id int64, node *int64, action string) orchestrator.LogFunc {
@@ -342,12 +382,30 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 			return d.NodeID, err
 		}
 	}
+	if d.UploadID != nil {
+		project, err := s.Uploads.Open(ctx, *d.UploadID)
+		if err != nil {
+			return d.NodeID, err
+		}
+		defer project.Close()
+		site.Project = project
+	}
 	timeout := provisionTimeout
 	db, err := s.attachDatabase(ctx, d, &site)
 	if err != nil {
 		return d.NodeID, err
 	}
-	if site.MoveDatabaseFrom != nil {
+	if db != nil && db.Restore != nil {
+		defer lock(&s.dataLocks, id)()
+		done, err := s.restore(ctx, d, db, &site)
+		if err != nil || done {
+			return d.NodeID, err
+		}
+	}
+	switch {
+	case site.RestoreDatabase != nil:
+		timeout = restoreTimeout
+	case site.MoveDatabaseFrom != nil:
 		timeout = moveTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -363,7 +421,7 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 	}
 	if db != nil {
 		// From here on the application may write to this copy, so a retry must
-		// not take the old one again.
+		// not take the old one or the backup again.
 		if err := s.Store.PlaceDatabase(ctx, db.ID, node.ID); err != nil {
 			return d.NodeID, err
 		}
@@ -474,15 +532,44 @@ func (s *Deployments) act(parent context.Context, j job) {
 		return
 	}
 	// The state may have changed while the job waited.
-	if d.Status != requiredStatus[j.action] || d.NodeID == nil {
+	if d.NodeID == nil {
 		return
 	}
-	if err := s.runAction(ctx, d, j.action); err != nil {
+	if j.unpaid {
+		wanted, err := s.unpaidActionStands(ctx, d, j.action)
+		if err != nil {
+			slog.Error("cannot check the renewal", "deployment_id", j.id, "error", err)
+		}
+		if err != nil || !wanted {
+			return
+		}
+	} else if d.Status != requiredStatus[j.action] {
+		return
+	}
+	if err := s.runAction(ctx, d, j); err != nil {
 		s.settleFailure(parent, j, d.NodeID, err)
+		if j.unpaid && j.action == domain.ActionUnsuspend && clientCause(err) {
+			// Trying again cannot help. As failed, the client can repair it.
+			if err := s.Store.Resume(context.WithoutCancel(ctx), d.ID, domain.StatusFailed); err != nil {
+				slog.Error("cannot save deployment status", "deployment_id", d.ID, "error", err)
+			}
+		}
 	}
 }
 
-func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, action string) error {
+// unpaidActionStands checks again, because the client may have paid while the
+// job waited.
+func (s *Deployments) unpaidActionStands(ctx context.Context, d domain.Deployment, action string) (bool, error) {
+	cutOff, err := s.Store.IsCutOff(ctx, d.ID)
+	if action == domain.ActionSuspend {
+		running := d.Status == domain.StatusActive || d.Status == domain.StatusFailed && d.DeployedAt != nil
+		return cutOff && running, err
+	}
+	return !cutOff && d.Status == domain.StatusSuspended && d.SuspendedUnpaid, err
+}
+
+func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, j job) error {
+	action := j.action
 	pkg, err := s.Store.PackageByID(ctx, d.PackageID)
 	if err != nil {
 		return err
@@ -507,18 +594,24 @@ func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, action
 		if err := s.Executor.Suspend(ctx, target, site, log); err != nil {
 			return err
 		}
-		if _, err := s.Store.Transition(ctx, d.ID, domain.StatusActive, domain.StatusSuspended); err != nil {
+		if err := s.Store.Suspend(ctx, d.ID, d.Status, j.unpaid); err != nil {
 			return err
 		}
-		log(domain.LevelWarn, "Layanan ditangguhkan", true)
+		message := "Layanan ditangguhkan"
+		if j.unpaid {
+			message = "Layanan ditangguhkan karena perpanjangannya belum dibayar. Data tetap tersimpan."
+		}
+		log(domain.LevelWarn, message, true)
 	case domain.ActionUnsuspend:
 		if err := s.Executor.Unsuspend(ctx, target, site, log); err != nil {
 			return err
 		}
-		if _, err := s.Store.Transition(ctx, d.ID, domain.StatusSuspended, domain.StatusActive); err != nil {
+		if err := s.Store.Resume(ctx, d.ID, domain.StatusActive); err != nil {
 			return err
 		}
 		log(domain.LevelInfo, "Layanan aktif kembali", true)
+		// Its database may have been made read-only before it was suspended.
+		s.recheckDatabases()
 		s.addQueuedDatabase(ctx, d.ID)
 	}
 	return nil

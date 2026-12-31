@@ -9,6 +9,7 @@ const (
 	FeatureNodes       = "nodes"
 	FeatureMonitoring  = "monitoring"
 	FeatureDeployments = "deployments"
+	FeatureBackups     = "backups"
 	FeatureOrders      = "orders"
 	FeatureCustomers   = "customers"
 	FeaturePackages    = "packages"
@@ -18,7 +19,7 @@ const (
 )
 
 // Features lists every assignable feature, in console order.
-var Features = []string{FeatureOverview, FeatureNodes, FeatureMonitoring, FeatureDeployments,
+var Features = []string{FeatureOverview, FeatureNodes, FeatureMonitoring, FeatureDeployments, FeatureBackups,
 	FeatureOrders, FeatureCustomers, FeaturePackages, FeatureVouchers, FeatureTemplates, FeatureSupport}
 
 // Can reports whether the user may use at least one of the features.

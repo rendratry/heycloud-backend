@@ -55,14 +55,29 @@ shown() {
   return "$s"
 }
 
-# The image opens TCP only after its first-run setup, so a ping over TCP means
-# the database and the login exist.
+# mysql, mariadb, postgresql or valkey. Files from before the choice have no
+# marker and run MySQL.
+db_engine() { # <id>
+  engine=$(sed -n 's/^x-database: //p' "$ROOT/sites/$1/compose.yml")
+  echo "${engine:-mysql}"
+}
+
+# The SQL images open TCP only after their first-run setup, so an answer over
+# TCP means that setup is done.
+db_answers() { # <id>
+  case $(db_engine "$1") in
+    postgresql) docker exec "hc-db-$1" pg_isready -q -h 127.0.0.1 -U postgres ;;
+    valkey) [ "$(docker exec "hc-db-$1" sh -c 'REDISCLI_AUTH=$APP_PASSWORD valkey-cli ping')" = PONG ] ;;
+    mariadb) docker exec "hc-db-$1" sh -c 'MYSQL_PWD=$MYSQL_PASSWORD exec mariadb-admin ping -h127.0.0.1 -u"$MYSQL_USER" --silent' ;;
+    *) docker exec "hc-db-$1" sh -c 'MYSQL_PWD=$MYSQL_PASSWORD exec mysqladmin ping -h127.0.0.1 -u"$MYSQL_USER" --silent' ;;
+  esac >/dev/null 2>&1
+}
+
 start_db() {
-  # Only the first time: a restart must not depend on Docker Hub, or upgrade.
-  docker image inspect mysql:8.4 >/dev/null 2>&1 || compose pull --quiet db
-  compose up -d --no-deps db
+  # Pulls only a missing image: a restart must not depend on Docker Hub, or upgrade.
+  compose up -d --no-deps --quiet-pull db
   n=0
-  until docker exec "hc-db-$ID" sh -c 'MYSQL_PWD=$MYSQL_PASSWORD exec mysqladmin ping -h127.0.0.1 -u"$MYSQL_USER" --silent' >/dev/null 2>&1; do
+  until db_answers "$ID"; do
     n=$((n + 1))
     if [ "$n" -ge 120 ]; then
       echo "the database did not start in time; last output:"
@@ -71,36 +86,159 @@ start_db() {
     fi
     sleep 1
   done
+  if [ "$(db_engine "$ID")" = postgresql ]; then setup_postgres; fi
+}
+
+# The image can only create a superuser, and the client must not be one.
+setup_postgres() {
+  docker exec -i "hc-db-$ID" sh -c 'exec psql -qAt -U postgres -v ON_ERROR_STOP=1 -v password="$APP_PASSWORD"' <<'SQL'
+SELECT format('CREATE ROLE app LOGIN PASSWORD %L', :'password') WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app') \gexec
+SELECT 'CREATE ROLE hc_locked' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'hc_locked') \gexec
+SELECT 'CREATE DATABASE app OWNER app' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'app') \gexec
+REVOKE CONNECT ON DATABASE postgres, template1 FROM PUBLIC;
+SQL
 }
 
 # SQL as root, from stdin. The password never leaves the container.
-db_sql() { docker exec -i "hc-db-$1" sh -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD exec mysql -uroot -N'; }
+db_sql() { # <id>
+  case $(db_engine "$1") in
+    # pg_catalog only: a superuser must not call functions the client made.
+    postgresql) docker exec -i -e PGOPTIONS="-c search_path=pg_catalog -c lock_timeout=20s" "hc-db-$1" psql -qAt -U postgres -v ON_ERROR_STOP=1 app ;;
+    mariadb) docker exec -i "hc-db-$1" sh -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD exec mariadb -uroot -N' ;;
+    *) docker exec -i "hc-db-$1" sh -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD exec mysql -uroot -N' ;;
+  esac
+}
+
+# How each engine writes its data to stdout as a gzipped dump while it stays in
+# use, and replaces its data with one from stdin. Moves and backups only depend
+# on these two. bash, because a failed dump must not look like a short one.
+db_dump() {
+  case $(db_engine "$ID") in
+    postgresql) dump='pg_dump -U postgres --no-owner --no-privileges app | gzip' ;;
+    valkey) dump='f=$(mktemp); trap "rm -f $f" EXIT; REDISCLI_AUTH=$ROOT_PASSWORD valkey-cli --user root --rdb "$f" >&2 && valkey-check-rdb "$f" >&2 && gzip <"$f"' ;;
+    mariadb) dump='MYSQL_PWD=$MYSQL_ROOT_PASSWORD mariadb-dump -uroot --single-transaction --routines --events --triggers --max-allowed-packet=1G app | gzip' ;;
+    *) dump='MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysqldump -uroot --single-transaction --routines --events --triggers --set-gtid-purged=OFF --max-allowed-packet=1G app | gzip' ;;
+  esac
+  docker exec "hc-db-$ID" bash -c "set -o pipefail; $dump"
+}
+
+db_load() {
+  case $(db_engine "$ID") in
+    # Loaded as the client's own user, so that it owns everything.
+    postgresql) load='psql -q -U postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS app WITH (FORCE)" -c "CREATE DATABASE app OWNER app" &&
+      gunzip | psql -q -U app -v ON_ERROR_STOP=1 app >/dev/null' ;;
+    valkey)
+      load_valkey
+      return
+      ;;
+    mariadb) load='{ echo "DROP DATABASE IF EXISTS app; CREATE DATABASE app; USE app;"; gunzip; } | MYSQL_PWD=$MYSQL_ROOT_PASSWORD mariadb -uroot --max-allowed-packet=1G' ;;
+    *) load='{ echo "DROP DATABASE IF EXISTS app; CREATE DATABASE app; USE app;"; gunzip; } | MYSQL_PWD=$MYSQL_ROOT_PASSWORD mysql -uroot --max-allowed-packet=1G' ;;
+  esac
+  docker exec -i "hc-db-$ID" bash -c "set -o pipefail; $load"
+}
+
+# The server reads files only when it starts. The dump becomes the first part of
+# its append-only file, because it ignores any other file while it has none.
+load_valkey() {
+  docker exec -i "hc-db-$ID" bash -c 'gunzip >/data/new.rdb && valkey-check-rdb /data/new.rdb' >&2 || return 1
+  {
+    compose stop db &&
+      compose run --rm --no-deps --entrypoint sh db -c 'set -e; cd /data; rm -rf appendonlydir; mkdir appendonlydir
+        mv new.rdb appendonlydir/appendonly.aof.1.base.rdb
+        echo "file appendonly.aof.1.base.rdb seq 1 type b" >appendonlydir/appendonly.aof.manifest' &&
+      start_db
+  } </dev/null >&2
+}
 
 # Every step checks its own result: "set -e" is off here, and a database must
 # never be locked because measuring it failed.
 db_check() { # <id> <limit mb>
-  used=$(db_sql "$1" <<SQL
-SET SESSION information_schema_stats_expiry = 0;
+  case $(db_engine "$1") in
+    postgresql) used=$(postgres_used "$1") || return 1 ;;
+    valkey) used=$(docker exec "hc-db-$1" sh -c 'REDISCLI_AUTH=$ROOT_PASSWORD valkey-cli --user root info memory' | tr -d '\r' |
+      awk -F: '$1 == "used_memory" {printf "%d", ($2 + 1048575) / 1048576}') || return 1 ;;
+    *)
+      stats=""
+      [ "$(db_engine "$1")" = mariadb ] || stats="SET SESSION information_schema_stats_expiry = 0;"
+      used=$(db_sql "$1" <<SQL
+$stats
 SELECT CEIL(COALESCE(SUM(data_length + index_length), 0) / 1048576) FROM information_schema.tables WHERE table_schema = 'app';
 SQL
-  ) || return 1
+      ) || return 1
+      ;;
+  esac
   case $used in '' | *[!0-9]*) return 1 ;; esac
   over=0
   [ "$used" -le "$2" ] || over=1
-  locked=$(echo "SELECT Insert_priv = 'N' FROM mysql.db WHERE User = 'app' AND Db = 'app';" | db_sql "$1") || return 1
-  if [ "$over" != "$locked" ]; then
-    if [ "$over" = 1 ]; then
-      # Reading and deleting stay possible, so the client can make room.
-      echo "REVOKE ALL ON app.* FROM 'app'@'%'; GRANT SELECT, DELETE, DROP ON app.* TO 'app'@'%';" | db_sql "$1" || return 1
-    else
-      echo "GRANT ALL ON app.* TO 'app'@'%';" | db_sql "$1" || return 1
-    fi
-    # Open connections keep their old rights until they reconnect.
-    for c in $(echo "SELECT id FROM information_schema.processlist WHERE user = 'app';" | db_sql "$1"); do
-      echo "KILL $c;" | db_sql "$1" 2>/dev/null || true
-    done
-  fi
+  case $(db_engine "$1") in
+    valkey) limit_valkey "$1" "$2" || return 1 ;;
+    postgresql) lock_postgres "$1" "$over" || return 1 ;;
+    *) lock_mysql "$1" "$over" || return 1 ;;
+  esac
   echo "db $1 $used $over"
+}
+
+# Valkey refuses writes over maxmemory by itself, and still reads and deletes.
+# A negative limit means no writes at all: one byte, because 0 is unlimited.
+limit_valkey() { # <id> <limit mb>
+  max=${2}mb
+  [ "$2" -ge 0 ] || max=1
+  reply=$(docker exec "hc-db-$1" sh -c 'REDISCLI_AUTH=$ROOT_PASSWORD valkey-cli --user root config set maxmemory "$0"' "$max") || return 1
+  [ "$reply" = OK ]
+}
+
+# A locked database allows reading and deleting, so the client can make room.
+lock_mysql() { # <id> <0|1>
+  locked=$(echo "SELECT Insert_priv = 'N' FROM mysql.db WHERE User = 'app' AND Db = 'app';" | db_sql "$1") || return 1
+  [ "$2" != "$locked" ] || return 0
+  if [ "$2" = 1 ]; then
+    echo "REVOKE ALL ON app.* FROM 'app'@'%'; GRANT SELECT, DELETE, DROP ON app.* TO 'app'@'%';" | db_sql "$1" || return 1
+  else
+    echo "GRANT ALL ON app.* TO 'app'@'%';" | db_sql "$1" || return 1
+  fi
+  # Open connections keep their old rights until they reconnect.
+  for c in $(echo "SELECT id FROM information_schema.processlist WHERE user = 'app';" | db_sql "$1"); do
+    echo "KILL $c;" | db_sql "$1" 2>/dev/null || true
+  done
+}
+
+postgres_locked() { echo "SELECT CASE pg_get_userbyid(datdba) WHEN 'app' THEN 0 ELSE 1 END FROM pg_database WHERE datname = 'app';" | db_sql "$1"; }
+
+# Files do not shrink when rows are deleted, so reusable space counts as free.
+# The rollback hides the extension from the client.
+postgres_used() { # <id>
+  locked=$(postgres_locked "$1") || return 1
+  # Deleted rows only become free space after a vacuum.
+  [ "$locked" = 0 ] || echo "VACUUM;" | db_sql "$1" || return 1
+  db_sql "$1" <<'SQL'
+BEGIN;
+CREATE EXTENSION pg_freespacemap SCHEMA pg_catalog;
+SELECT ceil((pg_database_size('app') - coalesce((SELECT sum(f.avail) FROM pg_class c, LATERAL pg_freespace(c.oid) f
+  WHERE c.relkind IN ('r', 'i', 'm', 't') AND c.relpersistence <> 't'), 0)) / 1048576);
+ROLLBACK;
+SQL
+}
+
+# The owner of a table can always grant itself more rights, so a locked
+# database belongs to another role.
+lock_postgres() { # <id> <0|1>
+  locked=$(postgres_locked "$1") || return 1
+  [ "$2" != "$locked" ] || return 0
+  if [ "$2" = 1 ]; then
+    db_sql "$1" >/dev/null <<'SQL'
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'app';
+BEGIN;
+REASSIGN OWNED BY app TO hc_locked;
+SELECT format('GRANT USAGE ON SCHEMA %1$I TO app; GRANT SELECT, DELETE, TRUNCATE, MAINTAIN ON ALL TABLES IN SCHEMA %1$I TO app', nspname)
+  FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema' \gexec
+COMMIT;
+SQL
+  else
+    db_sql "$1" >/dev/null <<'SQL'
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'app';
+REASSIGN OWNED BY hc_locked TO app;
+SQL
+  fi
 }
 
 clone() { # <git url> <target folder in $DIR>
@@ -108,6 +246,31 @@ clone() { # <git url> <target folder in $DIR>
   shown docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GIT_TERMINAL_PROMPT=0 -v "$DIR:/out" \
     alpine/git clone --quiet --depth 1 -- "$1" "/out/$2" || exit 21
   rm -rf "$DIR/$2/.git"
+}
+
+# Builds run the client's code, so every build gets a BuildKit of its own. The
+# one inside Docker has no limits, lets "FROM hc-app-<id>" read the images of
+# other clients, and shares its cache mounts between them.
+build_image() {
+  builder=hc-build-$ID
+  docker buildx rm -f "$builder" >/dev/null 2>&1 || true
+  trap 'docker buildx rm -f "$builder" >/dev/null 2>&1 || true; rm -rf "$DIR/src" "$DIR/build.env"' EXIT
+  trap 'exit 1' HUP INT PIPE TERM
+  # Half of the server, and between 1 and 4 GB.
+  mem=$(awk '/^MemTotal/{m = int($2 / 2048); if (m < 1024) m = 1024; if (m > 4096) m = 4096; print m}' /proc/meminfo)
+  cores=$((($(nproc) + 1) / 2))
+  quiet docker buildx create --name "$builder" --driver docker-container \
+    --driver-opt "network=hc-net-$ID" --driver-opt "memory=${mem}m" --driver-opt "memory-swap=${mem}m" \
+    --driver-opt "cpu-period=100000" --driver-opt "cpu-quota=$((cores * 100000))"
+  quiet docker buildx inspect --bootstrap "$builder"
+  quiet docker update --pids-limit 2048 "buildx_buildkit_${builder}0"
+  secret=
+  if [ -f "$DIR/build.env" ]; then secret="--secret id=env,src=$DIR/build.env"; fi
+  s=0
+  shown timeout -k 10 720 docker buildx build --builder "$builder" --load --provenance=false --progress plain $secret \
+    --label "hc-site=$ID" -t "hc-app-$ID" "$DIR/src" || s=$?
+  if [ "$s" = 124 ]; then echo "@client Dihentikan: proses build melebihi 12 menit."; fi
+  if [ "$s" != 0 ]; then exit 22; fi
 }
 
 wait_ready() {
@@ -315,6 +478,11 @@ case $CMD in
     fi
     if [ "$(docker inspect -f '{{.State.Running}}' "$CADDY" 2>/dev/null)" = true ]; then echo "caddy=1"; fi
     ;;
+  unpack) # <id>, reads the project as a .tar.gz from stdin
+    rm -rf "$DIR/src"
+    mkdir -p "$DIR/src"
+    tar -xzf - -C "$DIR/src" --no-same-owner
+    ;;
   provision) # <id> <subnet> <port> <image|files|build> <git url or empty>
     ensure_caddy
     ensure_network "$3"
@@ -328,11 +496,11 @@ case $CMD in
         compose pull --quiet web
         ;;
       build)
-        clone "$6" src
+        # Uploaded projects were put there by "unpack".
+        [ -z "$6" ] || clone "$6" src
         [ -f "$DIR/src/Dockerfile" ] && [ ! -L "$DIR/src/Dockerfile" ] || exit 20
         # The running version stays up until the new image is ready.
-        shown docker build --progress plain --label "hc-site=$ID" -t "hc-app-$ID" "$DIR/src" || exit 22
-        rm -rf "$DIR/src"
+        build_image
         ;;
       *) shown compose pull --quiet web || exit 24 ;;
     esac
@@ -342,7 +510,6 @@ case $CMD in
     activate_config
     if [ "$5" = build ]; then
       docker image prune -f --filter "label=hc-site=$ID" >/dev/null 2>&1 || true
-      docker builder prune -f --filter until=72h >/dev/null 2>&1 || true
     fi
     ;;
   restart) # <id> <port>
@@ -382,11 +549,19 @@ case $CMD in
     start_db >&2
     # No writes may happen after the copy starts.
     compose stop web >&2
-    docker exec "hc-db-$ID" sh -c 'MYSQL_PWD=$MYSQL_ROOT_PASSWORD exec mysqldump -uroot --single-transaction --routines --events --triggers --set-gtid-purged=OFF app'
+    db_dump
     ;;
   db-import) # <id>, reads the dump from stdin
-    compose stop web >&2 || true
-    { echo "DROP DATABASE IF EXISTS app; CREATE DATABASE app; USE app;"; cat; } | db_sql "$ID"
+    compose stop web </dev/null >&2 || true
+    db_load
+    ;;
+  db-backup) # <id>, writes a gzipped dump to stdout while the site keeps running
+    db_dump
+    ;;
+  db-restore) # <id>, reads a gzipped dump from stdin
+    # A backend that was never installed here has no container to stop.
+    compose stop web </dev/null >&2 || true
+    db_load
     ;;
   web-start) # <id>
     compose start web

@@ -13,7 +13,7 @@ type Totals struct {
 	FreeOrders   int   `db:"free_orders" json:"free_orders"`
 	DiscountIDR  int64 `db:"discount_idr" json:"discount_idr"`
 	NewCustomers int   `db:"new_customers" json:"new_customers"`
-	// What became of the orders placed in this period.
+	// What became of the orders placed in this period, without renewals.
 	Placed PlacedOrders `db:"placed" json:"placed"`
 }
 
@@ -37,7 +37,7 @@ func (s *Store) Totals(ctx context.Context, from, to int64) (t Totals, err error
 		CAST(COALESCE(SUM(status = 'unpaid'), 0) AS SIGNED) AS unpaid,
 		CAST(COALESCE(SUM(status = 'expired'), 0) AS SIGNED) AS expired,
 		CAST(COALESCE(SUM(status = 'cancelled'), 0) AS SIGNED) AS cancelled
-		FROM invoices WHERE created_at >= ? AND created_at < ?`, from, to); err != nil {
+		FROM invoices WHERE renewal_of IS NULL AND created_at >= ? AND created_at < ?`, from, to); err != nil {
 		return t, err
 	}
 	return t, s.get(ctx, &t.NewCustomers, `SELECT COUNT(*) FROM users WHERE role = 'client' AND created_at >= ? AND created_at < ?`, from, to)
@@ -85,9 +85,9 @@ func (s *Store) OrderKinds(ctx context.Context, from, to int64) ([]OrderKind, er
 				WHEN x.dbs THEN 'database'
 				ELSE 'other' END AS kind
 			FROM (SELECT i.amount_idr,
-				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = i.id AND d.template_type NOT IN ('docker_app','git_app')) AS sites,
-				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = i.id AND d.template_type IN ('docker_app','git_app')) AS apps,
-				EXISTS (SELECT 1 FROM client_databases c WHERE c.invoice_id = i.id) AS dbs
+				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = COALESCE(i.renewal_of, i.id) AND d.template_type NOT IN ('docker_app','git_app','zip_app')) AS sites,
+				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = COALESCE(i.renewal_of, i.id) AND d.template_type IN ('docker_app','git_app','zip_app')) AS apps,
+				EXISTS (SELECT 1 FROM client_databases c WHERE c.invoice_id = COALESCE(i.renewal_of, i.id)) AS dbs
 				FROM invoices i WHERE i.status = 'paid' AND i.amount_idr > 0 AND i.paid_at >= ? AND i.paid_at < ?) x) k
 		GROUP BY kind ORDER BY revenue_idr DESC, kind`, from, to)
 }
@@ -128,7 +128,7 @@ func (s *Store) Standing(ctx context.Context, now int64) (o Standing, err error)
 		(SELECT COUNT(DISTINCT d.user_id) FROM deployments d JOIN users u ON u.id = d.user_id
 			WHERE u.role = 'client' AND `+liveDeployment+`) AS active_customers,
 		(SELECT CAST(COALESCE(SUM(IF(i.billing_cycle = 'yearly', ROUND(i.subtotal_idr / 12), i.subtotal_idr)), 0) AS SIGNED)
-			FROM invoices i WHERE i.status = 'paid' AND (
+			FROM invoices i WHERE i.status = 'paid' AND i.renewal_of IS NULL AND (
 				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = i.id AND `+liveDeployment+` AND d.status <> 'suspended' AND d.expires_at > ?)
 				OR EXISTS (SELECT 1 FROM client_databases c WHERE c.invoice_id = i.id AND c.status IN ('queued','active') AND c.expires_at > ?)
 			)) AS monthly_value_idr,

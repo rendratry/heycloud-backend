@@ -34,10 +34,10 @@ func (s *Store) NextInvoiceNumber(ctx context.Context, year int) (string, error)
 func (s *Store) CreateInvoice(ctx context.Context, i *domain.Invoice) (err error) {
 	i.CreatedAt = Now()
 	i.ID, err = s.insert(ctx, `INSERT INTO invoices
-		(invoice_number, user_id, deployment_id, description, subtotal_idr, discount_idr, amount_idr, voucher_id, voucher_code,
-		 billing_cycle, status, payment_provider, due_at, created_at)
-		VALUES (:invoice_number, :user_id, :deployment_id, :description, :subtotal_idr, :discount_idr, :amount_idr, :voucher_id, :voucher_code,
-		 :billing_cycle, :status, :payment_provider, :due_at, :created_at)`, i)
+		(invoice_number, user_id, deployment_id, renewal_of, description, subtotal_idr, discount_idr, amount_idr, voucher_id, voucher_code,
+		 billing_cycle, period_start, period_end, renewal_notice, status, payment_provider, due_at, created_at)
+		VALUES (:invoice_number, :user_id, :deployment_id, :renewal_of, :description, :subtotal_idr, :discount_idr, :amount_idr, :voucher_id, :voucher_code,
+		 :billing_cycle, :period_start, :period_end, :renewal_notice, :status, :payment_provider, :due_at, :created_at)`, i)
 	return err
 }
 
@@ -66,8 +66,8 @@ func (s *Store) InvoiceRows(ctx context.Context, f InvoiceFilter) ([]InvoiceRow,
 		where, args = where+" AND i.user_id = ?", append(args, f.UserID)
 	}
 	if f.DeploymentID != 0 {
-		// A bundle's invoice names one deployment but pays for all of them.
-		where += " AND (i.deployment_id = ? OR i.id = (SELECT x.invoice_id FROM deployments x WHERE x.id = ?))"
+		// A bundle's invoices name one deployment but pay for all of them.
+		where += " AND (i.deployment_id = ? OR COALESCE(i.renewal_of, i.id) = (SELECT x.invoice_id FROM deployments x WHERE x.id = ?))"
 		args = append(args, f.DeploymentID, f.DeploymentID)
 	}
 	if f.VoucherID != 0 {
@@ -89,10 +89,11 @@ func (s *Store) InvoiceRows(ctx context.Context, f InvoiceFilter) ([]InvoiceRow,
 	return out, total, err
 }
 
-// SavePaymentSession keeps the first session when two requests race.
-func (s *Store) SavePaymentSession(ctx context.Context, id int64, reference, url string) error {
-	_, err := s.exec(ctx, `UPDATE invoices SET payment_reference = ?, payment_url = ?
-		WHERE id = ? AND status = 'unpaid' AND payment_url IS NULL`, reference, url, id)
+// SavePaymentSession keeps the first session when two requests race. A session
+// that is over is replaced.
+func (s *Store) SavePaymentSession(ctx context.Context, id int64, reference, url string, expiresAt int64) error {
+	_, err := s.exec(ctx, `UPDATE invoices SET payment_reference = ?, payment_url = ?, payment_expires_at = ?
+		WHERE id = ? AND status = 'unpaid' AND (payment_url IS NULL OR payment_expires_at <= ?)`, reference, url, expiresAt, id, Now())
 	return err
 }
 
@@ -110,10 +111,13 @@ func (s *Store) CloseInvoice(ctx context.Context, id int64, status string) (bool
 	return n > 0, err
 }
 
-func (s *Store) OverdueInvoices(ctx context.Context, before int64) (out []domain.Invoice, err error) {
-	return out, s.list(ctx, &out, `SELECT * FROM invoices WHERE status = 'unpaid' AND due_at < ? ORDER BY due_at LIMIT 100`, before)
+// OverdueInvoices lists what to close. Renewals stay open longer than orders.
+func (s *Store) OverdueInvoices(ctx context.Context, ordersBefore, renewalsBefore int64) (out []domain.Invoice, err error) {
+	return out, s.list(ctx, &out, `SELECT * FROM invoices WHERE status = 'unpaid' AND due_at < IF(renewal_of IS NULL, ?, ?)
+		ORDER BY due_at LIMIT 100`, ordersBefore, renewalsBefore)
 }
 
-func (s *Store) CountUnpaidInvoices(ctx context.Context, userID int64) (n int, err error) {
-	return n, s.get(ctx, &n, `SELECT COUNT(*) FROM invoices WHERE user_id = ? AND status = 'unpaid'`, userID)
+// CountUnpaidOrders leaves renewals out: they are not the client's own doing.
+func (s *Store) CountUnpaidOrders(ctx context.Context, userID int64) (n int, err error) {
+	return n, s.get(ctx, &n, `SELECT COUNT(*) FROM invoices WHERE user_id = ? AND status = 'unpaid' AND renewal_of IS NULL`, userID)
 }

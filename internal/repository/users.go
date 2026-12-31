@@ -40,3 +40,9 @@ func (s *Store) LinkGoogle(ctx context.Context, userID int64, subject string) er
 		subject, userID, Now())
 	return err
 }
+
+// ReplacePassword returns false when the password is no longer the old one.
+func (s *Store) ReplacePassword(ctx context.Context, userID int64, oldHash, newHash string) (bool, error) {
+	n, err := s.exec(ctx, `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ? AND password_hash = ?`, newHash, Now(), userID, oldHash)
+	return n > 0, err
+}

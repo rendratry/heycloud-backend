@@ -32,14 +32,14 @@ const (
 
 // isApp tells a client's own application from a website served by nginx.
 func (s Site) isApp() bool {
-	return s.Template == domain.TemplateDockerApp || s.Template == domain.TemplateGitApp
+	return domain.IsAppType(s.Template)
 }
 
 func (s Site) image() string {
 	switch s.Template {
 	case domain.TemplateDockerApp:
 		return s.RepoOrImage
-	case domain.TemplateGitApp:
+	case domain.TemplateGitApp, domain.TemplateZipApp:
 		return "hc-app-" + id(s)
 	default:
 		return staticImage
@@ -60,6 +60,13 @@ func (s Site) preparing() string {
 	return "Menyiapkan berkas website"
 }
 
+func (s Site) building() string {
+	if s.Template == domain.TemplateZipApp {
+		return "Membangun aplikasi dari berkas ZIP"
+	}
+	return "Membangun aplikasi dari repositori Git"
+}
+
 // source tells node.sh how to prepare the site, and which repository to clone.
 func (s Site) source() (kind, repo string) {
 	switch s.Template {
@@ -67,6 +74,8 @@ func (s Site) source() (kind, repo string) {
 		return "image", ""
 	case domain.TemplateGitApp:
 		return "build", s.RepoOrImage
+	case domain.TemplateZipApp:
+		return "build", "" // already unpacked
 	case domain.TemplateStaticSite:
 		return "files", s.RepoOrImage
 	default:
@@ -79,10 +88,9 @@ func (s Site) source() (kind, repo string) {
 func (s Site) environment() []EnvVar {
 	vars := map[string]string{}
 	if d := s.Database; d != nil {
-		port := strconv.Itoa(domain.DatabasePort)
-		vars["DB_HOST"], vars["DB_PORT"], vars["DB_NAME"] = domain.DatabaseHost, port, domain.DatabaseName
-		vars["DB_USER"], vars["DB_PASSWORD"] = domain.DatabaseUser, d.Password
-		vars["DATABASE_URL"] = DatabaseURL(d.Password)
+		for _, v := range domain.NewDatabaseLogin(d.Engine, d.Password).Env {
+			vars[v.Key] = v.Value
+		}
 	}
 	for _, v := range s.Env {
 		vars[v.Key] = v.Value
@@ -95,8 +103,24 @@ func (s Site) environment() []EnvVar {
 	return out
 }
 
-func DatabaseURL(password string) string {
-	return fmt.Sprintf("mysql://%s:%s@%s:%d/%s", domain.DatabaseUser, password, domain.DatabaseHost, domain.DatabasePort, domain.DatabaseName)
+// buildEnv is a shell script with the client's own variables. Frontends copy
+// some of them into their pages while they are built.
+func (s Site) buildEnv() string {
+	var b strings.Builder
+	for _, v := range s.Env {
+		b.WriteString("export " + v.Key + "=" + shellQuote(v.Value) + "\n")
+	}
+	return b.String()
+}
+
+// engines holds the server image and its data folder. A new major version
+// cannot read the files of an old one, so existing databases need a dump and
+// restore before the tag of MariaDB or PostgreSQL changes.
+var engines = map[string]struct{ image, dataDir string }{
+	domain.EngineMySQL:      {"mysql:8.4", "/var/lib/mysql"},
+	domain.EngineMariaDB:    {"mariadb:11.8", "/var/lib/mysql"},
+	domain.EnginePostgreSQL: {"postgres:18", "/var/lib/postgresql"},
+	domain.EngineValkey:     {"valkey/valkey:9", "/data"},
 }
 
 // subnet gives every site its own /28 inside 10.64.0.0/10. Docker's default
@@ -116,12 +140,18 @@ func renderCompose(s Site) (string, error) {
 	cpu := func(n float64) string { return fmt.Sprintf("%.2f", n) }
 	data := map[string]any{
 		"ID": s.DeploymentID, "Image": s.image(), "RAMMB": s.RAMMB, "CPU": cpu(s.CPU), "Env": s.environment(),
-		"Static": !s.isApp(), "Built": s.Template == domain.TemplateGitApp,
+		"Static": !s.isApp(), "Built": s.Template == domain.TemplateGitApp || s.Template == domain.TemplateZipApp,
 	}
 	if d := s.Database; d != nil {
+		engine, known := engines[d.Engine]
+		if !known {
+			return "", fmt.Errorf("unknown database engine %q", d.Engine)
+		}
+		login := domain.NewDatabaseLogin(d.Engine, d.Password)
 		data["Database"] = map[string]any{
-			"Host": domain.DatabaseHost, "Name": domain.DatabaseName, "User": domain.DatabaseUser, "Password": d.Password, "RootPassword": d.RootPassword,
-			"RAMMB": d.RAMMB, "CPU": cpu(d.CPU), "BufferMB": max(d.RAMMB/4, 64),
+			"Engine": d.Engine, "Image": engine.image, "DataDir": engine.dataDir,
+			"Host": login.Host, "Name": login.Name, "User": login.User, "Password": d.Password, "RootPassword": d.RootPassword,
+			"RAMMB": d.RAMMB, "CPU": cpu(d.CPU), "BufferMB": max(d.RAMMB/4, 64), "MaxMemoryMB": d.LimitMB,
 		}
 	}
 	return renderConfig("site-compose.yml.tmpl", data)

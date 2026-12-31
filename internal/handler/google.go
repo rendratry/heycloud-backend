@@ -17,7 +17,7 @@ const (
 )
 
 func (a *API) authProviders(w http.ResponseWriter, _ *http.Request) error {
-	return ok(w, http.StatusOK, map[string]bool{"google": a.Google != nil})
+	return ok(w, http.StatusOK, map[string]bool{"google": a.Google != nil, "password_reset": a.Passwords.Mail.Enabled()})
 }
 
 func (a *API) googleStart(w http.ResponseWriter, r *http.Request) error {

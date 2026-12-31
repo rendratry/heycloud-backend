@@ -1,6 +1,6 @@
 # Hey Cloud Backend
 
-REST API for [Hey Cloud](https://heycloud.id): accounts, orders, iPaymu payments, and automated deployment of landing pages, backends and MySQL databases across VPS nodes from any provider.
+REST API for [Hey Cloud](https://heycloud.id): accounts, orders, iPaymu payments, and automated deployment of landing pages, backends and databases across VPS nodes from any provider.
 
 Go, Chi, `sqlx` and MySQL 8. The frontend lives in [`rendratry/heycloud`](https://github.com/rendratry/heycloud).
 
@@ -41,13 +41,24 @@ By default nothing outside your machine is touched: nodes and payments are simul
 | Product | What the client gets | Runs as |
 | --- | --- | --- |
 | `landing_page` | A page from a template | nginx container |
-| `backend` | Their own app, from a public Docker image or a public Git repository with a `Dockerfile` | the client's container |
-| `database` | Private MySQL 8.4, an add-on to a backend | its own container on the backend's network |
+| `backend` | Their own app, from a checked ZIP, a public Docker image or a public Git repository with a `Dockerfile` | the client's container |
+| `database` | Private MySQL, MariaDB, PostgreSQL or Valkey server, an add-on to a backend | its own container on the backend's network |
 | `bundle` | One of each, for one price | the packages it names |
 
 Each product has any number of sizes, which are rows in `packages` and managed at `/admin/packages`. A bundle has no limits of its own: it names one package of each product and its parts get those limits.
 
-**Databases** have no public port, so only the client's own backend reaches them, through `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` and `DATABASE_URL`. Passwords and environment variables are encrypted at rest and never returned to admins. MySQL has no storage limit of its own, so the API measures every database each 5 minutes and makes a full one read-only (deleting still works) until there is room. Moving a backend to another node stops it, copies its database, and only then removes the old one.
+**Databases** have no public port, so only the client's own backend reaches them. The client picks the engine when ordering, at the same price, and cannot change it later:
+
+| `engine` | Image | Variables the backend gets |
+| --- | --- | --- |
+| `mysql` (default) | `mysql:8.4` | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DATABASE_URL` |
+| `mariadb` | `mariadb:11.8` | the same, also with a `mysql://` URL |
+| `postgresql` | `postgres:18` | the same, with a `postgresql://` URL |
+| `valkey` | `valkey/valkey:9`, the open source fork of Redis | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_URL` |
+
+Passwords and environment variables are encrypted at rest and never returned to admins. The SQL engines have no storage limit of their own, so the API measures every database each 5 minutes and makes a full one read-only (deleting still works) until there is room. Valkey keeps its data in RAM and refuses new data at half the RAM of the package. A database with an unpaid renewal is read-only too, whatever its engine, and is writable again right after the payment. Moving a backend to another node stops it, copies its database, and only then removes the old one.
+
+To add an engine, extend the `engine` column, `engines` in `render.go`, `NewDatabaseLogin`, `site-compose.yml.tmpl` and the `case` blocks in `node.sh`. MongoDB is left out on purpose: its licence (SSPL) makes a company that sells it as a service publish the source of its whole platform.
 
 **Backends keep no files.** Every deployment starts a fresh container, so data belongs in the database.
 
@@ -64,6 +75,25 @@ In development with empty iPaymu credentials, `POST /api/v1/dev/invoices/{id}/si
 
 **Unpaid orders** are closed 6 hours after the due date, which frees the hostname.
 
+## Renewals
+
+Every 5 minutes the API moves each service along. `internal/domain/renewal.go` holds the rules:
+
+| When | What happens |
+| --- | --- |
+| 7 days before a monthly term ends, 30 days before a yearly one | the renewal invoice is created and emailed |
+| 3 days and 1 day before | reminder |
+| at the end of the term | reminder, the service keeps running for 3 more days |
+| 3 days after | the service is suspended; its data stays |
+| 30 days after | the invoice expires; the client can ask for a new one from the service page |
+
+- **Price.** A renewal costs what the order cost before its voucher. Changing a package's price only affects new orders.
+- **Term.** Paying before the suspension continues the old term, so no days are lost or given away. Paying after it starts a term at that moment.
+- **Coming back.** Payment lifts the suspension by itself, but never one by an admin (`suspended_unpaid` tells them apart). An admin who confirms a bank transfer marks the invoice as paid.
+- **One invoice per order.** A bundle, or a backend ordered with its database, is renewed as a whole. A database added later has its own term and invoice. If only that one is unpaid, the backend keeps running and the database becomes read-only.
+- **Always a warning first.** Nothing is suspended unless a renewal invoice was due at least 3 days earlier, and an invoice is due no sooner than 3 days after it was created. This also covers services from before renewals existed.
+- **Cancelling** a renewal invoice does not make the service free: it is suspended when the grace period ends.
+
 ## Invoices and payment history
 
 Clients see their payments, newest first, through `GET /api/v1/invoices?status=paid&sort=paid_at` and download any invoice from `GET /api/v1/invoices/{id}/pdf`. `internal/invoicepdf` draws the PDF on request, so nothing is stored.
@@ -71,6 +101,60 @@ Clients see their payments, newest first, through `GET /api/v1/invoices?status=p
 Set your business details in `INVOICE_SELLER_NAME`, `_ADDRESS`, `_NPWP`, `_EMAIL` and `_PHONE`. Empty values are left out. They apply to every download, also of older invoices.
 
 The PDF is a commercial invoice, not a tax invoice (*faktur pajak*), and shows no PPN. A payment confirmed by an admin does not show the admin's note.
+
+## Emails
+
+Clients get an email when an order waits for payment, when a payment arrives, when staff answers a ticket, and to choose a new password. Any service that offers SMTP works.
+
+1. Add `heycloud.id` as a sending domain at the mail service, and create the DNS records it asks for (SPF, DKIM, DMARC) in Cloudflare. Without them emails land in spam.
+2. Put the service's values in the API's environment as `SMTP_HOST`, `SMTP_PORT` (587 or 465), `SMTP_USERNAME` and `SMTP_PASSWORD`, set `MAIL_FROM` to a sender on that domain, and restart the API.
+3. Check them. This sends one email and prints the mail server's answer:
+
+   ```sh
+   docker run --rm --env-file .env heycloud-api test-email you@example.com
+   ```
+
+Some server providers block outgoing SMTP ports. If the check times out, try port 465, or ask the provider to open the port.
+
+How it works:
+
+- **Outbox.** `Mail.Queue` (`internal/service/mail.go`) stores an email in the `emails` table, in the transaction of the change it reports, and a background task sends it within seconds. Content is encrypted, and removed once the email is sent or given up.
+- **Failures** are tried again after 1, 4, 9... minutes, at most an hour apart, for three days or until the email is pointless. `last_error` in the table has the reason, and the API logs it. An address that the server refuses is not tried again.
+- **Once per event.** An email with a `Key` that was used before is dropped. If the API stops in the middle of sending, that one email can arrive twice.
+- **Adding one.** Write a `mail.Message` in `internal/service/notices.go`. All emails share one layout, `internal/mail/message.html`.
+
+**Password reset.** The link works once, for an hour, and one account gets at most one every 5 minutes. A new password ends all open sessions. Admins and superadmins can use it too. Without SMTP the website hides it.
+
+## ZIP uploads
+
+A client sends a project as a ZIP to `POST /api/v1/uploads`, gets the list of problems or an upload ID, and uses the ID as the source of a backend. Nothing is stored, built or run before the checks pass (`internal/projectzip`).
+
+**What is checked**
+
+- Limits: 50 MB as a ZIP, 250 MB unpacked, 25 MB per file, 10,000 files. Sizes are counted while reading, so ZIP bombs stop early.
+- Paths that leave the project folder, links, device files, encrypted and duplicate entries are refused.
+- Programs (Windows, Linux, macOS, Android, Java) and archives inside the ZIP are refused, by content and by name.
+- Known patterns of crypto miners, web shells and reverse shells are refused.
+- [ClamAV](https://www.clamav.net) scans every file. When it does not answer, nothing is accepted.
+
+The approved files are repacked, and only that copy is deployed. Its SHA-256 is compared before every deployment. `node_modules`, `vendor` (next to a `composer.json`), `.git`, build caches and system files are left out, because the build creates what it needs.
+
+**What it cannot do.** No check can prove that a program is harmless. The rest depends on isolation: every build, from Git too, runs in a BuildKit of its own with memory, CPU, process and time limits, and every site has its own container and network, few Linux capabilities, and memory, CPU and process limits. Containers still share the kernel of the node, so keep nodes updated and put nothing else on them. Disk use and outgoing traffic of a container are not limited, and cloud metadata addresses are not blocked, so do not put secrets in a server's user data.
+
+**Tech stacks.** A `Dockerfile` in the main folder is used as it is. Without one, `detect.go` recognizes the project and `recipes.go` writes the Dockerfile:
+
+| Files | Runs as |
+| --- | --- |
+| React, Vue, Svelte, Angular, Astro, Gatsby, other projects with a `build` script | built once, served by nginx |
+| Next.js, Nuxt, SvelteKit (`adapter-node`), NestJS, Express and other Node.js servers | Node.js, with npm, pnpm, yarn or bun |
+| Laravel, Symfony, CodeIgniter, plain PHP | Apache with PHP 8.3, or 8.5 when Composer asks for a newer one. Migrations run at every start, and the MySQL, MariaDB or PostgreSQL add-on is connected by itself in Laravel, CodeIgniter 4 and Symfony |
+| Django, FastAPI, Flask, other Python with a `main.py` or `Procfile` | gunicorn or uvicorn. Django migrations run at every start |
+| Go, Java (Maven, Gradle), ASP.NET Core | compiled, then run without the build tools |
+| `index.html` | nginx |
+
+The client's environment variables are available while building, so `VITE_*` and `NEXT_PUBLIC_*` work. Anything else, such as Ruby or Rust, needs a Dockerfile.
+
+**Settings.** `CLAMAV_ADDR` is required outside development; without it uploads are switched off. ClamAV needs about 2 GB of memory and no public port. `UPLOAD_DIR` keeps the approved projects, which later deployments and migrations need, so include it in backups. Uploads that no service uses are deleted after a day. A reverse proxy in front of the API must allow request bodies of 50 MB.
 
 ## Google sign-in
 
@@ -116,7 +200,7 @@ Superadmins manage discount codes at `/admin/vouchers`. A voucher takes off a pe
 - Revenue is what clients paid after vouchers, on the day the payment arrived. Days and months are WIB.
 - The current period ends now, so the previous one stops at the same time of its last day or month.
 - An invoice has no lines, so revenue is split by what the order contained. A backend ordered with a database is a kind of its own.
-- `monthly_value_idr` is the list price of everything that runs. It is not income: there are no renewals yet.
+- `monthly_value_idr` is the list price of everything that runs. It is not income: a client may not renew. Renewals count as revenue of the product they renew, but not as placed orders.
 
 ## Support tickets
 
@@ -141,6 +225,35 @@ A template is one HTML page in Go [`html/template`](https://pkg.go.dev/html/temp
 ```
 
 Every field may be empty, so wrap optional parts in `{{if .address}}...{{end}}`. Client values are escaped. The template's own HTML and scripts are not, so only add HTML you trust. Edits reach existing sites the next time each one is deployed.
+
+## Database backups
+
+Every night from 02:00 WIB each running client database is dumped, encrypted and stored outside the nodes. Applications keep running meanwhile. Clients restore one on their service page, staff at `/admin/backups`.
+
+Set it up once:
+
+1. Create a **private** bucket at any provider with an S3-compatible API, such as Cloudflare R2, Backblaze B2, Wasabi, AWS S3 or IDCloudHost. Use another provider than the one of your nodes.
+2. Create an access key that may read, write, list and delete in that bucket only.
+3. Set `BACKUP_S3_ENDPOINT` (such as `https://<account>.r2.cloudflarestorage.com`, without the bucket), `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` and, if your provider names one, `BACKUP_S3_REGION` in the API's environment. Restart the API.
+4. Press **Tes penyimpanan** at `/admin/backups`. It writes, reads and deletes a small file.
+
+How it works:
+
+- **Keys stay on the API server.** Dumps stream from the node through the API to the storage, encrypted with a key made from `ENCRYPTION_MASTER_KEY`. Nodes never see storage credentials, and the provider cannot read the data.
+- **Retention.** Backups are deleted after `BACKUP_RETENTION_DAYS` (14). The newest regular one of every database always stays. A suspended database is stopped, so it keeps its last backup and gets no new ones.
+- **Failures** are repeated every half hour, up to six attempts a night. `/admin/backups` lists databases without a backup from the last 26 hours first.
+- **A restore** first reads the whole backup to check it, then saves the current data as a backup of its own, and only then replaces it. If one of the first two steps fails, nothing changes. An interrupted import is repeated.
+- **A lost server.** Restore onto another node at `/admin/backups` and tick the option that skips saving the current data. The backend is installed there with the data of the backup.
+
+Only client databases are covered. Page content and accounts live in the API's own MySQL, which you must back up yourself, together with `ENCRYPTION_MASTER_KEY`, for example with a nightly cron job that copies to the same storage:
+
+```sh
+mysqldump --single-transaction --routines --triggers heycloud | gzip > heycloud-$(date +%F).sql.gz
+```
+
+If everything but the bucket and the master key is lost, `server backup-key` prints the passphrase with which [`age`](https://github.com/FiloSottile/age) opens any backup: `age -d <file> | gunzip`. The folder names carry the deployment ID and subdomain.
+
+`node.sh` holds what is specific to a database engine in `db_dump` and `db_load`. A dump must be gzipped; nothing else looks inside it.
 
 ## Real nodes
 
@@ -170,6 +283,21 @@ Each node measures itself, and the superadmin console at `/admin/monitoring` dra
 They listen on `127.0.0.1` only (ports 19090, 19100, 19101 and 19180). The API queries Prometheus through its SSH connection, so no port has to be opened. It reads the latest state of every node each 30 seconds and keeps that in memory; history is read when a chart is opened. On an almost empty node they used about 80 MB of memory together. Prometheus is limited to 512 MB, cAdvisor to 256 MB and node-exporter to 64 MB.
 
 Visits to `http://` addresses are counted once, after the redirect. A site that moves to another node starts with an empty history there.
+
+## Outage alerts
+
+Every minute the API checks each server and each live website from outside, and emails staff when one stops answering and again when it is back. `/admin/monitoring` lists current and past outages, and has a button that sends a test email.
+
+- **Server:** down when neither its SSH port nor port 443 accepts a connection. Its websites are then not reported one by one.
+- **Website or app:** down when `https://` on the node fails, has no valid certificate, or answers with a 5xx status. Every other answer counts as up, also 404.
+- **Three checks in a row** must agree, so an alert comes 2 to 3 minutes after the start, and a restart alerts nobody. Everything that one round finds goes into one email.
+- **Not checked:** servers in maintenance or offline with their websites, and services that are suspended, being deployed, or without a certificate yet. Set a server to maintenance before planned work.
+- When a server fails while the API has no internet access itself (1.1.1.1 and 8.8.8.8 do not answer either), the round is skipped.
+- Checks are `HEAD` requests, which the traffic figures leave out. An application that answers `HEAD` with an error is asked again with `GET`.
+
+`ALERT_EMAILS` names the recipients. While it is empty, every superadmin gets the emails. Without a mail service the outages are only listed in the console. With `ORCHESTRATOR_MODE=mock` everything counts as up.
+
+The API cannot report its own outage. Let an external uptime service watch `/healthz` as well.
 
 ## Automatic DNS
 
@@ -206,43 +334,51 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
 ## Going to production
 
 1. Have a MySQL 8 database and an empty server for the API. Do not run client sites on the same server: their Caddy needs ports 80 and 443.
-2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `DB_DSN`, the two secrets, the first superadmin and the iPaymu credentials. `deploy/docker-compose.yml` is for local use.
+2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `DB_DSN`, the two secrets, the first superadmin, the iPaymu credentials, the mail service, the backup storage, `UPLOAD_DIR=/data/uploads` and `CLAMAV_ADDR=clamav:3310`. `deploy/docker-compose.yml` is for local use.
 3. Build and start the API. It migrates and seeds the database by itself:
 
    ```sh
    docker build -f deploy/Dockerfile -t heycloud-api .
-   docker run -d --name heycloud-api --restart unless-stopped --env-file .env -p 127.0.0.1:8080:8080 heycloud-api
+   docker network create heycloud
+   docker run -d --name clamav --restart unless-stopped --network heycloud -v clamav-data:/var/lib/clamav clamav/clamav:stable
+   docker run -d --name heycloud-api --restart unless-stopped --network heycloud --env-file .env \
+     -v heycloud-uploads:/data/uploads -p 127.0.0.1:8080:8080 heycloud-api
    curl http://127.0.0.1:8080/healthz
    ```
+
+   The `heycloud-uploads` volume holds the projects that clients sent as a ZIP. Without it they are lost when the container is replaced. A `DB_DSN` on `127.0.0.1` would mean the container itself, so use an address that it can reach. ClamAV needs a few minutes for its first start.
 
    Docker reads `--env-file` literally, so write values without quotes there, also those with spaces.
 4. Put a reverse proxy with HTTPS in front as `api.heycloud.id`. With Caddy: `api.heycloud.id { reverse_proxy 127.0.0.1:8080 }`.
 5. Deploy the website (see its README) with `NEXT_PUBLIC_API_URL=https://api.heycloud.id`.
 6. Sign in at `/admin`, set the real prices at `/admin/packages`, and add the first nodes with the tags `umkm-shared` and `high-cpu`.
 
-To update, back up the database, build again and replace the container. Deploy the API and the website together. `golang-migrate` skips a migration whose number is lower than one already applied, so a new migration always takes the next free number (000006 is unused on purpose).
+To update, back up the database and the uploads volume, build again and replace the container. Deploy the API and the website together. `golang-migrate` skips a migration whose number is lower than one already applied, so a new migration always takes the next free number (000006 is unused on purpose).
 
 Keep in mind:
 
 - Use `APP_ENV=production`. It refuses mock payments and the mock orchestrator, and marks the session cookie `Secure`.
 - Set `TRUST_PROXY_HEADERS=true` behind your own reverse proxy, otherwise rate limits treat all visitors as one.
-- Back up `ENCRYPTION_MASTER_KEY`. Without it every node credential must be entered again.
+- Back up `ENCRYPTION_MASTER_KEY` away from this server. Without it every node credential must be entered again, and no database backup can be opened.
 - Run one API process per database. Startup recovery assumes no other process is deploying.
 - Never give the session cookie a `Domain`. Client sites live on `*.heycloud.id` and would receive it.
 
 ### Known limits
 
 - **Domain sales are simulated.** `MockRegistrar` returns made-up availability.
-- **Tickets send no email or WhatsApp.** Both sides see new messages in the console only, and messages are text without attachments.
-- **No renewals.** `expires_at` is stored, but nothing bills or suspends a site when it passes.
+- **Renewals have no recurring charge.** iPaymu payments are one-off, so clients pay each renewal by hand.
+- **Suspended services are never deleted.** They keep their data and their place on the node until someone removes them.
+- **New tickets do not notify staff.** Clients get answers by email, staff sees new messages in the console only. Messages are text without attachments.
 - **Storage is only enforced for databases.** Between two checks a database can pass its limit.
-- **Builds have no memory or CPU limit.** Git builds run on the node that serves clients.
-- **Public sources only.** Private repositories and images are not supported.
+- **Builds run on the node that serves clients**, with at most half of its CPU and memory each.
+- **The disk space of a container is not limited.**
+- **Git and Docker sources must be public.** Private code can be uploaded as a ZIP.
 - **Sizes cannot be changed** after ordering, and databases are not sold without a backend.
 - **No image uploads.** Photos in page templates are links to images hosted elsewhere.
-- **No backups** are taken, of databases either.
-- **No activity log** of what each admin changed, and admins cannot change their own password.
-- **No alerts.** Monitoring shows problems in the console but sends no messages.
+- **Backups cover client databases only**, not the API's own MySQL (see *Database backups*).
+- **No activity log** of what each admin changed.
+- **No alerts about load.** A full disk or busy server is shown in the console, but only outages send emails.
+- **Outage checks skip DNS.** They ask the node directly, so a wrong DNS record goes unnoticed.
 - **Disk use per site is not measured**, only per server.
 
 ## Tests
@@ -256,7 +392,13 @@ The full-flow tests need MySQL and are skipped without `TEST_DB_DSN`. They creat
 ```sh
 docker run -d --name hc-test-mysql -e MYSQL_ROOT_PASSWORD=test -p 127.0.0.1:3307:3306 mysql:8.4
 TEST_DB_DSN='root:test@tcp(127.0.0.1:3307)/' go test ./...
+
+# Also test against a real ClamAV:
+docker run -d --name hc-test-clamav -p 127.0.0.1:3310:3310 clamav/clamav:stable
+TEST_CLAMAV_ADDR=127.0.0.1:3310 go test ./internal/projectzip
 ```
+
+With Docker, `TEST_DOCKER=1 go test ./internal/orchestrator` also runs every database engine for real: login, dump and restore, storage limit and restart.
 
 ## Layout
 
@@ -266,11 +408,15 @@ internal/app            wiring, full-flow tests
 internal/config         environment
 internal/domain         entities, errors
 internal/repository     MySQL queries
-internal/service        auth, orders, billing, routing, node setup, monitoring, deployment workers
+internal/service        auth, orders, billing, routing, node setup, monitoring, outage alerts, deployment workers
 internal/handler        HTTP handlers and middleware
 internal/sitepage       page templates: checks, rendering, built-ins
+internal/projectzip     checks of uploaded ZIPs, tech stack detection, Dockerfiles
 internal/orchestrator   SSHExecutor, MockExecutor
+internal/backup         encrypted database backups, S3 storage
 internal/invoicepdf     PDF invoices
+internal/mail           email layout, SMTP
+internal/format         amounts and dates in Indonesian
 internal/payment        iPaymu v2, mock gateway
 internal/dns            Cloudflare records of client subdomains
 internal/registrar      registrar interface, mock

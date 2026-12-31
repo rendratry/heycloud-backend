@@ -4,6 +4,7 @@ package orchestrator
 import (
 	"context"
 	"crypto/tls"
+	"io"
 	"net"
 	"time"
 )
@@ -41,16 +42,22 @@ type Site struct {
 	Database *Database
 	// MoveDatabaseFrom is the node that still holds the data.
 	MoveDatabaseFrom *Target
+	// RestoreDatabase opens the backup that the database starts with.
+	RestoreDatabase func(ctx context.Context) (io.ReadCloser, error)
+	// Project is the checked .tar.gz of a TemplateZipApp, only for Provision.
+	Project io.Reader
 }
 
 type EnvVar struct{ Key, Value string }
 
-// Database is a private MySQL server next to the site.
+// Database is a private database server next to the site.
 type Database struct {
+	Engine       string
 	Password     string
 	RootPassword string
 	RAMMB        int
 	CPU          float64
+	LimitMB      int
 }
 
 type DatabaseLimit struct {
@@ -99,6 +106,11 @@ type NodeExecutor interface {
 	// CheckDatabases measures databases on one node and makes those over their
 	// limit read-only. Databases that cannot be measured are left out.
 	CheckDatabases(ctx context.Context, t Target, limits []DatabaseLimit) ([]DatabaseUsage, error)
+	// ExportDatabase writes a gzipped dump while the application keeps running.
+	ExportDatabase(ctx context.Context, t Target, deploymentID int64, w io.Writer) error
+	// ImportDatabase stops the application and replaces its data with a dump
+	// from ExportDatabase. Restart brings the application back.
+	ImportDatabase(ctx context.Context, t Target, deploymentID int64, r io.Reader) error
 	// CheckSSL reports whether the node serves a trusted certificate for host.
 	CheckSSL(ctx context.Context, ip, host string) error
 }

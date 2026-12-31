@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 )
 
 type Role string
@@ -177,6 +178,8 @@ const (
 	TemplateDockerApp  = "docker_app"
 	// TemplateGitApp is built on the node from the repository's Dockerfile.
 	TemplateGitApp = "git_app"
+	// TemplateZipApp is built on the node from an AppUpload.
+	TemplateZipApp = "zip_app"
 
 	SSLPending = "pending"
 	SSLActive  = "active"
@@ -201,14 +204,17 @@ type Deployment struct {
 	TemplateID    *int64           `db:"template_id"` // set for TemplatePage
 	Content       Content          `db:"content"`
 	RepoOrImage   string           `db:"repo_or_image"`
+	UploadID      *int64           `db:"upload_id"` // set for TemplateZipApp
 	ContainerPort int              `db:"container_port"`
 	EncryptedEnv  *string          `db:"encrypted_env"`
 	Status        DeploymentStatus `db:"status"`
-	SSLStatus     string           `db:"ssl_status"`
-	DeployedAt    *int64           `db:"deployed_at"`
-	ExpiresAt     *int64           `db:"expires_at"`
-	CreatedAt     int64            `db:"created_at"`
-	UpdatedAt     int64            `db:"updated_at"`
+	// SuspendedUnpaid tells a missed renewal from a suspension by an admin.
+	SuspendedUnpaid bool   `db:"suspended_unpaid"`
+	SSLStatus       string `db:"ssl_status"`
+	DeployedAt      *int64 `db:"deployed_at"`
+	ExpiresAt       *int64 `db:"expires_at"`
+	CreatedAt       int64  `db:"created_at"`
+	UpdatedAt       int64  `db:"updated_at"`
 }
 
 // Where the DNS of a custom domain leads. Only a connected one is served.
@@ -220,8 +226,24 @@ const (
 )
 
 // IsApp tells a client's own application from a website.
-func (d Deployment) IsApp() bool {
-	return d.TemplateType == TemplateDockerApp || d.TemplateType == TemplateGitApp
+func (d Deployment) IsApp() bool { return IsAppType(d.TemplateType) }
+
+func IsAppType(templateType string) bool {
+	return templateType == TemplateDockerApp || templateType == TemplateGitApp || templateType == TemplateZipApp
+}
+
+// AppUpload is a project that a client sent as a ZIP and that passed the checks.
+type AppUpload struct {
+	ID            int64      `db:"id" json:"id"`
+	UserID        int64      `db:"user_id" json:"-"`
+	FileName      string     `db:"file_name" json:"file_name"`
+	StorageName   string     `db:"storage_name" json:"-"`
+	SHA256        string     `db:"sha256" json:"-"`
+	Kind          string     `db:"kind" json:"kind"`
+	FileCount     int        `db:"file_count" json:"file_count"`
+	UnpackedBytes int64      `db:"unpacked_bytes" json:"unpacked_bytes"`
+	Skipped       StringList `db:"skipped" json:"skipped"`
+	CreatedAt     int64      `db:"created_at" json:"created_at"`
 }
 
 type EnvVar struct {
@@ -236,14 +258,53 @@ const (
 	DatabaseActive    = "active"
 	DatabaseCancelled = "cancelled"
 
-	// Every database has a server of its own, so the names can be the same.
-	DatabaseHost = "db"
-	DatabasePort = 3306
-	DatabaseName = "app"
-	DatabaseUser = "app"
+	EngineMySQL      = "mysql"
+	EngineMariaDB    = "mariadb"
+	EnginePostgreSQL = "postgresql"
+	// EngineValkey is the open source fork of Redis.
+	EngineValkey = "valkey"
 )
 
-// ClientDatabase is a private MySQL server next to one backend.
+// DatabaseLogin is how a backend reaches its database. Every database has a
+// server of its own, so only the password differs between clients.
+type DatabaseLogin struct {
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Name     string `json:"name"`
+	User     string `json:"user"`
+	Password string `json:"password"`
+	URL      string `json:"url"`
+	// Env is what the application gets.
+	Env []EnvVar `json:"env"`
+}
+
+func NewDatabaseLogin(engine, password string) DatabaseLogin {
+	l := DatabaseLogin{Host: "db", Port: 3306, Name: "app", User: "app", Password: password}
+	// MariaDB speaks the MySQL protocol, and few libraries know mariadb://.
+	scheme, prefix, urlKey := "mysql", "DB", "DATABASE_URL"
+	switch engine {
+	case EnginePostgreSQL:
+		l.Port, scheme = 5432, "postgresql"
+	case EngineValkey:
+		// The names Redis libraries look for. DATABASE_URL would make a
+		// framework treat it as its SQL database.
+		l.Port, l.Name, l.User, scheme, prefix, urlKey = 6379, "0", "default", "redis", "REDIS", "REDIS_URL"
+	}
+	port := strconv.Itoa(l.Port)
+	l.URL = fmt.Sprintf("%s://%s:%s@%s:%s/%s", scheme, l.User, password, l.Host, port, l.Name)
+	l.Env = []EnvVar{{prefix + "_HOST", l.Host}, {prefix + "_PORT", port}}
+	if engine != EngineValkey {
+		l.Env = append(l.Env, EnvVar{"DB_NAME", l.Name}, EnvVar{"DB_USER", l.User})
+	}
+	l.Env = append(l.Env, EnvVar{prefix + "_PASSWORD", password}, EnvVar{urlKey, l.URL})
+	return l
+}
+
+// ValkeyMaxMemoryMB is what fits in a Valkey database. It keeps all data in
+// RAM, and needs the other half to rewrite its file.
+func ValkeyMaxMemoryMB(ramMB int) int { return ramMB / 2 }
+
+// ClientDatabase is a private database server next to one backend.
 type ClientDatabase struct {
 	ID           int64 `db:"id"`
 	DeploymentID int64 `db:"deployment_id"`
@@ -252,6 +313,7 @@ type ClientDatabase struct {
 	// NodeID is where the data lives. It differs from the backend's node while
 	// a migration is unfinished.
 	NodeID                *int64 `db:"vps_node_id"`
+	Engine                string `db:"engine"`
 	Status                string `db:"status"`
 	EncryptedPassword     string `db:"encrypted_password"`
 	EncryptedRootPassword string `db:"encrypted_root_password"`
@@ -262,6 +324,8 @@ type ClientDatabase struct {
 	CreatedAt             int64  `db:"created_at"`
 	UpdatedAt             int64  `db:"updated_at"`
 	LiveDeploymentID      *int64 `db:"live_deployment_id"`
+	// Restore is set from the request until the backup is in the database.
+	Restore *Restore `db:"restore_request"`
 }
 
 const (
@@ -275,24 +339,32 @@ const (
 )
 
 type Invoice struct {
-	ID               int64   `db:"id" json:"id"`
-	InvoiceNumber    string  `db:"invoice_number" json:"invoice_number"`
-	UserID           int64   `db:"user_id" json:"user_id"`
-	DeploymentID     int64   `db:"deployment_id" json:"deployment_id"`
-	Description      string  `db:"description" json:"description"`
-	SubtotalIDR      int64   `db:"subtotal_idr" json:"subtotal_idr"`
-	DiscountIDR      int64   `db:"discount_idr" json:"discount_idr"`
-	AmountIDR        int64   `db:"amount_idr" json:"amount_idr"` // to pay, after the discount
-	VoucherID        *int64  `db:"voucher_id" json:"voucher_id"`
-	VoucherCode      *string `db:"voucher_code" json:"voucher_code"`
-	BillingCycle     string  `db:"billing_cycle" json:"billing_cycle"`
+	ID            int64  `db:"id" json:"id"`
+	InvoiceNumber string `db:"invoice_number" json:"invoice_number"`
+	UserID        int64  `db:"user_id" json:"user_id"`
+	DeploymentID  int64  `db:"deployment_id" json:"deployment_id"`
+	// RenewalOf is the order whose services get another term. Nil on orders.
+	RenewalOf    *int64  `db:"renewal_of" json:"renewal_of"`
+	Description  string  `db:"description" json:"description"`
+	SubtotalIDR  int64   `db:"subtotal_idr" json:"subtotal_idr"`
+	DiscountIDR  int64   `db:"discount_idr" json:"discount_idr"`
+	AmountIDR    int64   `db:"amount_idr" json:"amount_idr"` // to pay, after the discount
+	VoucherID    *int64  `db:"voucher_id" json:"voucher_id"`
+	VoucherCode  *string `db:"voucher_code" json:"voucher_code"`
+	BillingCycle string  `db:"billing_cycle" json:"billing_cycle"`
+	// The term this invoice pays for. Nil on orders that are not paid.
+	PeriodStart      *int64  `db:"period_start" json:"period_start"`
+	PeriodEnd        *int64  `db:"period_end" json:"period_end"`
 	Status           string  `db:"status" json:"status"`
 	PaymentProvider  string  `db:"payment_provider" json:"payment_provider"`
 	PaymentReference *string `db:"payment_reference" json:"payment_reference"`
 	PaymentURL       *string `db:"payment_url" json:"payment_url"`
-	PaidAt           *int64  `db:"paid_at" json:"paid_at"`
-	DueAt            int64   `db:"due_at" json:"due_at"`
-	CreatedAt        int64   `db:"created_at" json:"created_at"`
+	// PaymentExpiresAt is when PaymentURL stops working, nil for at DueAt.
+	PaymentExpiresAt *int64        `db:"payment_expires_at" json:"-"`
+	Notice           RenewalNotice `db:"renewal_notice" json:"-"`
+	PaidAt           *int64        `db:"paid_at" json:"paid_at"`
+	DueAt            int64         `db:"due_at" json:"due_at"`
+	CreatedAt        int64         `db:"created_at" json:"created_at"`
 }
 
 const (
@@ -302,6 +374,8 @@ const (
 	ActionUnsuspend   = "unsuspend"
 	ActionMigrate     = "migrate"
 	ActionHealthCheck = "health_check"
+	ActionBackup      = "backup"
+	ActionRestore     = "restore"
 
 	LevelInfo  = "info"
 	LevelWarn  = "warn"

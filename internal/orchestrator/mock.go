@@ -1,8 +1,10 @@
 package orchestrator
 
 import (
+	"compress/gzip"
 	"context"
 	"fmt"
+	"io"
 	"time"
 )
 
@@ -52,14 +54,17 @@ func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFu
 			mockStep{fmt.Sprintf("[mock] database copied from %s", s.MoveDatabaseFrom.IP), false})
 	}
 	if s.Database != nil {
-		steps = append(steps, mockStep{fmt.Sprintf("[mock] container hc-db-%d started, %d MB RAM", s.DeploymentID, s.Database.RAMMB), false})
+		steps = append(steps, mockStep{fmt.Sprintf("[mock] container hc-db-%d started, %s, %d MB RAM", s.DeploymentID, s.Database.Engine, s.Database.RAMMB), false})
+	}
+	if s.RestoreDatabase != nil {
+		steps = append(steps, mockStep{"Memulihkan database dari cadangan", true})
 	}
 	running := "Menjalankan website"
 	if s.isApp() {
 		running = "Menjalankan aplikasi"
 	}
-	if source, repo := s.source(); source == "build" {
-		steps = append(steps, mockStep{"Membangun aplikasi dari repositori Git", true}, mockStep{"[mock] built " + repo, false})
+	if source, _ := s.source(); source == "build" {
+		steps = append(steps, mockStep{s.building(), true}, mockStep{"[mock] built " + s.RepoOrImage, false})
 	} else {
 		steps = append(steps, mockStep{fmt.Sprintf("[mock] docker pull %s: image is up to date", s.image()), false})
 	}
@@ -73,9 +78,20 @@ func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFu
 func (m MockExecutor) CheckDatabases(_ context.Context, _ Target, limits []DatabaseLimit) ([]DatabaseUsage, error) {
 	out := []DatabaseUsage{}
 	for _, l := range limits {
-		out = append(out, DatabaseUsage{DeploymentID: l.DeploymentID, UsedMB: min(12, l.LimitMB)})
+		out = append(out, DatabaseUsage{DeploymentID: l.DeploymentID, UsedMB: 12, OverLimit: 12 > l.LimitMB})
 	}
 	return out, nil
+}
+
+func (m MockExecutor) ExportDatabase(_ context.Context, _ Target, deploymentID int64, w io.Writer) error {
+	z := gzip.NewWriter(w)
+	fmt.Fprintf(z, "-- simulated dump of hc-db-%d\n", deploymentID) //nolint:errcheck // Close reports it
+	return z.Close()
+}
+
+func (m MockExecutor) ImportDatabase(_ context.Context, _ Target, _ int64, r io.Reader) error {
+	_, err := io.Copy(io.Discard, r)
+	return err
 }
 
 func (m MockExecutor) Restart(ctx context.Context, _ Target, s Site, log LogFunc) error {

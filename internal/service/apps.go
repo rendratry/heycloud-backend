@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -19,13 +20,24 @@ import (
 
 // AppSource says where a client's own application comes from.
 type AppSource struct {
-	SourceType    string `json:"source_type" validate:"required,oneof=docker_app git_app"`
-	RepoOrImage   string `json:"repo_or_image" validate:"required,max=300"`
+	SourceType string `json:"source_type" validate:"required,oneof=docker_app git_app zip_app"`
+	// RepoOrImage is the name of the ZIP for zip_app, and ignored as input.
+	RepoOrImage   string `json:"repo_or_image" validate:"required_unless=SourceType zip_app,max=300"`
+	UploadID      int64  `json:"upload_id,omitempty" validate:"required_if=SourceType zip_app"`
 	ContainerPort int    `json:"container_port" validate:"required,gte=1,lte=65535"`
 }
 
-func (in AppSource) apply(d *domain.Deployment) error {
+// setSource checks the source and puts it on the client's deployment.
+func (s *Deployments) setSource(ctx context.Context, d *domain.Deployment, in AppSource) error {
 	source := strings.TrimSpace(in.RepoOrImage)
+	d.UploadID = nil
+	if in.SourceType == domain.TemplateZipApp {
+		upload, err := s.Uploads.Own(ctx, d.UserID, in.UploadID)
+		if err != nil {
+			return err
+		}
+		d.UploadID, source = &upload.ID, upload.FileName
+	}
 	if in.SourceType == domain.TemplateDockerApp && !imagePattern.MatchString(source) {
 		return domain.E(domain.KindInvalid, "invalid_image", "repo_or_image must be a public Docker image such as nginx:alpine")
 	}
@@ -79,7 +91,7 @@ func (s *Deployments) SaveApp(ctx context.Context, d domain.Deployment, in AppIn
 	if d.Status != domain.StatusPendingPayment && d.Status != domain.StatusActive && d.Status != domain.StatusFailed {
 		return domain.E(domain.KindConflict, "invalid_state", "the settings of a %s deployment cannot be changed", d.Status)
 	}
-	if err := in.apply(&d); err != nil {
+	if err := s.setSource(ctx, &d, in.AppSource); err != nil {
 		return err
 	}
 	if err := checkEnv(in.Env); err != nil {
@@ -116,8 +128,11 @@ func (s *Deployments) Redeploy(ctx context.Context, d domain.Deployment) error {
 
 // --- Databases -------------------------------------------------------------
 
-func (s *Deployments) newDatabase(packageID int64) (*domain.ClientDatabase, error) {
-	db := &domain.ClientDatabase{PackageID: packageID, Status: domain.DatabasePendingPayment}
+func (s *Deployments) newDatabase(packageID int64, engine string) (*domain.ClientDatabase, error) {
+	if engine == "" {
+		engine = domain.EngineMySQL
+	}
+	db := &domain.ClientDatabase{PackageID: packageID, Engine: engine, Status: domain.DatabasePendingPayment}
 	for _, secret := range []*string{&db.EncryptedPassword, &db.EncryptedRootPassword} {
 		// 26 letters and digits, so it is safe in URLs and config files.
 		token, err := s.Nodes.Cipher.Encrypt(rand.Text())
@@ -143,7 +158,7 @@ func (s *Deployments) attachDatabase(ctx context.Context, d domain.Deployment, s
 	if err != nil {
 		return nil, err
 	}
-	config := &orchestrator.Database{RAMMB: db.Features.RAMMB, CPU: db.Features.CPU}
+	config := &orchestrator.Database{Engine: db.Engine, LimitMB: db.LimitMB(), RAMMB: db.Features.RAMMB, CPU: db.Features.CPU}
 	if config.Password, err = s.DatabasePassword(db.ClientDatabase); err != nil {
 		return nil, err
 	}
@@ -161,16 +176,39 @@ func (s *Deployments) attachDatabase(ctx context.Context, d domain.Deployment, s
 	return &db, nil
 }
 
-// CheckDatabases measures every running database. MySQL has no storage limit
-// of its own, so a full database becomes read-only until space is freed.
+// readOnlyLimit is below the size of any database, also an empty one.
+const readOnlyLimit = -1
+
+type databaseCheck struct {
+	repository.DatabaseRow
+	unpaid bool
+}
+
+// recheckDatabases makes a paid database writable without waiting for the next
+// interval.
+func (s *Deployments) recheckDatabases() {
+	select {
+	case s.databasesDue <- struct{}{}:
+	default: // One is already waiting.
+	}
+}
+
+// CheckDatabases measures every running database. SQL servers have
+// no storage limit of their own, so a full one becomes read-only until space is freed. One
+// whose renewal was missed becomes read-only too: the backend it belongs to may
+// be paid for much longer.
 func (s *Deployments) CheckDatabases(ctx context.Context) error {
 	rows, err := s.Store.RunningDatabases(ctx)
 	if err != nil {
 		return err
 	}
-	byNode := map[int64][]repository.DatabaseRow{}
+	unpaid, err := s.Store.UnpaidDatabases(ctx)
+	if err != nil {
+		return err
+	}
+	byNode := map[int64][]databaseCheck{}
 	for _, r := range rows {
-		byNode[*r.NodeID] = append(byNode[*r.NodeID], r)
+		byNode[*r.NodeID] = append(byNode[*r.NodeID], databaseCheck{r, slices.Contains(unpaid, r.ID)})
 	}
 	for nodeID, list := range byNode {
 		if err := s.checkNodeDatabases(ctx, nodeID, list); err != nil && ctx.Err() == nil {
@@ -180,18 +218,21 @@ func (s *Deployments) CheckDatabases(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (s *Deployments) checkNodeDatabases(ctx context.Context, nodeID int64, list []repository.DatabaseRow) error {
+func (s *Deployments) checkNodeDatabases(ctx context.Context, nodeID int64, list []databaseCheck) error {
 	ctx, cancel := context.WithTimeout(ctx, actionTimeout)
 	defer cancel()
 	_, target, err := s.target(ctx, nodeID)
 	if err != nil {
 		return err
 	}
-	byDeployment := map[int64]repository.DatabaseRow{}
+	byDeployment := map[int64]databaseCheck{}
 	limits := make([]orchestrator.DatabaseLimit, len(list))
 	for i, r := range list {
 		byDeployment[r.DeploymentID] = r
 		limits[i] = orchestrator.DatabaseLimit{DeploymentID: r.DeploymentID, LimitMB: r.LimitMB()}
+		if r.unpaid {
+			limits[i].LimitMB = readOnlyLimit
+		}
 	}
 	usage, err := s.Executor.CheckDatabases(ctx, target, limits)
 	if err != nil {
@@ -207,9 +248,12 @@ func (s *Deployments) checkNodeDatabases(ctx context.Context, nodeID int64, list
 		}
 		if u.OverLimit != db.IsOverLimit {
 			log := s.logger(ctx, u.DeploymentID, &nodeID, domain.ActionHealthCheck)
-			if u.OverLimit {
+			switch {
+			case u.OverLimit && db.unpaid:
+				log(domain.LevelWarn, "Database hanya bisa dibaca karena perpanjangannya belum dibayar. Data tetap tersimpan.", true)
+			case u.OverLimit:
 				log(domain.LevelWarn, "Database penuh. Data tetap bisa dibaca dan dihapus, tetapi tidak bisa ditambah.", true)
-			} else {
+			default:
 				log(domain.LevelInfo, "Database bisa diisi lagi", true)
 			}
 		}

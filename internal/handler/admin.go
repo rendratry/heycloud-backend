@@ -211,6 +211,18 @@ func (a *API) writeAdminDeployment(w http.ResponseWriter, r *http.Request, statu
 	return ok(w, status, views[0])
 }
 
+func (a *API) anyDeployment(r *http.Request) (repository.DeploymentRow, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return repository.DeploymentRow{}, err
+	}
+	d, err := a.Store.DeploymentRowByID(r.Context(), id)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = domain.NotFound("deployment")
+	}
+	return d, err
+}
+
 func (a *API) adminGetDeployment(w http.ResponseWriter, r *http.Request) error {
 	return a.writeAdminDeployment(w, r, http.StatusOK)
 }
@@ -310,7 +322,7 @@ func (a *API) checkProduct(ctx context.Context, id int64, in packageInput) error
 		f := in.Features
 		minRAM := 64
 		if in.Product == domain.ProductDatabase {
-			// MySQL 8.4 does not start reliably with less.
+			// Every size offers every engine, and MySQL 8.4 does not start reliably with less.
 			minRAM = 512
 			if f.StorageGB < 1 {
 				return domain.E(domain.KindInvalid, "storage_required", "a database needs at least 1 GB of storage")
