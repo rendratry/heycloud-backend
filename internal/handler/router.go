@@ -30,6 +30,7 @@ type API struct {
 	Nodes       *service.Nodes
 	Deployments *service.Deployments
 	Uploads     *service.Uploads
+	Photos      *service.Photos
 	Billing     *service.Billing
 	Templates   *service.Templates
 	Vouchers    *service.Vouchers
@@ -87,6 +88,8 @@ func (a *API) Routes() (http.Handler, error) {
 		get(r, "/packages", a.listPackages)
 		get(r, "/backup-policy", a.backupPolicy)
 		get(r, "/avatars/{key}", a.getAvatar)
+		get(r, "/photos/{name}", a.getPhoto)
+		get(r, "/addons", a.listAddons)
 		get(r, "/templates", a.listTemplates)
 		get(r, "/templates/{id}/preview", a.previewTemplate)
 		r.Group(func(r chi.Router) {
@@ -180,6 +183,8 @@ func (a *API) Routes() (http.Handler, error) {
 			r.With(limit(60, time.Minute)).Method(http.MethodGet, "/deployments/{id}/usage", endpoint(a.deploymentUsage))
 			get(r, "/deployments/{id}/content", a.getContent)
 			r.Method(http.MethodPut, "/deployments/{id}/content", endpoint(a.updateContent))
+			r.With(limit(60, time.Minute)).Method(http.MethodPost, "/deployments/{id}/photos", endpoint(a.savePhoto))
+			get(r, "/deployments/{id}/storage", a.getStorage)
 			get(r, "/deployments/{id}/app", a.getApp)
 			r.Method(http.MethodPut, "/deployments/{id}/app", endpoint(a.updateApp))
 			post(r, "/deployments/{id}/redeploy", a.redeploy)
@@ -196,6 +201,8 @@ func (a *API) Routes() (http.Handler, error) {
 				r.Use(limit(20, time.Minute))
 				post(r, "/deployments/{id}/upgrade", a.upgrade(false))
 				post(r, "/deployments/{id}/database/upgrade", a.upgrade(true))
+				post(r, "/deployments/{id}/storage", a.addStorage)
+				r.Method(http.MethodPut, "/deployments/{id}/storage/renewal", endpoint(a.keepStorage))
 			})
 			get(r, "/deployments/{id}/backups", a.listBackups)
 			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/deployments/{id}/restore", endpoint(a.restoreBackup))
@@ -298,6 +305,10 @@ func (a *API) Routes() (http.Handler, error) {
 				get(packages, "/packages", a.adminListPackages)
 				post(packages, "/packages", a.adminCreatePackage)
 				packages.Method(http.MethodPut, "/packages/{id}", endpoint(a.adminUpdatePackage))
+
+				get(packages, "/addons", a.adminListAddons)
+				post(packages, "/addons", a.adminCreateAddon)
+				packages.Method(http.MethodPut, "/addons/{id}", endpoint(a.adminUpdateAddon))
 
 				get(templates, "/templates", a.adminListTemplates)
 				post(templates, "/templates", a.adminCreateTemplate)

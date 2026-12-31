@@ -15,16 +15,19 @@ type DeploymentRow struct {
 	PackageName   string `db:"package_name"`
 	PackageNameEN string `db:"package_name_en"`
 	// Features are the limits of the package.
-	Features     domain.PackageFeatures `db:"features"`
-	TemplateName *string                `db:"template_name"`
-	UserName     string                 `db:"user_name"`
-	UserEmail    string                 `db:"user_email"`
-	NodeName     *string                `db:"node_name"`
-	NodeIP       *string                `db:"node_ip"`
+	Features domain.PackageFeatures `db:"features"`
+	// PhotoBytes is the size of the photos on a landing page.
+	PhotoBytes   int64   `db:"photo_bytes"`
+	TemplateName *string `db:"template_name"`
+	UserName     string  `db:"user_name"`
+	UserEmail    string  `db:"user_email"`
+	NodeName     *string `db:"node_name"`
+	NodeIP       *string `db:"node_ip"`
 }
 
 const deploymentRows = `SELECT d.*, p.name AS package_name, p.name_en AS package_name_en, p.features, t.name AS template_name, u.name AS user_name, u.email AS user_email,
-	n.name AS node_name, n.ip_address AS node_ip
+	n.name AS node_name, n.ip_address AS node_ip,
+	(SELECT CAST(COALESCE(SUM(f.size_bytes), 0) AS SIGNED) FROM site_photos f WHERE f.deployment_id = d.id) AS photo_bytes
 	FROM deployments d
 	JOIN packages p ON p.id = d.package_id
 	JOIN users u ON u.id = d.user_id

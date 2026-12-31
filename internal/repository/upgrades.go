@@ -11,18 +11,23 @@ import (
 const orderOf = `COALESCE(i.renewal_of, i.upgrade_of, i.id)`
 
 func (s *Store) CreateOrderItem(ctx context.Context, i domain.OrderItem) error {
-	_, err := s.insert(ctx, `INSERT INTO order_items (invoice_id, product, package_id, replaces_id, name, name_en, price_idr)
-		VALUES (:invoice_id, :product, :package_id, :replaces_id, :name, :name_en, :price_idr)`, i)
+	_, err := s.insert(ctx, `INSERT INTO order_items (invoice_id, product, package_id, replaces_id, addon_id, amount, name, name_en, price_idr)
+		VALUES (:invoice_id, :product, :package_id, :replaces_id, :addon_id, :amount, :name, :name_en, :price_idr)`, i)
 	return err
 }
 
-// OrderItems returns the packages of each invoice, in the order they were sold.
+// OrderItems returns the packages and add-ons of each invoice, packages
+// first.
 func (s *Store) OrderItems(ctx context.Context, invoiceIDs ...int64) (map[int64][]domain.OrderItem, error) {
+	return s.orderItems(ctx, "", invoiceIDs)
+}
+
+func (s *Store) orderItems(ctx context.Context, condition string, invoiceIDs []int64) (map[int64][]domain.OrderItem, error) {
 	out := map[int64][]domain.OrderItem{}
 	if len(invoiceIDs) == 0 {
 		return out, nil
 	}
-	query, args, err := in(`SELECT * FROM order_items WHERE invoice_id IN (?) ORDER BY invoice_id, product, id`, invoiceIDs)
+	query, args, err := in(`SELECT * FROM order_items WHERE invoice_id IN (?)`+condition+` ORDER BY invoice_id, product, id`, invoiceIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -52,15 +57,14 @@ func (s *Store) ItemTerm(ctx context.Context, orderID int64, product string) (ex
 	return expiresAt, s.get(ctx, &expiresAt, `SELECT MAX(expires_at) FROM deployments WHERE invoice_id = ? AND status NOT IN ('pending_payment','cancelled')`, orderID)
 }
 
-// OpenUpgrade is an unpaid upgrade invoice and the package it is for.
+// OpenUpgrade is an unpaid upgrade invoice and what it is for.
 type OpenUpgrade struct {
 	InvoiceID int64  `db:"invoice_id"`
 	Product   string `db:"product"`
-	PackageID int64  `db:"package_id"`
 }
 
 func (s *Store) OpenUpgrades(ctx context.Context, orderID int64) (out []OpenUpgrade, err error) {
-	return out, s.list(ctx, &out, `SELECT i.id AS invoice_id, x.product, x.package_id FROM invoices i JOIN order_items x ON x.invoice_id = i.id
+	return out, s.list(ctx, &out, `SELECT i.id AS invoice_id, x.product FROM invoices i JOIN order_items x ON x.invoice_id = i.id
 		WHERE i.upgrade_of = ? AND i.status = 'unpaid' ORDER BY i.id DESC`, orderID)
 }
 

@@ -4,7 +4,7 @@
   "fields": [
     { "key": "tagline", "label": "Kalimat pembuka", "hint": "Apa yang Anda kerjakan, dan untuk siapa.", "type": "text" },
     { "key": "intro", "label": "Penjelasan singkat", "hint": "Satu atau dua kalimat di bawah kalimat pembuka.", "type": "textarea" },
-    { "key": "photo_url", "label": "Tautan foto utama", "hint": "Alamat gambar yang diawali https://. Boleh dikosongkan.", "type": "url" },
+    { "key": "photo_url", "label": "Foto utama", "hint": "Boleh dikosongkan.", "type": "image" },
     {
       "key": "services", "label": "Layanan", "hint": "", "type": "list",
       "columns": [

@@ -23,6 +23,9 @@ func Seed(ctx context.Context, cfg *config.Config, store *repository.Store, ciph
 	if err := seedPackages(ctx, store); err != nil {
 		return err
 	}
+	if err := seedAddons(ctx, store); err != nil {
+		return err
+	}
 	if err := seedSiteTemplates(ctx, store); err != nil {
 		return err
 	}
@@ -93,37 +96,37 @@ var defaultPackages = []domain.Package{
 		Product: domain.ProductLandingPage, Slug: "landing-kecil", Name: "Landing Page Kecil", NameEN: "Small Landing Page", PriceMonthlyIDR: 49_000, TargetNodeTag: "umkm-shared",
 		Description:   "Halaman pertama untuk usaha kecil, langsung online tanpa urusan teknis.",
 		DescriptionEN: "A first page for a small business, online right away with no technical work.",
-		Features:      domain.PackageFeatures{RAMMB: 128, CPU: 0.25, Items: []string{"Semua template halaman", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp"}, ItemsEN: []string{"All page templates", "heycloud.id subdomain or your own domain", "Free SSL", "WhatsApp support"}},
+		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 128, CPU: 0.25, Items: []string{"Semua template halaman", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp"}, ItemsEN: []string{"All page templates", "heycloud.id subdomain or your own domain", "Free SSL", "WhatsApp support"}},
 	},
 	{
 		Product: domain.ProductLandingPage, Slug: "landing-sedang", Name: "Landing Page Sedang", NameEN: "Medium Landing Page", PriceMonthlyIDR: 99_000, TargetNodeTag: "umkm-shared",
 		Description:   "Untuk usaha yang rutin beriklan dan menerima pengunjung setiap hari.",
 		DescriptionEN: "For businesses that advertise regularly and get visitors every day.",
-		Features:      domain.PackageFeatures{RAMMB: 256, CPU: 0.5, Items: []string{"Semua template halaman", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp", "Kapasitas 2 kali ukuran Kecil"}, ItemsEN: []string{"All page templates", "heycloud.id subdomain or your own domain", "Free SSL", "WhatsApp support", "2 times the capacity of Small"}},
+		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 256, CPU: 0.5, Items: []string{"Semua template halaman", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp", "Kapasitas 2 kali ukuran Kecil"}, ItemsEN: []string{"All page templates", "heycloud.id subdomain or your own domain", "Free SSL", "WhatsApp support", "2 times the capacity of Small"}},
 	},
 	{
 		Product: domain.ProductLandingPage, Slug: "landing-besar", Name: "Landing Page Besar", NameEN: "Large Landing Page", PriceMonthlyIDR: 199_000, TargetNodeTag: "umkm-shared",
 		Description:   "Untuk promo dan katalog dengan lonjakan pengunjung.",
 		DescriptionEN: "For promotions and catalogues with peaks in visitors.",
-		Features:      domain.PackageFeatures{RAMMB: 512, CPU: 1, Items: []string{"Semua template halaman", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp", "Kapasitas 4 kali ukuran Kecil"}, ItemsEN: []string{"All page templates", "heycloud.id subdomain or your own domain", "Free SSL", "WhatsApp support", "4 times the capacity of Small"}},
+		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 512, CPU: 1, Items: []string{"Semua template halaman", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp", "Kapasitas 4 kali ukuran Kecil"}, ItemsEN: []string{"All page templates", "heycloud.id subdomain or your own domain", "Free SSL", "WhatsApp support", "4 times the capacity of Small"}},
 	},
 	{
 		Product: domain.ProductBackend, Slug: "backend-kecil", Name: "Backend Kecil", NameEN: "Small Backend", PriceMonthlyIDR: 79_000, TargetNodeTag: "high-cpu",
 		Description:   "Untuk API sederhana, bot, atau aplikasi internal.",
 		DescriptionEN: "For simple APIs, bots or internal apps.",
-		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 512, CPU: 0.5, Items: []string{"RAM 512 MB dan 0,5 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp", "Penyimpanan berkas 1 GB"}, ItemsEN: []string{"512 MB RAM and 0.5 vCPU", "From a Docker image or Git repository", "Free SSL", "WhatsApp support", "1 GB file storage"}},
+		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 512, CPU: 0.5, Items: []string{"RAM 512 MB dan 0,5 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp"}, ItemsEN: []string{"512 MB RAM and 0.5 vCPU", "From a Docker image or Git repository", "Free SSL", "WhatsApp support"}},
 	},
 	{
 		Product: domain.ProductBackend, Slug: "backend-sedang", Name: "Backend Sedang", NameEN: "Medium Backend", PriceMonthlyIDR: 149_000, TargetNodeTag: "high-cpu",
 		Description:   "Untuk aplikasi yang dipakai pelanggan setiap hari.",
 		DescriptionEN: "For apps your customers use every day.",
-		Features:      domain.PackageFeatures{StorageGB: 5, RAMMB: 1024, CPU: 1, Items: []string{"RAM 1 GB dan 1 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp", "Penyimpanan berkas 5 GB"}, ItemsEN: []string{"1 GB RAM and 1 vCPU", "From a Docker image or Git repository", "Free SSL", "WhatsApp support", "5 GB file storage"}},
+		Features:      domain.PackageFeatures{StorageGB: 5, RAMMB: 1024, CPU: 1, Items: []string{"RAM 1 GB dan 1 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp"}, ItemsEN: []string{"1 GB RAM and 1 vCPU", "From a Docker image or Git repository", "Free SSL", "WhatsApp support"}},
 	},
 	{
 		Product: domain.ProductBackend, Slug: "backend-besar", Name: "Backend Besar", NameEN: "Large Backend", PriceMonthlyIDR: 299_000, TargetNodeTag: "high-cpu",
 		Description:   "Untuk aplikasi dengan banyak pengguna atau proses berat.",
 		DescriptionEN: "For apps with many users or heavy processing.",
-		Features:      domain.PackageFeatures{StorageGB: 20, RAMMB: 2048, CPU: 2, Items: []string{"RAM 2 GB dan 2 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp", "Penyimpanan berkas 20 GB"}, ItemsEN: []string{"2 GB RAM and 2 vCPU", "From a Docker image or Git repository", "Free SSL", "WhatsApp support", "20 GB file storage"}},
+		Features:      domain.PackageFeatures{StorageGB: 20, RAMMB: 2048, CPU: 2, Items: []string{"RAM 2 GB dan 2 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp"}, ItemsEN: []string{"2 GB RAM and 2 vCPU", "From a Docker image or Git repository", "Free SSL", "WhatsApp support"}},
 	},
 	{
 		Product: domain.ProductDatabase, Slug: "database-kecil", Name: "Database Kecil", NameEN: "Small Database", PriceMonthlyIDR: 49_000,
@@ -161,6 +164,15 @@ var defaultPackages = []domain.Package{
 		DescriptionEN: "All three in the largest size.",
 		Features:      domain.PackageFeatures{Items: []string{}},
 	},
+}
+
+// seedAddons creates one size with a placeholder price, like the packages.
+func seedAddons(ctx context.Context, store *repository.Store) error {
+	existing, err := store.Addons(ctx, "", false)
+	if err != nil || len(existing) > 0 {
+		return err
+	}
+	return store.CreateAddon(ctx, &domain.Addon{Kind: domain.AddonStorage, Amount: 10, PriceMonthlyIDR: 20_000, PriceYearlyIDR: 200_000, IsActive: true})
 }
 
 func seedSiteTemplates(ctx context.Context, store *repository.Store) error {

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
@@ -98,7 +99,7 @@ func cleanFolders(in []string) (domain.StringList, error) {
 // attachFiles adds the kept folders to the site, and where to copy the files
 // from when they are on another node.
 func (s *Deployments) attachFiles(ctx context.Context, d domain.Deployment, pkg domain.Package, site *orchestrator.Site) error {
-	if !d.IsApp() || pkg.Features.StorageGB < 1 && d.FilesNodeID == nil {
+	if !d.IsApp() || d.StorageMB(pkg.Features) < 1 && d.FilesNodeID == nil {
 		return nil
 	}
 	kind := ""
@@ -113,7 +114,7 @@ func (s *Deployments) attachFiles(ctx context.Context, d domain.Deployment, pkg 
 	if len(folders) == 0 && d.FilesNodeID == nil {
 		return nil
 	}
-	site.Files = &orchestrator.Files{LimitMB: filesLimitMB(pkg.Features), Folders: folders}
+	site.Files = &orchestrator.Files{LimitMB: filesLimitMB(d, pkg.Features), Folders: folders}
 	if d.FilesNodeID != nil && *d.FilesNodeID != *d.NodeID {
 		_, from, err := s.target(ctx, *d.FilesNodeID)
 		if err != nil {
@@ -125,10 +126,15 @@ func (s *Deployments) attachFiles(ctx context.Context, d domain.Deployment, pkg 
 }
 
 // filesLimitMB is at least 1 GB, for files from before a package lost its storage.
-func filesLimitMB(f domain.PackageFeatures) int { return max(f.StorageGB, 1) * 1024 }
+func filesLimitMB(d domain.Deployment, f domain.PackageFeatures) int {
+	return max(d.StorageMB(f), 1024)
+}
 
-// CheckFiles measures the files of every running backend. The limit itself is
-// a property of the file system on the node.
+// RecheckFiles asks for CheckFiles now, because limits may have changed.
+func (s *Deployments) RecheckFiles() { recheck(s.filesDue) }
+
+// CheckFiles measures the files of every running backend, and gives the nodes
+// the limits that changed. The limit itself is a property of the file system.
 func (s *Deployments) CheckFiles(ctx context.Context) error {
 	rows, err := s.Store.RunningFiles(ctx)
 	if err != nil {
@@ -172,7 +178,12 @@ func (s *Deployments) checkNodeFiles(ctx context.Context, nodeID int64, list []r
 		if err := s.Store.SaveFilesUsage(ctx, u.DeploymentID, u.UsedMB, u.Folders); err != nil {
 			return err
 		}
-		limit := filesLimitMB(list[i].Features)
+		limit := filesLimitMB(list[i].Deployment, list[i].Features)
+		if list[i].FilesLimitMB != limit || u.UsedMB > limit {
+			if err := s.limitFiles(ctx, target, list[i], u.UsedMB, limit); err != nil {
+				slog.Error("cannot change the storage limit", "deployment_id", u.DeploymentID, "error", err)
+			}
+		}
 		if nearlyFull(u.UsedMB, limit) && !nearlyFull(list[i].FilesUsedMB, limit) {
 			s.logger(ctx, u.DeploymentID, &nodeID, domain.ActionHealthCheck)(domain.LevelWarn,
 				"Penyimpanan berkas hampir penuh. Setelah penuh, aplikasi tidak bisa menyimpan berkas baru.", true)
@@ -181,8 +192,33 @@ func (s *Deployments) checkNodeFiles(ctx context.Context, nodeID int64, list []r
 	return nil
 }
 
+// limitFiles changes the limit while the application runs. A busy deployment
+// sets it by itself, or gets it at the next check.
+func (s *Deployments) limitFiles(ctx context.Context, target orchestrator.Target, r repository.FilesRow, usedMB, limitMB int) error {
+	value, _ := s.locks.LoadOrStore(r.ID, &sync.Mutex{})
+	mu := value.(*sync.Mutex)
+	if !mu.TryLock() {
+		return nil
+	}
+	defer mu.Unlock()
+	// It may have moved or stopped while this waited.
+	d, err := s.Store.DeploymentByID(ctx, r.ID)
+	if err != nil || d.Status != domain.StatusActive || d.FilesNodeID == nil || *d.FilesNodeID != target.NodeID {
+		return err
+	}
+	if err := s.Executor.LimitFiles(ctx, target, r.ID, limitMB); err != nil {
+		return err
+	}
+	if usedMB > limitMB {
+		// The rest is taken back once files are deleted, so check again.
+		limitMB = 0
+	}
+	return s.Store.SetFilesLimit(ctx, r.ID, limitMB)
+}
+
 // measureFiles shows the kept folders right after a deployment.
 func (s *Deployments) measureFiles(ctx context.Context, d domain.Deployment, pkg domain.Package) {
+	d.FilesLimitMB = filesLimitMB(d, pkg.Features) // just deployed with it
 	list := []repository.FilesRow{{Deployment: d, Features: pkg.Features}}
 	if err := s.checkNodeFiles(ctx, *d.NodeID, list); err != nil && ctx.Err() == nil {
 		slog.Error("cannot measure files", "deployment_id", d.ID, "error", err)

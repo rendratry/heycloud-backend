@@ -30,9 +30,16 @@ func (s *Store) CreatePackage(ctx context.Context, p *domain.Package) (err error
 	return err
 }
 
-// UpdatePackage leaves the product out: services were already sold as it.
+// UpdatePackage leaves the product out: services were already sold as it. When
+// it lowers the storage, existing services keep what they were sold with. Run it
+// in a transaction.
 func (s *Store) UpdatePackage(ctx context.Context, p *domain.Package) error {
 	bundleColumns(p)
+	if _, err := s.exec(ctx, `UPDATE deployments d JOIN packages p ON p.id = d.package_id
+		SET d.storage_gb = GREATEST(d.storage_gb, CAST(p.features->>'$.storage_gb' AS UNSIGNED))
+		WHERE p.id = ? AND CAST(p.features->>'$.storage_gb' AS UNSIGNED) > ?`, p.ID, p.Features.StorageGB); err != nil {
+		return err
+	}
 	_, err := s.exec(ctx, `UPDATE packages SET slug = ?, name = ?, name_en = ?, description = ?, description_en = ?, price_monthly_idr = ?,
 		price_yearly_idr = ?, features = ?, target_node_tag = ?, bundle_landing_page_id = ?, bundle_backend_id = ?,
 		bundle_database_id = ?, is_active = ? WHERE id = ?`,

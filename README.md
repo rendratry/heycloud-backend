@@ -40,7 +40,7 @@ By default nothing outside your machine is touched: nodes and payments are simul
 
 | Product | What the client gets | Runs as |
 | --- | --- | --- |
-| `landing_page` | A page from a template | nginx container |
+| `landing_page` | A page from a template, with room for photos | nginx container |
 | `backend` | Their own app, from a checked ZIP, a public Docker image or a public Git repository with a `Dockerfile` | the client's container |
 | `database` | Private MySQL, MariaDB, PostgreSQL or Valkey server, an add-on to a backend | its own container on the backend's network |
 | `bundle` | One of each, for one price | the packages it names |
@@ -62,7 +62,7 @@ To add an engine, extend the `engine` column, `engines` in `render.go`, `NewData
 
 ### Files of backends
 
-Every deployment starts a fresh container, but the files that an app saves stay. They have a hard limit, the `storage_gb` of the package (1, 5 and 20 GB by default). When it is reached the app cannot write more, but can still delete.
+Every deployment starts a fresh container, but the files that an app saves stay. They have a hard limit, the `storage_gb` of the package (1, 5 and 20 GB by default) plus what the client bought on top, see [Storage add-ons](#storage-add-ons). When it is reached the app cannot write more, but can still delete.
 
 **What is kept**
 
@@ -75,7 +75,7 @@ Files that a new version ships in a kept folder are added, but a file that is al
 
 A new Laravel project without a database add-on uses SQLite, and its database is kept in `/data`, like the key it generates when `APP_KEY` is not set. The same goes for `db.sqlite3` of Django.
 
-**How it works.** Each backend has a file system of its own in a sparse file, `/opt/heycloud/files/<id>.img`, mounted next to it. It grows at the next deployment after an upgrade and never shrinks. `heycloud-files.service` mounts all of them before Docker starts. Moving a backend to another node stops it, copies its files and database, and only then removes the old one. Use is measured with every deployment and each 5 minutes.
+**How it works.** Each backend has a file system of its own in a sparse file, `/opt/heycloud/files/<id>.img`, mounted next to it. It grows while the app runs, within minutes after a payment or a change of the package, and the image never shrinks. A lower limit is kept by a file of root, `hc+reserved`, that takes the rest of the space; files above the limit stay, and what the client deletes is not given back. `heycloud-files.service` mounts all of them before Docker starts. Moving a backend to another node stops it, copies its files and database, and only then removes the old one. Use is measured with every deployment and each 5 minutes.
 
 Sparse files only take the space that is used, so the packages on a node can add up to more than its disk. Watch the disk at `/admin/monitoring`.
 
@@ -122,6 +122,20 @@ Clients move a service to a bigger package of the same product on the service pa
 - **Parts of an order.** A backend and its database are upgraded separately, also when they were ordered together. A bundle is upgraded as a whole.
 - **Servers.** The service stays on its node when the node has enough CPU, memory and disk for it. If not, or if the bigger package has another node tag, it moves like in a migration, with its database. A size that no node can take cannot be ordered. How many services share a node is still up to `max_deployments`, so watch the load in monitoring.
 - **Late money.** A payment for an upgrade that no longer fits, because it was replaced or the term changed, is logged for staff and has to be refunded.
+
+## Storage add-ons
+
+The storage in a package is the `storage_gb` that a superadmin sets at `/admin/packages`. Raising it applies to every existing service at once. Lowering it only applies to new orders, because `deployments.storage_gb` remembers what the client was sold.
+
+Clients buy more for a landing page or a backend without a bigger package (`GET` and `POST /api/v1/deployments/{id}/storage`). The sizes and prices are rows in `addons`, managed on the same admin page. The rules are in `internal/service/storage.go`:
+
+- **Price.** Like an upgrade: the price for the days that are left, at least Rp10,000, on an invoice with `upgrade_of`. After that it is part of every renewal of the order. Vouchers do not apply. Later price changes do not touch what was sold.
+- **Adding up.** A client can buy as often as they like. `order_items` holds the total as one row of the order (`landing_page_storage` or `backend_storage`), and `deployments.extra_storage_gb` the size.
+- **No deployment.** The limit changes on the node while the service runs.
+- **Stopping.** `PUT .../storage/renewal` with `renew: false` marks the item with `ends`. It is left out of the next renewal, and a renewal invoice that is already open is replaced by a cheaper one. The storage goes when the term that was paid with it is over (`deployments.extra_storage_ends_at`), also when the renewal is paid earlier. Files above the limit are never deleted, but the app cannot write until there is room.
+- **Databases** have no add-on. They get more storage with a bigger package.
+
+A new kind of add-on needs a value in `addons.kind`, a product in `order_items`, `OrderItem.IsAddon`, and its effect in `settleUpgrade` and `endAddons`.
 
 ## Invoices and payment history
 
@@ -208,7 +222,7 @@ The approved files are repacked, and only that copy is deployed. Its SHA-256 is 
 
 The client's environment variables are available while building, so `VITE_*` and `NEXT_PUBLIC_*` work. Anything else, such as Ruby or Rust, needs a Dockerfile.
 
-**Settings.** `CLAMAV_ADDR` is required outside development; without it uploads are switched off. ClamAV needs about 2 GB of memory and no public port. `UPLOAD_DIR` keeps the approved projects, which later deployments and migrations need, so include it in backups. Uploads that no service uses are deleted after a day. A reverse proxy in front of the API must allow request bodies of 50 MB.
+**Settings.** `CLAMAV_ADDR` is required outside development; without it uploads are switched off. ClamAV needs about 2 GB of memory and no public port. `UPLOAD_DIR` keeps the approved projects and, in `photos`, the photos of landing pages. Later deployments and migrations need both, so include it in backups. Uploads that no service uses are deleted after a day. A reverse proxy in front of the API must allow request bodies of 50 MB.
 
 ## Google sign-in
 
@@ -318,6 +332,8 @@ A template is one HTML page in Go [`html/template`](https://pkg.go.dev/html/temp
   <a href="https://wa.me/{{$.whatsapp}}?text={{.name}}">Pesan</a>
 {{end}}
 ```
+
+Fields of type `image` take an uploaded photo or an https link. `POST /api/v1/deployments/{id}/photos` decodes every upload and writes it again (`internal/photo`), at most 2000 pixels wide, so pages load fast and no metadata or foreign bytes are kept. Photos count towards the storage of the landing page. A deployment copies those that the page shows to the node, where the page finds them at `/photos/<name>`. Photos that no page shows are deleted after a day. An unpaid order can hold 20 MB.
 
 Every field may be empty, so wrap optional parts in `{{if .address}}...{{end}}`. Client values are escaped. The template's own HTML and scripts are not, so only add HTML you trust. Edits reach existing sites the next time each one is deployed.
 
@@ -507,7 +523,6 @@ Keep in mind:
 - **The disk space of a container outside its kept folders is not limited.**
 - **Git and Docker sources must be public.** Private code can be uploaded as a ZIP.
 - **Packages can only get bigger**, and keep their billing cycle. Databases are not sold without a backend.
-- **No image uploads.** Photos in page templates are links to images hosted elsewhere.
 - **Backups cover the databases and files of clients only**, not the API's own MySQL (see *Backups*).
 - **No activity log** of what each admin changed.
 - **No alerts about load.** A full disk or busy server is shown in the console, but only outages send emails.
@@ -543,6 +558,7 @@ internal/domain         entities, errors
 internal/repository     MySQL queries
 internal/service        auth, orders, billing, routing, node setup, monitoring, outage alerts, mining guard, deployment workers
 internal/handler        HTTP handlers and middleware
+internal/photo          photos of landing pages: checks, smaller copies
 internal/sitepage       page templates: checks, rendering, built-ins
 internal/projectzip     checks of uploaded ZIPs, tech stack detection, Dockerfiles
 internal/orchestrator   SSHExecutor, MockExecutor

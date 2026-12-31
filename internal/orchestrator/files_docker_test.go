@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -151,6 +152,34 @@ CMD ["caddy", "file-server", "--listen", ":80"]
 		n.must(n.in("dd if=/dev/zero of=/data/big bs=1M count=200 && rm /data/big"))
 	}
 
+	// A lower limit holds although the file system stays as large, never counts
+	// as use, and leaves what is there. The application notices nothing.
+	n.must(n.in("dd if=/dev/zero of=/data/big bs=1M count=50"))
+	n.must(n.run(nil, "files-limit", n.id, "20"))
+	used := func() (mb int) {
+		t.Helper()
+		fmt.Sscanf(n.must(n.run(nil, "files-check", n.id)), "files "+n.id+" %d", &mb) //nolint:errcheck
+		return mb
+	}
+	if mb := used(); mb < 50 || mb > 55 {
+		t.Fatalf("%d MB are used", mb)
+	}
+	if out, err := n.in("echo x >/data/more && dd if=/dev/zero of=/data/more bs=1M count=3"); err == nil {
+		t.Fatalf("above the limit there is no room: %s", out)
+	}
+	n.must(n.in("rm /data/big /data/more"))
+	n.must(n.run(nil, "files-limit", n.id, "20"))
+	if mb := used(); mb > 5 {
+		t.Fatalf("%d MB are used", mb)
+	}
+	if out, err := n.in("dd if=/dev/zero of=/data/big bs=1M count=60"); err == nil {
+		t.Fatalf("the lower limit does not hold: %s", out)
+	}
+	n.must(n.in("rm /data/big; dd if=/dev/zero of=/data/big bs=1M count=15 && rm /data/big"))
+	n.must(n.run(nil, "files-limit", n.id, "64"))
+	n.must(n.in("dd if=/dev/zero of=/data/big bs=1M count=50 && rm /data/big"))
+	n.must(n.run(nil, "files-limit", n.id, "20"))
+
 	// A backup, a restore, and the check for changes.
 	state := n.must(n.run(nil, "files-state", n.id))
 	saved, err := n.run(nil, "files-backup", n.id)
@@ -164,6 +193,9 @@ CMD ["caddy", "file-server", "--listen", ":80"]
 	}
 	if _, err := n.run([]byte(saved[:len(saved)/2]), "files-import", n.id, "64"); err == nil {
 		t.Fatal("a cut off backup must fail")
+	}
+	if strings.Contains(n.must(tarNames(saved)), "reserved") {
+		t.Fatal("the reserved space is in the backup")
 	}
 	n.must(n.run([]byte(saved), "files-import", n.id, "64"))
 	n.must(n.run(nil, "restart", n.id, "80"))
@@ -194,5 +226,39 @@ CMD ["caddy", "file-server", "--listen", ":80"]
 	n.must(n.run(nil, "teardown", n.id))
 	if left, _ := os.ReadDir(n.root + "/files"); len(left) != 1 { // the lock
 		t.Fatalf("left %v", left)
+	}
+}
+
+func tarNames(archive string) (string, error) {
+	cmd := exec.Command("tar", "-tzf", "-")
+	cmd.Stdin = strings.NewReader(archive)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// TestPhotoCommands needs no Docker.
+func TestPhotoCommands(t *testing.T) {
+	n := fileNode{t: t, root: t.TempDir(), id: "990101"}
+	if out := n.must(n.run(nil, "photos", n.id)); out != "" {
+		t.Fatalf("got %q", out)
+	}
+	var archive bytes.Buffer
+	photo := func(name, content string) Photo {
+		return Photo{Name: name, Size: int64(len(content)), Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(content)), nil }}
+	}
+	if err := tarPhotos(&archive, []Photo{photo("a.jpg", "one"), photo("b.png", "three")}); err != nil {
+		t.Fatal(err)
+	}
+	n.must(n.run(archive.Bytes(), "photos-add", n.id))
+	if out := n.must(n.run(nil, "photos", n.id)); !strings.Contains(out, "a.jpg 3") || !strings.Contains(out, "b.png 5") {
+		t.Fatalf("got %q", out)
+	}
+	info, err := os.Stat(n.root + "/sites/" + n.id + "/public/photos/a.jpg")
+	if err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("the web server cannot read it: %v %v", info, err)
+	}
+	n.must(n.run(nil, "photos-drop", n.id, "a.jpg"))
+	if out := n.must(n.run(nil, "photos", n.id)); out != "b.png 5" {
+		t.Fatalf("got %q", out)
 	}
 }

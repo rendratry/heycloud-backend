@@ -500,6 +500,9 @@ func (b *Billing) settle(ctx context.Context, inv domain.Invoice, provider, refe
 		if inv.RenewalOf != nil {
 			b.resumeRenewed(ctx)
 		}
+		if inv.RenewalOf != nil || inv.UpgradeOf != nil {
+			b.Deployments.RecheckFiles()
+		}
 	}
 	return err
 }
@@ -643,7 +646,7 @@ func (b *Billing) ExpireOverdue(ctx context.Context) error {
 // Run closes overdue invoices and renews services until ctx is cancelled.
 func (b *Billing) Run(ctx context.Context) {
 	every(ctx, 5*time.Minute, func(ctx context.Context) error {
-		return errors.Join(b.ExpireOverdue(ctx), b.RenewServices(ctx))
+		return errors.Join(b.ExpireOverdue(ctx), b.RenewServices(ctx), b.EndStorage(ctx))
 	})
 }
 

@@ -39,9 +39,19 @@ func (b *Billing) issueRenewals(ctx context.Context) error {
 // the current one. The price is that of the order without its voucher and with
 // its upgrades, so a later change to a package does not change what a client
 // pays.
-func (b *Billing) Renew(ctx context.Context, orderID int64) (domain.Invoice, error) {
+func (b *Billing) Renew(ctx context.Context, orderID int64) (inv domain.Invoice, err error) {
+	err = b.Store.InTx(ctx, func(tx *repository.Store) error {
+		inv, err = b.renewIn(ctx, tx, orderID, nil)
+		return err
+	})
+	return inv, err
+}
+
+// renewIn is Renew inside a transaction. replaces is the renewal that was
+// cancelled for this one, whose due date stays.
+func (b *Billing) renewIn(ctx context.Context, tx *repository.Store, orderID int64, replaces *domain.Invoice) (domain.Invoice, error) {
 	var inv domain.Invoice
-	err := b.Store.InTx(ctx, func(tx *repository.Store) error {
+	err := func() error {
 		order, err := tx.LockInvoice(ctx, orderID)
 		if err != nil {
 			return orNotFound(err, "invoice")
@@ -66,7 +76,7 @@ func (b *Billing) Renew(ctx context.Context, orderID int64) (domain.Invoice, err
 			}
 			cutOff = cutOff || r.PeriodStart != nil && *r.PeriodStart == *term && domain.NoticeAt(r.DueAt, now.UnixMilli()) == domain.NoticeCutOff
 		}
-		items, err := tx.OrderItems(ctx, orderID)
+		items, err := tx.RenewalItems(ctx, orderID)
 		if err != nil {
 			return err
 		}
@@ -76,6 +86,9 @@ func (b *Billing) Renew(ctx context.Context, orderID int64) (domain.Invoice, err
 			Description: shorten("Perpanjangan "+name, 255), DescriptionEN: shorten("Renewal of "+nameEN, 255), SubtotalIDR: price, AmountIDR: price,
 			PeriodStart: term, PeriodEnd: &end, Status: domain.InvoiceUnpaid,
 			DueAt: max(*term, now.Add(domain.RenewalMinNotice).UnixMilli())}
+		if replaces != nil {
+			inv.DueAt = replaces.DueAt
+		}
 		if cutOff {
 			// The service is suspended already, so there is nothing to warn about.
 			inv.Notice = domain.NoticeCutOff
@@ -88,7 +101,7 @@ func (b *Billing) Renew(ctx context.Context, orderID int64) (domain.Invoice, err
 		}
 		return tx.AddLog(ctx, &domain.DeploymentLog{DeploymentID: order.DeploymentID, Action: domain.ActionHealthCheck, Level: domain.LevelInfo,
 			Message: "Tagihan perpanjangan " + inv.InvoiceNumber + " terbit, jatuh tempo " + format.Date(inv.DueAt), IsClientVisible: true})
-	})
+	}()
 	return inv, err
 }
 
@@ -125,6 +138,14 @@ func (b *Billing) settleRenewal(ctx context.Context, tx *repository.Store, inv d
 	if err != nil {
 		return err
 	}
+	for _, r := range earlier {
+		// A replaced invoice was paid, so the one for the same term is settled too.
+		if r.Status == domain.InvoiceUnpaid && r.PeriodStart != nil && *r.PeriodStart == *term {
+			if _, err := tx.CloseInvoice(ctx, r.ID, domain.InvoiceCancelled); err != nil {
+				return err
+			}
+		}
+	}
 	for _, r := range append(earlier, inv) {
 		if r.PeriodStart != nil && *r.PeriodStart == *term && domain.NoticeAt(r.DueAt, now.UnixMilli()) == domain.NoticeCutOff {
 			start = now
@@ -138,6 +159,9 @@ func (b *Billing) settleRenewal(ctx context.Context, tx *repository.Store, inv d
 		return err
 	}
 	if err := b.dropUpgrades(ctx, tx, order); err != nil {
+		return err
+	}
+	if err := endAddons(ctx, tx, order.ID, inv, *term); err != nil {
 		return err
 	}
 	inv.PeriodStart, inv.PeriodEnd = new(start.UnixMilli()), &end

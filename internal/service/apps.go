@@ -208,9 +208,11 @@ type databaseCheck struct {
 
 // recheckDatabases makes a paid database writable without waiting for the next
 // interval.
-func (s *Deployments) recheckDatabases() {
+func (s *Deployments) recheckDatabases() { recheck(s.databasesDue) }
+
+func recheck(due chan struct{}) {
 	select {
-	case s.databasesDue <- struct{}{}:
+	case due <- struct{}{}:
 	default: // One is already waiting.
 	}
 }

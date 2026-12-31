@@ -217,7 +217,8 @@ func TestPackageRules(t *testing.T) {
 		body object
 	}{
 		{"storage_required", in("database", nil)},
-		{"limits_too_low", in("backend", object{"features": object{"ram_mb": 0, "cpu": 1}})},
+		{"storage_required", in("landing_page", nil)},
+		{"limits_too_low", in("backend", object{"features": object{"storage_gb": 1, "ram_mb": 0, "cpu": 1}})},
 		{"invalid_bundle", in("bundle", nil)},
 		{"invalid_bundle", in("bundle", object{"bundle": object{"landing_page_id": 4, "backend_id": 1, "database_id": 7}})},
 		{"invalid_bundle", in("backend", object{"bundle": object{"landing_page_id": 1, "backend_id": 4, "database_id": 7}})},

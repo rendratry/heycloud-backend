@@ -32,6 +32,7 @@ type Accounts struct {
 	Mail        *Mail
 	Deployments *Deployments
 	Uploads     *Uploads
+	Photos      *Photos
 }
 
 // Account is everything the settings page shows besides the user.
@@ -342,6 +343,9 @@ func (s *Accounts) Delete(ctx context.Context, u domain.User, in PasswordInput) 
 	}
 	if err := s.Uploads.RemoveUnused(ctx, u.ID); err != nil {
 		slog.Error("uploads of a deleted account are left for the sweep", "user_id", u.ID, "error", err)
+	}
+	if err := s.Photos.Sweep(ctx); err != nil {
+		slog.Error("photos of a deleted account are left for the sweep", "user_id", u.ID, "error", err)
 	}
 	return nil
 }

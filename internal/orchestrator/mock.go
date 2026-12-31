@@ -73,6 +73,9 @@ func (m MockExecutor) Provision(ctx context.Context, t Target, s Site, log LogFu
 	if s.Files != nil {
 		steps = append(steps, mockStep{fmt.Sprintf("[mock] %d MB for files in %v", s.Files.LimitMB, s.Files.Folders), false})
 	}
+	if len(s.Photos) > 0 {
+		steps = append(steps, mockStep{fmt.Sprintf("[mock] %d photos copied", len(s.Photos)), false})
+	}
 	running := "Menjalankan website"
 	if s.isApp() {
 		running = "Menjalankan aplikasi"
@@ -140,6 +143,8 @@ func (m MockExecutor) CheckFiles(_ context.Context, _ Target, deploymentIDs []in
 	}
 	return out, nil
 }
+
+func (m MockExecutor) LimitFiles(context.Context, Target, int64, int) error { return nil }
 
 func (m MockExecutor) FilesState(_ context.Context, _ Target, deploymentID int64) (string, error) {
 	return fmt.Sprintf("simulated files of %d", deploymentID), nil

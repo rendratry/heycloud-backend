@@ -23,10 +23,10 @@ func TestFilesOfABackend(t *testing.T) {
 		t.Fatalf("the folders must show right after the deployment: %v", got)
 	}
 
-	// A page has no files to keep.
+	// A page has photos, but no files to keep.
 	ids, inv := b.client.place(object{"package_id": 1, "site": object{"site_name": "Toko", "subdomain": "toko-budi", "template_id": 1}})
 	b.client.pay(inv)
-	if d := b.admin.awaitStatus(ids[0], "active"); d["storage"] != nil || b.exec.lastSite().Files != nil {
+	if d := b.admin.awaitStatus(ids[0], "active"); num(d["storage"].(object)["limit_mb"]) != 1024 || b.exec.lastSite().Files != nil {
 		t.Fatalf("unexpected deployment %v", d)
 	}
 

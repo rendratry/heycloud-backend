@@ -212,6 +212,10 @@ func (f *fakeExecutor) CheckFiles(_ context.Context, _ orchestrator.Target, ids 
 	return out, nil
 }
 
+func (f *fakeExecutor) LimitFiles(_ context.Context, t orchestrator.Target, id int64, limitMB int) error {
+	return f.record(fmt.Sprintf("limit-files:%d:%d", id, limitMB), t)
+}
+
 func (f *fakeExecutor) FilesState(_ context.Context, t orchestrator.Target, _ int64) (string, error) {
 	return "state of " + f.getFiles(t.IP), f.record("files-state", t)
 }

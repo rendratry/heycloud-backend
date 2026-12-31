@@ -133,6 +133,8 @@ func (s *Store) EraseUser(ctx context.Context, u domain.User) error {
 		`DELETE m FROM support_messages m JOIN support_tickets t ON t.id = m.ticket_id WHERE t.user_id = ?`,
 		`DELETE FROM support_tickets WHERE user_id = ?`,
 		`DELETE l FROM deployment_logs l JOIN deployments d ON d.id = l.deployment_id WHERE d.user_id = ?`,
+		// The files go with the next sweep.
+		`DELETE p FROM site_photos p JOIN deployments d ON d.id = p.deployment_id WHERE d.user_id = ?`,
 		// The name of the service stays: it is on the invoice.
 		`UPDATE deployments SET content = NULL, encrypted_env = NULL, repo_or_image = '', upload_id = NULL WHERE user_id = ?`,
 	} {
