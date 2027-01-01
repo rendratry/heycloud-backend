@@ -45,6 +45,13 @@ func (s *Store) LinkGoogle(ctx context.Context, userID int64, subject string) er
 	return err
 }
 
+// ClientsToRemind lists clients who signed up in a period, want reminders, and
+// did not get the email that keyPrefix and their id name.
+func (s *Store) ClientsToRemind(ctx context.Context, from, to int64, keyPrefix string) (out []domain.User, err error) {
+	return out, s.list(ctx, &out, `SELECT u.* FROM users u WHERE u.role = 'client' AND u.is_active AND u.deleted_at IS NULL AND u.email_reminders
+		AND u.created_at BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM emails e WHERE e.dedupe_key = CONCAT(?, u.id)) ORDER BY u.id`, from, to, keyPrefix)
+}
+
 // MarkEmailVerified does nothing when the user has another address by now.
 func (s *Store) MarkEmailVerified(ctx context.Context, userID int64, email string) error {
 	now := Now()

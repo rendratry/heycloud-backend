@@ -7167,7 +7167,7 @@ components:
       properties:
         email_reminders:
           type: boolean
-          description: Reminders before a renewal is due.
+          description: Reminders before a renewal is due, and before the voucher for new clients ends.
         email_tickets:
           type: boolean
           description: Answers to support tickets.

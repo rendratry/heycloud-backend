@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/repository"
@@ -228,6 +231,61 @@ type WelcomeOffer struct {
 	ClaimUntil     int64             `json:"claim_until"`
 	// EmailVerified is false when the client has to confirm their address first.
 	EmailVerified bool `json:"email_verified"`
+}
+
+func (o WelcomeOffer) freeMonth() bool {
+	return o.DiscountType == domain.DiscountPercent && o.DiscountValue == 100 && o.MaxDiscountIDR == nil && o.BillingCycle != nil && *o.BillingCycle == domain.CycleMonthly
+}
+
+const (
+	// offerReminder is how long before the end a client is reminded.
+	offerReminder = 3 * 24 * time.Hour
+	// minRemindedDays leaves out offers that end soon after signing up.
+	minRemindedDays = 7
+)
+
+// RemindOffers emails clients whose voucher for new clients ends soon. Each
+// client gets one email per voucher, and none once it was used.
+func (b *Billing) RemindOffers(ctx context.Context) error {
+	if !b.Mail.Enabled() {
+		return nil
+	}
+	now := time.Now()
+	vouchers, err := b.Store.NewUserVouchers(ctx, now.UnixMilli())
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, v := range vouchers {
+		if *v.NewUserDays < minRemindedDays {
+			continue
+		}
+		oldest := now.AddDate(0, 0, -*v.NewUserDays)
+		users, err := b.Store.ClientsToRemind(ctx, oldest.UnixMilli(), oldest.Add(offerReminder).UnixMilli(), offerEndingKey(v.ID, 0))
+		if err != nil {
+			return err
+		}
+		for _, u := range users {
+			offer, err := b.WelcomeOffer(ctx, u)
+			if err == nil && offer != nil && offer.Code == v.Code {
+				err = b.Mail.offerEnding(ctx, b.Store, u, v.ID, *offer)
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("remind client %d of voucher %d: %w", u.ID, v.ID, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// offerEndingKey names the email. Without a user it is the start of all keys
+// for the voucher.
+func offerEndingKey(voucherID, userID int64) string {
+	key := fmt.Sprintf("offer-ending:%d:", voucherID)
+	if userID != 0 {
+		key += strconv.FormatInt(userID, 10)
+	}
+	return key
 }
 
 // WelcomeOffer returns the newest voucher for new clients that the client can

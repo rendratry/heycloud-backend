@@ -314,7 +314,11 @@ func (s *Deployments) syncDomain(ctx context.Context, id int64) error {
 		return nil // recheckSSL goes on
 	}
 	log(domain.LevelInfo, "Sertifikat SSL aktif", true)
-	return s.Store.SetSSLStatus(ctx, id, domain.SSLActive)
+	if err := s.Store.SetSSLStatus(ctx, id, domain.SSLActive); err != nil {
+		return err
+	}
+	s.announce(ctx, id)
+	return nil
 }
 
 // publishHosts gives the node the current hostnames. It returns the node only
