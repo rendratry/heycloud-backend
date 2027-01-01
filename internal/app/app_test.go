@@ -884,7 +884,7 @@ func TestLegacyPagesAreAdopted(t *testing.T) {
 
 func TestDomainCheck(t *testing.T) {
 	s := newEnv(t).anonymous()
-	if got := s.want(200, "GET", "/domains/check?name=tokobudi", nil); len(got["results"].([]any)) != 4 || got["simulated"] != true {
+	if got := s.want(200, "GET", "/domains/check?name=tokobudi", nil); len(got["results"].([]any)) != 5 || got["simulated"] != true || got["for_sale"] != true {
 		t.Fatalf("unexpected %v", got)
 	}
 	s.want(200, "GET", "/domains/check?name=tokobudi.my.id", nil)

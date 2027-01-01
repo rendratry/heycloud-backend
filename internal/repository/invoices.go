@@ -36,9 +36,9 @@ func (s *Store) NextInvoiceNumber(ctx context.Context, year int) (string, error)
 func (s *Store) CreateInvoice(ctx context.Context, i *domain.Invoice) (err error) {
 	i.CreatedAt = Now()
 	i.ID, err = s.insert(ctx, `INSERT INTO invoices
-		(invoice_number, user_id, deployment_id, renewal_of, upgrade_of, description, description_en, subtotal_idr, discount_idr, amount_idr, credit_idr, voucher_id, voucher_code,
+		(invoice_number, user_id, deployment_id, renewal_of, upgrade_of, domain_id, description, description_en, subtotal_idr, discount_idr, amount_idr, credit_idr, voucher_id, voucher_code,
 		 billing_cycle, period_start, period_end, renewal_notice, status, payment_provider, due_at, created_at)
-		VALUES (:invoice_number, :user_id, :deployment_id, :renewal_of, :upgrade_of, :description, :description_en, :subtotal_idr, :discount_idr, :amount_idr, :credit_idr, :voucher_id, :voucher_code,
+		VALUES (:invoice_number, :user_id, :deployment_id, :renewal_of, :upgrade_of, :domain_id, :description, :description_en, :subtotal_idr, :discount_idr, :amount_idr, :credit_idr, :voucher_id, :voucher_code,
 		 :billing_cycle, :period_start, :period_end, :renewal_notice, :status, :payment_provider, :due_at, :created_at)`, i)
 	return err
 }
@@ -122,10 +122,13 @@ func (s *Store) OverdueInvoices(ctx context.Context, ordersBefore, renewalsBefor
 		ORDER BY due_at LIMIT 100`, ordersBefore, renewalsBefore)
 }
 
+// noDomainRenewal leaves out invoices for another year of a domain.
+const noDomainRenewal = `NOT EXISTS (SELECT 1 FROM domains x WHERE x.id = invoices.domain_id AND x.invoice_id <> invoices.id)`
+
 // CountUnpaidOrders leaves out renewals, which are not the client's own doing,
 // and upgrades, of which a service has one at a time.
 func (s *Store) CountUnpaidOrders(ctx context.Context, userID int64) (n int, err error) {
-	return n, s.get(ctx, &n, `SELECT COUNT(*) FROM invoices WHERE user_id = ? AND status = 'unpaid' AND renewal_of IS NULL AND upgrade_of IS NULL`, userID)
+	return n, s.get(ctx, &n, `SELECT COUNT(*) FROM invoices WHERE user_id = ? AND status = 'unpaid' AND renewal_of IS NULL AND upgrade_of IS NULL AND `+noDomainRenewal, userID)
 }
 
 // AddCredit changes what the renewals of an order still have to give back.

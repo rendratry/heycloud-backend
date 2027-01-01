@@ -59,6 +59,10 @@ type Config struct {
 	CloudflareAPIToken string
 	CloudflareZoneID   string
 
+	// Both are empty while domains are only sold in development, simulated.
+	RNAResellerID string
+	RNAAPIKey     string
+
 	// Backup is empty when no storage for database backups is set.
 	Backup backup.S3Config
 	// BackupRetentionDays applies to databases without the backup add-on.
@@ -126,6 +130,8 @@ func Load() (*Config, error) {
 		ClamAVAddr:         get("CLAMAV_ADDR", ""),
 		CloudflareAPIToken: get("CLOUDFLARE_API_TOKEN", ""),
 		CloudflareZoneID:   get("CLOUDFLARE_ZONE_ID", ""),
+		RNAResellerID:      get("RNA_RESELLER_ID", ""),
+		RNAAPIKey:          get("RNA_API_KEY", ""),
 		Backup: backup.S3Config{Endpoint: get("BACKUP_S3_ENDPOINT", ""), Region: get("BACKUP_S3_REGION", ""), Bucket: get("BACKUP_S3_BUCKET", ""),
 			AccessKeyID: get("BACKUP_S3_ACCESS_KEY_ID", ""), SecretAccessKey: get("BACKUP_S3_SECRET_ACCESS_KEY", "")},
 		IPaymuEnv:          get("IPAYMU_ENV", "sandbox"),
@@ -236,6 +242,13 @@ func Load() (*Config, error) {
 	// The nodes of the mock orchestrator have made-up addresses.
 	if c.CloudflareAPIToken != "" && c.OrchestratorMode != ModeLive {
 		fail("CLOUDFLARE_API_TOKEN needs ORCHESTRATOR_MODE=live")
+	}
+	if (c.RNAResellerID == "") != (c.RNAAPIKey == "") {
+		fail("RNA_RESELLER_ID and RNA_API_KEY must be set together")
+	}
+	// Bought domains point at the nodes, and registrations cost real money.
+	if c.RNAAPIKey != "" && c.OrchestratorMode != ModeLive {
+		fail("RNA_API_KEY needs ORCHESTRATOR_MODE=live")
 	}
 	if c.BackupRetentionDays, err = strconv.Atoi(get("BACKUP_RETENTION_DAYS", "1")); err != nil || c.BackupRetentionDays < 1 {
 		fail("BACKUP_RETENTION_DAYS must be a positive integer")

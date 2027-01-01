@@ -37,7 +37,7 @@ func (s *Store) Totals(ctx context.Context, from, to int64) (t Totals, err error
 		CAST(COALESCE(SUM(status = 'unpaid'), 0) AS SIGNED) AS unpaid,
 		CAST(COALESCE(SUM(status = 'expired'), 0) AS SIGNED) AS expired,
 		CAST(COALESCE(SUM(status = 'cancelled'), 0) AS SIGNED) AS cancelled
-		FROM invoices WHERE renewal_of IS NULL AND upgrade_of IS NULL AND created_at >= ? AND created_at < ?`, from, to); err != nil {
+		FROM invoices WHERE renewal_of IS NULL AND upgrade_of IS NULL AND `+noDomainRenewal+` AND created_at >= ? AND created_at < ?`, from, to); err != nil {
 		return t, err
 	}
 	return t, s.get(ctx, &t.NewCustomers, `SELECT COUNT(*) FROM users WHERE role = 'client' AND created_at >= ? AND created_at < ?`, from, to)
@@ -65,7 +65,8 @@ func (s *Store) CustomersByDay(ctx context.Context, from, to, offset int64) (out
 }
 
 type OrderKind struct {
-	// Kind is a product, or backend_database for both on one invoice.
+	// Kind is a product, backend_database for both on one invoice, or domain for
+	// an invoice without any service.
 	Kind       string `db:"kind" json:"kind"`
 	Orders     int    `db:"orders" json:"orders"`
 	RevenueIDR int64  `db:"revenue_idr" json:"revenue_idr"`
@@ -78,13 +79,14 @@ func (s *Store) OrderKinds(ctx context.Context, from, to int64) ([]OrderKind, er
 	out := []OrderKind{}
 	return out, s.list(ctx, &out, `SELECT kind, COUNT(*) AS orders, CAST(SUM(amount_idr) AS SIGNED) AS revenue_idr
 		FROM (SELECT x.amount_idr, CASE
+				WHEN x.domain_id IS NOT NULL THEN 'domain'
 				WHEN x.sites AND x.apps THEN 'bundle'
 				WHEN x.sites THEN 'landing_page'
 				WHEN x.apps AND x.dbs THEN 'backend_database'
 				WHEN x.apps THEN 'backend'
 				WHEN x.dbs THEN 'database'
 				ELSE 'other' END AS kind
-			FROM (SELECT i.amount_idr,
+			FROM (SELECT i.amount_idr, i.domain_id,
 				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = `+orderOf+` AND d.template_type NOT IN ('docker_app','git_app','zip_app','database')) AS sites,
 				EXISTS (SELECT 1 FROM deployments d WHERE d.invoice_id = `+orderOf+` AND d.template_type IN ('docker_app','git_app','zip_app')) AS apps,
 				EXISTS (SELECT 1 FROM client_databases c WHERE c.invoice_id = `+orderOf+`) AS dbs

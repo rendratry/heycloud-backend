@@ -234,8 +234,10 @@ type Deployment struct {
 	SiteName           string  `db:"site_name"`
 	Subdomain          *string `db:"subdomain"`
 	CustomDomain       *string `db:"custom_domain"` // only next to a Subdomain
-	DomainState        string  `db:"domain_state"`
-	DomainCheckAt      *int64  `db:"domain_checked_at"`
+	// DomainWWW means that the www name of CustomDomain is served as well.
+	DomainWWW     bool   `db:"domain_www"`
+	DomainState   string `db:"domain_state"`
+	DomainCheckAt *int64 `db:"domain_checked_at"`
 	// HostsStale means the node still serves the previous hostnames.
 	HostsStale    bool    `db:"hosts_stale"`
 	TemplateType  string  `db:"template_type"`
@@ -545,7 +547,9 @@ type Invoice struct {
 	// RenewalOf is the order whose services get another term. Nil on orders.
 	RenewalOf *int64 `db:"renewal_of" json:"renewal_of"`
 	// UpgradeOf is the order whose services get a bigger package.
-	UpgradeOf   *int64 `db:"upgrade_of" json:"upgrade_of"`
+	UpgradeOf *int64 `db:"upgrade_of" json:"upgrade_of"`
+	// DomainID is set when the invoice pays for nothing but a domain.
+	DomainID    *int64 `db:"domain_id" json:"domain_id"`
 	Description string `db:"description" json:"description"`
 	// DescriptionEN is empty on invoices from before there was English.
 	DescriptionEN string `db:"description_en" json:"description_en"`

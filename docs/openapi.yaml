@@ -1296,7 +1296,7 @@ paths:
         in: query
         schema:
           type: string
-        description: tokoku checks .id, .my.id, .com and .biz.id; tokoku.id checks one.
+        description: tokoku checks every extension on sale; tokoku.id checks one.
         required: true
       responses:
         '200':
@@ -1314,6 +1314,25 @@ paths:
           $ref: '#/components/responses/Error'
         '429':
           $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/domains/prices:
+    get:
+      tags:
+      - Catalogue
+      summary: Extensions on sale
+      operationId: getApiV1DomainsPrices
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DomainPrices'
+                required:
+                - data
       security: []
   /api/v1/subdomains/check:
     get:
@@ -3208,6 +3227,49 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/deployments/{id}/domain/purchase:
+    post:
+      tags:
+      - Client
+      summary: Buy a domain for a service
+      operationId: postApiV1DeploymentsByidDomainPurchase
+      description: >-
+        Returns an invoice for the first year. Once it is paid, the domain is registered and joins the service by itself. Errors: domain_unavailable, domain_sales_off, unsupported_tld, invalid_domain, registrar_unavailable, not_a_website, too_many_unpaid_orders.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DomainPurchase'
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/domain/check:
     post:
       tags:
@@ -3315,6 +3377,76 @@ paths:
         '409':
           $ref: '#/components/responses/Error'
         '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/domains:
+    get:
+      tags:
+      - Client
+      summary: Domains that I bought
+      operationId: getApiV1Domains
+      parameters:
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SoldDomain'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/domains/{id}/renewal:
+    post:
+      tags:
+      - Client
+      summary: Renewal invoice of a domain
+      operationId: postApiV1DomainsByidRenewal
+      description: >-
+        Returns the open renewal, or creates one for another year. Errors: domain_not_renewable.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Invoice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
           $ref: '#/components/responses/Error'
   /api/v1/invoices:
     get:
@@ -5747,6 +5879,158 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/domains:
+    get:
+      x-features:
+      - domains
+      tags:
+      - Admin billing
+      summary: Sold domains, newest first
+      operationId: getApiV1AdminDomains
+      description: >-
+        trouble lists what the registrar did not accept.
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - trouble
+          - pending_payment
+          - registering
+          - active
+          - failed
+          - expired
+          - cancelled
+      - name: q
+        in: query
+        description: Part of the domain, or of the name or email of the client.
+        schema:
+          type: string
+      - name: page
+        in: query
+        schema:
+          type: integer
+          default: 1
+      - name: per_page
+        in: query
+        schema:
+          type: integer
+          default: 20
+          maximum: 100
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AdminDomain'
+                  meta:
+                    $ref: '#/components/schemas/PageMeta'
+                required:
+                - data
+                - meta
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/domains/{id}/retry:
+    post:
+      x-features:
+      - domains
+      tags:
+      - Admin billing
+      summary: Ask the registrar again now
+      operationId: postApiV1AdminDomainsByidRetry
+      description: >-
+        A failed domain is tried again too. Errors: invalid_state, domain_unavailable.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminDomain'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/domains/prices:
+    get:
+      x-features:
+      - domains
+      tags:
+      - Admin billing
+      summary: Every extension with its prices
+      operationId: getApiV1AdminDomainsPrices
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DomainPrices'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+    put:
+      x-features:
+      - domains
+      tags:
+      - Admin billing
+      summary: Add an extension or change its prices
+      operationId: putApiV1AdminDomainsPrices
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DomainPriceInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DomainPrice'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/vouchers:
     get:
       x-features:
@@ -7311,6 +7595,7 @@ components:
       - customers
       - packages
       - vouchers
+      - domains
       - templates
       - support
     Admin:
@@ -7767,16 +8052,254 @@ components:
               price_yearly_idr:
                 type: integer
                 format: int64
+              renew_yearly_idr:
+                type: integer
+                format: int64
             required:
             - domain
             - available
             - price_yearly_idr
+            - renew_yearly_idr
+        for_sale:
+          type: boolean
+          description: False while domains cannot be bought here.
         simulated:
           type: boolean
           description: True while no real registrar is connected. Do not present these results as real.
       required:
       - results
       - simulated
+      - for_sale
+    DomainPrice:
+      type: object
+      properties:
+        tld:
+          type: string
+          examples:
+          - my.id
+        register_idr:
+          type: integer
+          format: int64
+          description: The first year.
+        renew_idr:
+          type: integer
+          format: int64
+          description: Every further year.
+        is_active:
+          type: boolean
+        position:
+          type: integer
+      required:
+      - tld
+      - register_idr
+      - renew_idr
+      - is_active
+      - position
+    DomainPriceInput:
+      type: object
+      properties:
+        tld:
+          type: string
+          maxLength: 20
+        register_idr:
+          type: integer
+          format: int64
+          minimum: 10000
+        renew_idr:
+          type: integer
+          format: int64
+          minimum: 10000
+        is_active:
+          type: boolean
+      required:
+      - tld
+      - register_idr
+      - renew_idr
+      - is_active
+    DomainPrices:
+      type: object
+      properties:
+        prices:
+          type: array
+          items:
+            $ref: '#/components/schemas/DomainPrice'
+        simulated:
+          type: boolean
+        for_sale:
+          type: boolean
+      required:
+      - prices
+      - simulated
+      - for_sale
+    Registrant:
+      type: object
+      description: The owner of a domain, as the registry records them.
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 100
+        organization:
+          type: string
+          maxLength: 100
+        email:
+          type: string
+          format: email
+          description: Gets a verification email from the registrar.
+        phone:
+          type: string
+          description: An Indonesian mobile number.
+        address:
+          type: string
+          minLength: 5
+          maxLength: 200
+        city:
+          type: string
+          maxLength: 60
+        province:
+          type: string
+          maxLength: 60
+        postal_code:
+          type: string
+          pattern: ^[0-9]{5}$
+      required:
+      - name
+      - email
+      - phone
+      - address
+      - city
+      - province
+      - postal_code
+    DomainPurchase:
+      type: object
+      properties:
+        name:
+          type: string
+          examples:
+          - tokobudi.com
+        contact:
+          $ref: '#/components/schemas/Registrant'
+      required:
+      - name
+      - contact
+    SoldDomain:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        user_id:
+          type: integer
+          format: int64
+        deployment_id:
+          type: integer
+          format: int64
+          description: The service that the domain was bought for.
+        invoice_id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        status:
+          type: string
+          enum:
+          - pending_payment
+          - registering
+          - active
+          - failed
+          - expired
+          - cancelled
+          description: failed means that someone else owns the name, and that staff refunds it.
+        contact:
+          $ref: '#/components/schemas/Registrant'
+        price_idr:
+          type: integer
+          format: int64
+          description: What the first year cost.
+        renew_idr:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: What another year costs today.
+        expires_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        renew_to:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Set while a paid renewal is carried out.
+        renewal_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The open renewal invoice.
+        service_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The service that uses the domain now.
+        service_name:
+          type:
+          - string
+          - 'null'
+        user_name:
+          type: string
+        user_email:
+          type: string
+        created_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+        updated_at:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - id
+      - user_id
+      - deployment_id
+      - invoice_id
+      - name
+      - status
+      - contact
+      - price_idr
+      - renew_idr
+      - expires_at
+      - renew_to
+      - renewal_id
+      - service_id
+      - service_name
+      - user_name
+      - user_email
+      - created_at
+      - updated_at
+    AdminDomain:
+      allOf:
+      - $ref: '#/components/schemas/SoldDomain'
+      - type: object
+        properties:
+          reference:
+            type: string
+            description: The id at the registrar.
+          last_error:
+            type: string
+            description: What the registrar answered to the last attempt. Empty when it worked.
+          next_try_at:
+            type: integer
+            format: int64
+            description: Unix epoch milliseconds (UTC)
+        required:
+        - reference
+        - last_error
+        - next_try_at
     SubdomainCheck:
       type: object
       properties:
@@ -8079,6 +8602,12 @@ components:
         voucher_code:
           type: string
           description: Any letter case.
+        new_domain:
+          allOf:
+          - $ref: '#/components/schemas/DomainPurchase'
+          description: >-
+            Buys a domain for the landing page, or for the backend when there is none. Needs an address without
+            custom_domain. Vouchers do not cover it.
         site:
           allOf:
           - $ref: '#/components/schemas/Address'
@@ -8444,7 +8973,11 @@ components:
           - 'null'
           format: int64
           description: Unix epoch milliseconds (UTC)
+        bought:
+          type: boolean
+          description: Bought here, so its DNS records are set by themselves and dns_records is empty.
       required:
+      - bought
       - name
       - state
       - is_apex
@@ -8769,6 +9302,23 @@ components:
           anyOf:
           - $ref: '#/components/schemas/CustomDomain'
           - type: 'null'
+        coming_domain:
+          type:
+          - object
+          - 'null'
+          description: A domain that was ordered for this service and does not lead to it yet.
+          properties:
+            name:
+              type: string
+            status:
+              type: string
+              enum:
+              - pending_payment
+              - registering
+              - active
+          required:
+          - name
+          - status
         database:
           description: Backends only. Null without one.
           anyOf:
@@ -8849,6 +9399,7 @@ components:
       - ssl_status
       - live_url
       - domain
+      - coming_domain
       - dns_records
       - database
       - update
@@ -8981,6 +9532,12 @@ components:
           - 'null'
           format: int64
           description: The order whose services get a bigger package. Null on orders and renewals.
+        domain_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: Set when the invoice pays for nothing but a domain.
         description:
           type: string
           description: What was bought, such as Backend Kecil + Database Kecil.
@@ -9071,6 +9628,7 @@ components:
       - user_id
       - deployment_id
       - renewal_of
+      - domain_id
       - upgrade_of
       - period_start
       - period_end

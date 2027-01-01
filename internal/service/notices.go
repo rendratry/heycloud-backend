@@ -48,6 +48,10 @@ func (m *Mail) orderPlaced(ctx context.Context, tx *repository.Store, inv domain
 		line = l.Pick("Tagihan upgrade Anda sudah siap. Paket baru dipasang otomatis begitu pembayaran masuk.", "Your upgrade invoice is ready. The new package is applied automatically as soon as your payment arrives.")
 		note = l.Pick("Kalau tidak dibayar sampai batas waktu, upgrade dibatalkan otomatis dan layanan Anda tetap berjalan dengan paket sekarang.", "If it is not paid in time, the upgrade is cancelled automatically and your service keeps running on its current package.")
 	}
+	if inv.DomainID != nil {
+		line = l.Pick("Tagihan domain Anda sudah siap. Domain didaftarkan otomatis begitu pembayaran masuk.", "The invoice for your domain is ready. The domain is registered automatically as soon as your payment arrives.")
+		note = l.Pick("Selama belum dibayar, orang lain masih bisa mendaftarkan domain ini lebih dulu.", "Until it is paid, someone else can still register this domain first.")
+	}
 	return m.Queue(ctx, tx, Email{To: u.Email, Key: fmt.Sprintf("order-placed:%d", inv.ID),
 		ValidFor: time.Until(time.UnixMilli(inv.DueAt)), Message: mail.Message{Language: l,
 			Subject: l.Pick("Tagihan "+inv.InvoiceNumber+" menunggu pembayaran", "Invoice "+inv.InvoiceNumber+" is waiting for payment"), Greeting: u.Name,
@@ -85,6 +89,12 @@ func (m *Mail) paymentReceived(ctx context.Context, tx *repository.Store, inv do
 		return err
 	}
 	switch {
+	case inv.DomainID != nil && !tooLate:
+		message.Lines = []string{l.Pick("Terima kasih, pembayaran domain Anda sudah kami terima. Domain diproses otomatis dalam beberapa menit.", "Thank you, we have received your payment for the domain. It is processed automatically within a few minutes.")}
+	case inv.DomainID != nil:
+		message.Lines = []string{l.Pick("Pembayaran Anda sudah kami terima, tetapi tagihan domain ini sudah ditutup karena melewati batas waktu.", "We have received your payment, but this domain invoice was already closed because it was past due."),
+			l.Pick("Hubungi kami lewat tiket bantuan, supaya kami bisa mengembalikan dana Anda.", "Please open a support ticket, so that we can refund you.")}
+		message.Button = &mail.Button{Label: l.Pick("Buat tiket bantuan", "Open a support ticket"), URL: m.Link("/dashboard/support/new")}
 	case extra && !tooLate:
 		message.Lines = []string{l.Pick("Terima kasih, pembayaran Anda sudah kami terima. Tambahannya aktif dalam beberapa menit, tanpa layanan terputus.", "Thank you, we have received your payment. The add-on is active within a few minutes, without interrupting the service.")}
 	case extra:

@@ -12,6 +12,7 @@ const (
 	FeatureSecurity    = "security"
 	FeatureBackups     = "backups"
 	FeatureOrders      = "orders"
+	FeatureDomains     = "domains"
 	FeatureCustomers   = "customers"
 	FeaturePackages    = "packages"
 	FeatureVouchers    = "vouchers"
@@ -21,7 +22,7 @@ const (
 
 // Features lists every assignable feature, in console order.
 var Features = []string{FeatureOverview, FeatureNodes, FeatureMonitoring, FeatureDeployments, FeatureSecurity, FeatureBackups,
-	FeatureOrders, FeatureCustomers, FeaturePackages, FeatureVouchers, FeatureTemplates, FeatureSupport}
+	FeatureOrders, FeatureDomains, FeatureCustomers, FeaturePackages, FeatureVouchers, FeatureTemplates, FeatureSupport}
 
 // Can reports whether the user may use at least one of the features.
 func (u User) Can(features ...string) bool {

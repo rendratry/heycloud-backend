@@ -64,9 +64,13 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	} else {
 		gateway = payment.NewIPaymu(cfg.IPaymuEnv, cfg.IPaymuVA, cfg.IPaymuAPIKey, cfg.IPaymuCallbackURL)
 	}
-	domains := registrar.MockRegistrar{}
-	if cfg.IsProduction() {
-		slog.Warn("domain checks are simulated until a real registrar is configured")
+	var domains registrar.Registrar = &registrar.Mock{}
+	// Nobody may pay for a domain that is not registered for real.
+	sellsDomains := cfg.Env == "development"
+	if cfg.RNAAPIKey != "" {
+		domains, sellsDomains = registrar.NewRNA(cfg.RNAResellerID, cfg.RNAAPIKey), true
+	} else if !sellsDomains {
+		slog.Warn("RNA_API_KEY is not set: domain checks are simulated and no domains are sold")
 	}
 	var records *dns.Cloudflare
 	if cfg.CloudflareAPIToken != "" {
@@ -110,7 +114,9 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	}
 	deployments.Mail = mailer
 	deployments.GitHub = &service.GitHub{Store: store, Cipher: cipher, Client: github.New(), Secret: cfg.JWTSecret, APIURL: cfg.APIURL, WebURL: cfg.WebURL}
-	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, Mail: mailer, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL}
+	billing := &service.Billing{Store: store, Gateway: gateway, Deployments: deployments, Mail: mailer, SitesDomain: cfg.SitesDomain, WebURL: cfg.WebURL,
+		Registrar: domains, DomainSales: sellsDomains}
+	billing.Init()
 
 	alerts := &service.Alerts{Store: store, Checker: health, Mail: mailer, SitesDomain: cfg.SitesDomain, Recipients: cfg.AlertEmails}
 	mining := &service.Mining{Store: store, Nodes: nodes, Deployments: deployments, Scanner: executor, Alerts: alerts, SitesDomain: cfg.SitesDomain}
@@ -129,7 +135,7 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 		Accounts: &service.Accounts{Auth: auth, TwoStep: twoStep, Mail: mailer, Deployments: deployments, Uploads: uploads, Photos: photos}, Nodes: nodes, Deployments: deployments, Billing: billing,
 		Templates: &service.Templates{Store: store}, Vouchers: &service.Vouchers{Store: store}, Monitoring: monitoring, Alerts: alerts, Mining: mining, Uploads: uploads, Photos: photos,
 		Admins: &service.Admins{Store: store}, Analytics: &service.Analytics{Store: store}, Tickets: &service.Tickets{Store: store, Mail: mailer},
-		Registrar: domains, Mock: mock}
+		Mock: mock}
 	routes, err := api.Routes()
 	return &App{Handler: routes, Google: google, Billing: billing, Nodes: nodes, Monitoring: monitoring, Mail: mailer, Deployments: deployments, Alerts: alerts, Mining: mining, Uploads: uploads, Photos: photos}, err
 }
