@@ -240,10 +240,14 @@ func (a *API) exportAccount(w http.ResponseWriter, r *http.Request) error {
 		}
 		tickets[i] = service.TicketDetail{TicketRow: t, Messages: messages}
 	}
+	connection, err := a.Deployments.GitHub.Connection(ctx, id)
+	if err != nil {
+		return err
+	}
 	w.Header().Set("Content-Disposition", `attachment; filename="data-heycloud.json"`)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"exported_at": repository.Now(), "time_format": "Unix epoch milliseconds (UTC)",
-		"account":  map[string]any{"user": account.User, "has_password": account.HasPassword, "google_linked": account.GoogleLinked, "billing": account.Billing},
+		"account":  map[string]any{"user": account.User, "has_password": account.HasPassword, "google_linked": account.GoogleLinked, "github_login": connection.Login, "billing": account.Billing},
 		"services": services, "invoices": invoices, "tickets": tickets,
 	})
 	return nil

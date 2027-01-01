@@ -15,9 +15,10 @@ func (s *Store) QueueUpdate(ctx context.Context, id int64, uploadID *int64) (boo
 	return n > 0, err
 }
 
-// ClaimUpdate is a compare-and-set, so only one worker carries out an update.
+// ClaimUpdate is a compare-and-set, so only one worker carries out an update. It
+// includes whatever was pushed before.
 func (s *Store) ClaimUpdate(ctx context.Context, id int64) (bool, error) {
-	n, err := s.exec(ctx, `UPDATE deployments SET update_state = 'running', updated_at = ?
+	n, err := s.exec(ctx, `UPDATE deployments SET update_state = 'running', pushed_commit = NULL, updated_at = ?
 		WHERE id = ? AND status = 'active' AND update_state = 'queued'`, Now(), id)
 	return n > 0, err
 }

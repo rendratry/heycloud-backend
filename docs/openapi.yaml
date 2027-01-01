@@ -2174,6 +2174,373 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/github:
+    get:
+      tags:
+      - Client
+      summary: The client's GitHub connection
+      operationId: getApiV1Github
+      description: >-
+        Hide everything about GitHub while enabled is false: a superadmin has not registered Hey Cloud there yet.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/GitHubConnection'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Client
+      summary: Forget the GitHub account
+      operationId: deleteApiV1Github
+      description: >-
+        Services keep running. Those from a chosen repository no longer update until the client connects again.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/GitHubConnection'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+  /api/v1/github/connect:
+    get:
+      tags:
+      - Client
+      summary: Send the browser to GitHub to connect an account
+      operationId: getApiV1GithubConnect
+      description: >-
+        Open as a page in the browser, not with fetch. Ends at /dashboard/github on the website, with github=connected, cancelled, failed or requested. requested means that an owner of the organisation has to approve.
+      responses:
+        '303':
+          description: Redirect
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/github/install:
+    get:
+      tags:
+      - Client
+      summary: Send the browser to GitHub to choose repositories
+      operationId: getApiV1GithubInstall
+      description: >-
+        Open as a page in the browser, not with fetch. Adds or removes repositories. Ends like /github/connect.
+      responses:
+        '303':
+          description: Redirect
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/github/callback:
+    get:
+      tags:
+      - Client
+      summary: Return address for GitHub after connecting
+      operationId: getApiV1GithubCallback
+      description: >-
+        Called by the browser on the way back from GitHub.
+      parameters:
+      - name: code
+        in: query
+        schema:
+          type: string
+      - name: state
+        in: query
+        schema:
+          type: string
+      - name: error
+        in: query
+        schema:
+          type: string
+      responses:
+        '303':
+          description: Redirect
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/github/installed:
+    get:
+      tags:
+      - Client
+      summary: Return address for GitHub after choosing repositories
+      operationId: getApiV1GithubInstalled
+      description: >-
+        Called by the browser on the way back from GitHub. The installation in the address is not trusted.
+      parameters:
+      - name: setup_action
+        in: query
+        schema:
+          type: string
+      responses:
+        '303':
+          description: Redirect
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+  /api/v1/github/repositories:
+    get:
+      tags:
+      - Client
+      summary: Repositories the client shared with Hey Cloud
+      operationId: getApiV1GithubRepositories
+      description: >-
+        Newest first. Errors: github_not_connected, github_expired (409), github_unreachable (503).
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GitHubRepository'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /api/v1/github/branches:
+    get:
+      tags:
+      - Client
+      summary: Branches of a repository
+      operationId: getApiV1GithubBranches
+      description: >-
+        Errors: github_not_connected, github_expired, github_no_access (409), github_unreachable (503).
+      parameters:
+      - name: repository
+        in: query
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: string
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
+  /api/v1/webhooks/github:
+    post:
+      tags:
+      - System
+      summary: Pushes reported by GitHub
+      operationId: githubWebhook
+      description: >-
+        Called by GitHub, signed with X-Hub-Signature-256. A push to the branch of a service with auto_deploy updates it like POST /deployments/{id}/update. Several pushes during an update become one more update.
+      responses:
+        '204':
+          description: Done
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/deployments/{id}/auto-deploy:
+    put:
+      tags:
+      - Client
+      summary: Turn deploying on every push on or off
+      operationId: putApiV1DeploymentsByidAutoDeploy
+      description: >-
+        Only for services from a repository chosen through GitHub. Errors: invalid_state.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+              required:
+              - enabled
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Deployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/github:
+    get:
+      tags:
+      - Admin
+      summary: The GitHub App of Hey Cloud
+      operationId: getApiV1AdminGithub
+      description: >-
+        Superadmins only.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/GitHubApp'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Admin
+      summary: Start registering Hey Cloud on GitHub
+      operationId: postApiV1AdminGithub
+      description: >-
+        Superadmins only. Submit an HTML form with the field manifest to url. GitHub shows a page to confirm, and the browser then comes back to /admin/github on the website with github=registered or failed. Errors: github_registered, github_needs_https (409), invalid_organization.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                organization:
+                  type: string
+                  description: Owner of the app on GitHub. Empty for the account that is signed in there.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      url:
+                        type: string
+                      manifest:
+                        type: string
+                    required:
+                    - url
+                    - manifest
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Admin
+      summary: Forget the GitHub App
+      operationId: deleteApiV1AdminGithub
+      description: >-
+        Superadmins only. All clients have to connect again. The app itself stays on GitHub until it is deleted there.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/GitHubApp'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/github/registered:
+    get:
+      tags:
+      - Admin
+      summary: Return address for GitHub after registering
+      operationId: getApiV1AdminGithubRegistered
+      description: >-
+        Called by the browser on the way back from GitHub.
+      parameters:
+      - name: code
+        in: query
+        schema:
+          type: string
+      - name: state
+        in: query
+        schema:
+          type: string
+      responses:
+        '303':
+          description: Redirect
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
   /api/v1/deployments/{id}/update:
     get:
       tags:
@@ -2182,7 +2549,7 @@ paths:
       operationId: getApiV1DeploymentsByidUpdate
       description: >-
         Services from a Docker image or Git repository, while status is active. Compares what runs with the image tag in its registry, or
-        the default branch of the repository. Takes a few seconds. At most 20 per minute. Errors: invalid_state, update_running,
+        the branch of the repository. Takes a few seconds. At most 20 per minute. Errors: invalid_state, update_running,
         no_update_check (a ZIP has nothing to compare with), source_unavailable, and 503 update_check_failed.
       parameters:
       - name: id
@@ -7390,6 +7757,92 @@ components:
       description: >-
         At least one of subdomain and custom_domain is required. Without a subdomain the site gets one made from the
         custom domain, because that is what the CNAME points to.
+    GitHubSource:
+      type: object
+      description: A repository chosen through the client's GitHub connection, private or public. Without it, a git_app source is a public address.
+      properties:
+        repo_id:
+          type: integer
+          format: int64
+        branch:
+          type: string
+          maxLength: 255
+      required:
+      - repo_id
+      - branch
+    GitHubConnection:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+        login:
+          type: string
+          nullable: true
+          description: Null while no account is connected.
+      required:
+      - enabled
+      - login
+    GitHubRepository:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        full_name:
+          type: string
+        url:
+          type: string
+        private:
+          type: boolean
+        default_branch:
+          type: string
+      required:
+      - id
+      - full_name
+      - url
+      - private
+      - default_branch
+    GitHubApp:
+      type: object
+      properties:
+        app:
+          type: object
+          nullable: true
+          properties:
+            app_id:
+              type: integer
+              format: int64
+            slug:
+              type: string
+            name:
+              type: string
+            owner:
+              type: string
+            created_at:
+              type: integer
+              format: int64
+            last_event_at:
+              type: integer
+              format: int64
+              nullable: true
+              description: When GitHub last reported something.
+        can_register:
+          type: boolean
+          description: False while API_URL is not a public https address.
+        api_url:
+          type: string
+        accounts:
+          type: integer
+          description: Clients that connected GitHub.
+        services:
+          type: integer
+          description: Services from a repository chosen through GitHub.
+      required:
+      - app
+      - can_register
+      - api_url
+      - accounts
+      - services
     AppSource:
       type: object
       properties:
@@ -7414,6 +7867,10 @@ components:
           minimum: 1
           maximum: 65535
           description: The port the application listens on, also given to it as PORT.
+        github:
+          allOf:
+          - $ref: '#/components/schemas/GitHubSource'
+          nullable: true
       required:
       - source_type
       - container_port
@@ -8266,6 +8723,27 @@ components:
           anyOf:
           - $ref: '#/components/schemas/Database'
           - type: 'null'
+        github:
+          type: object
+          nullable: true
+          description: Only for services from a repository chosen through GitHub.
+          properties:
+            branch:
+              type: string
+            auto_deploy:
+              type: boolean
+              description: Every push to the branch updates the service.
+            commit:
+              type: string
+              nullable: true
+              description: The commit that runs now.
+            commit_message:
+              type: string
+          required:
+          - branch
+          - auto_deploy
+          - commit
+          - commit_message
         update:
           description: Backends only, null for websites. The application keeps running during an update.
           anyOf:
@@ -8303,6 +8781,7 @@ components:
           format: int64
           description: Unix epoch milliseconds (UTC)
       required:
+      - github
       - storage
       - id
       - package_id

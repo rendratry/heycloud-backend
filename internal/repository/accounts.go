@@ -129,6 +129,7 @@ func (s *Store) EraseUser(ctx context.Context, u domain.User) error {
 	}
 	for _, query := range []string{
 		`DELETE FROM user_identities WHERE user_id = ?`,
+		`DELETE FROM github_accounts WHERE user_id = ?`,
 		`DELETE FROM two_step_logins WHERE user_id = ?`,
 		`DELETE FROM billing_profiles WHERE user_id = ?`,
 		`DELETE m FROM support_messages m JOIN support_tickets t ON t.id = m.ticket_id WHERE t.user_id = ?`,
@@ -137,7 +138,8 @@ func (s *Store) EraseUser(ctx context.Context, u domain.User) error {
 		// The files go with the next sweep.
 		`DELETE p FROM site_photos p JOIN deployments d ON d.id = p.deployment_id WHERE d.user_id = ?`,
 		// The name of the service stays: it is on the invoice.
-		`UPDATE deployments SET content = NULL, encrypted_env = NULL, repo_or_image = '', upload_id = NULL WHERE user_id = ?`,
+		`UPDATE deployments SET content = NULL, encrypted_env = NULL, repo_or_image = '', upload_id = NULL,
+			github_repo_id = NULL, git_branch = '', pushed_commit = NULL, git_commit = NULL, git_commit_message = '' WHERE user_id = ?`,
 	} {
 		if _, err := s.exec(ctx, query, u.ID); err != nil {
 			return err

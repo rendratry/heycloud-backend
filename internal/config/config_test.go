@@ -28,7 +28,7 @@ func TestLoad(t *testing.T) {
 
 func TestLoadProduction(t *testing.T) {
 	setValid(t)
-	for k, v := range map[string]string{"APP_ENV": "production", "ORCHESTRATOR_MODE": "live", "WEB_URL": "https://heycloud.id", "IPAYMU_ENV": "production",
+	for k, v := range map[string]string{"APP_ENV": "production", "ORCHESTRATOR_MODE": "live", "WEB_URL": "https://heycloud.id", "API_URL": "https://api.heycloud.id", "IPAYMU_ENV": "production",
 		"IPAYMU_VA": "1", "IPAYMU_API_KEY": "key", "IPAYMU_CALLBACK_URL": "https://api.heycloud.id/api/v1/webhooks/ipaymu", "CORS_ALLOWED_ORIGINS": ""} {
 		t.Setenv(k, v)
 	}
@@ -86,6 +86,21 @@ func TestLoadGoogle(t *testing.T) {
 	t.Setenv("GOOGLE_REDIRECT_URL", "")
 	t.Setenv("APP_ENV", "staging")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "https://") {
+		t.Errorf("plain http must be refused outside development, got %v", err)
+	}
+}
+
+func TestLoadAPIURL(t *testing.T) {
+	setValid(t)
+	for value, valid := range map[string]bool{"": true, "https://api.heycloud.id/": true, "api.heycloud.id": false, "https://heycloud.id/api": false} {
+		t.Setenv("API_URL", value)
+		if _, err := Load(); valid != (err == nil) || err != nil && !strings.Contains(err.Error(), "API_URL") {
+			t.Errorf("API_URL %q: %v", value, err)
+		}
+	}
+	t.Setenv("API_URL", "")
+	t.Setenv("APP_ENV", "staging")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "API_URL must start with https://") {
 		t.Errorf("plain http must be refused outside development, got %v", err)
 	}
 }

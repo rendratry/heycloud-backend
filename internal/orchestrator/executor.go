@@ -31,8 +31,13 @@ type Site struct {
 	Hosts        []string
 	Template     string
 	RepoOrImage  string
-	Port         int
-	WhatsApp     string
+	// Branch is empty for the default branch of the repository.
+	Branch string
+	// GitToken makes a short-lived token that reads the repository, nil for a
+	// public one. It is only used by Provision and Update.
+	GitToken func(ctx context.Context) (string, error)
+	Port     int
+	WhatsApp string
 	// Page is the rendered index.html, empty when content comes from elsewhere.
 	Page string
 	// Photos are shown on Page, at /photos/<name>.

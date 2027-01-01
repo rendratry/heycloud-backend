@@ -267,6 +267,16 @@ type Deployment struct {
 	// UpdateError tells the client why the last update failed.
 	UpdateError    *string `db:"update_error"`
 	UpdateUploadID *int64  `db:"update_upload_id"`
+	// GitHubRepoID is set when the repository comes from the client's GitHub
+	// account. A public address has none, and no branch either.
+	GitHubRepoID *int64 `db:"github_repo_id"`
+	GitBranch    string `db:"git_branch"`
+	// AutoDeploy updates the service after every push to GitBranch.
+	AutoDeploy bool `db:"auto_deploy"`
+	// PushedCommit waits for a deployment. GitCommit is the one that runs.
+	PushedCommit     *string `db:"pushed_commit"`
+	GitCommit        *string `db:"git_commit"`
+	GitCommitMessage string  `db:"git_commit_message"`
 }
 
 const (

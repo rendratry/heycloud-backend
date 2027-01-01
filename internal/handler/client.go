@@ -247,6 +247,8 @@ type deploymentView struct {
 	Database *databaseView `json:"database"`
 	// Update is nil for services without code of the client. The application keeps running during one.
 	Update *updateView `json:"update"`
+	// GitHub is nil unless the code comes from the client's GitHub account.
+	GitHub *githubView `json:"github"`
 	// Storage is nil when the service keeps no files or photos.
 	Storage *storageView `json:"storage"`
 	// SuspendedUnpaid means that paying the renewal brings the service back.
@@ -265,6 +267,14 @@ type updateView struct {
 	State string `json:"state"`
 	// Error is in Indonesian, and only set when the last update failed.
 	Error *string `json:"error"`
+}
+
+type githubView struct {
+	Branch     string `json:"branch"`
+	AutoDeploy bool   `json:"auto_deploy"`
+	// Commit is the version that runs, null while it is not known.
+	Commit        *string `json:"commit"`
+	CommitMessage string  `json:"commit_message"`
 }
 
 // storageView is about the files that a backend keeps between deployments, or
@@ -421,6 +431,9 @@ func (a *API) view(d repository.DeploymentRow) deploymentView {
 	}
 	if d.Source() != "" {
 		v.Update = &updateView{d.UpdateState, d.UpdateError}
+	}
+	if d.GitHubRepoID != nil {
+		v.GitHub = &githubView{d.GitBranch, d.AutoDeploy, d.GitCommit, d.GitCommitMessage}
 	}
 	if d.CustomDomain != nil && d.Subdomain != nil {
 		name, host := *d.CustomDomain, service.DNSHost(*d.CustomDomain)

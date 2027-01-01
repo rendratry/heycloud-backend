@@ -41,7 +41,7 @@ By default nothing outside your machine is touched: nodes and payments are simul
 | Product | What the client gets | Runs as |
 | --- | --- | --- |
 | `landing_page` | A website from Git, a Docker image or a ZIP, or a page from a template with room for photos | nginx container, or one with the client's own code |
-| `backend` | Their own app, from a checked ZIP, a public Docker image or a public Git repository with a `Dockerfile` | the client's container |
+| `backend` | Their own app, from a checked ZIP, a public Docker image or a Git repository with a `Dockerfile` | the client's container |
 | `database` | Private MySQL, MariaDB, PostgreSQL or Valkey server, on its own or as an add-on to a backend | its own container, on the backend's network or behind a gate |
 | `bundle` | One of each, for one price | the packages it names |
 
@@ -193,7 +193,7 @@ The website is in Indonesian and English. `users.language` is `id` or `en` and d
 
 ## Updates without downtime
 
-`POST /api/v1/deployments/{id}/update` brings a client's application to its newest version while the old one keeps serving. `GET` on the same path first tells whether there is one: the node compares the running image digest with the registry, or the running commit with the default branch. An application from a ZIP is updated with a new upload, which passes the same checks.
+`POST /api/v1/deployments/{id}/update` brings a client's application to its newest version while the old one keeps serving. `GET` on the same path first tells whether there is one: the node compares the running image digest with the registry, or the running commit with the chosen branch, which is the default one unless the client picked another through GitHub. An application from a ZIP is updated with a new upload, which passes the same checks.
 
 `node.sh update` builds or pulls the new version, starts it as a second container, and waits until it opens its port. It must survive the first seconds, and must not answer `/` with a 5xx error unless the old version does too. Only then Caddy moves over, and the old container gets time to finish its requests. If anything fails before that, the new container is removed and the old one was never touched.
 
@@ -237,6 +237,25 @@ The client's environment variables are available while building, so `VITE_*` and
 **Landing pages** take the same three sources, and no files are kept for them. Their packages have little memory, so a project without a Dockerfile must end up as static files: `needs_server` on the upload is true for the others, such as Next.js without `output: "export"`, and the API then points to a backend. A Git repository needs no Dockerfile here: the node clones it, and `prepareSource` in `ssh.go` runs the same detection on its main folder. A template is the fourth way.
 
 **Settings.** `CLAMAV_ADDR` is required outside development; without it uploads are switched off. ClamAV needs about 2 GB of memory and no public port. `UPLOAD_DIR` keeps the approved projects and, in `photos`, the photos of landing pages. Later deployments and migrations need both, so include it in backups. Uploads that no service uses are deleted after a day. A reverse proxy in front of the API must allow request bodies of 50 MB.
+
+## GitHub
+
+Clients connect their GitHub account, choose a repository (private too) and a branch, and from then on every push updates the service. It works for landing pages and backends, and uses a GitHub App, which is free.
+
+**Register Hey Cloud once.** The API must already run on a public https address, because GitHub reports pushes to it:
+
+1. Set `API_URL=https://api.heycloud.id` and restart the API.
+2. Sign in to github.com with the account that should own the app. To let an organisation own it, be an owner there.
+3. Sign in to Hey Cloud as superadmin, open `/admin/github` and press the button. Enter the organisation first if there is one.
+4. Confirm the name on GitHub's page. GitHub sends you back, and clients can connect right away.
+
+There are no keys to copy: GitHub hands them to the API, which stores them encrypted. The app asks for read access to code and metadata, and nothing else. On your own machine the page explains that an https address is missing; a tunnel to the API and its address in `API_URL` solve that.
+
+**A push** arrives at `/api/v1/webhooks/github` with a signature. The commit is written to the service and the update runs as described in *Updates without downtime*, so a bad push leaves the old version in place, and the client gets an email. Pushes during an update are joined into one more update for the newest commit. A failed push is not tried again; the next one is. `auto_deploy` turns this off per service.
+
+**Who may read what.** Everything a client chooses is checked against their own read permission on GitHub, when they choose it and before every deployment, so somebody who leaves a team can no longer deploy its code. The installation number that GitHub puts in the browser's address is never trusted. A node gets a key for that one repository, valid for one hour, in a file that only root reads and that is deleted after the clone.
+
+Deleting the registration at `/admin/github` disconnects every client. Running services are not touched. Delete the app on GitHub too.
 
 ## Google sign-in
 
@@ -517,7 +536,7 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
 ## Going to production
 
 1. Have a MySQL 8 database and an empty server for the API. Do not run client sites on the same server: their Caddy needs ports 80 and 443.
-2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `CORS_ALLOWED_ORIGINS=https://heycloud.id,https://www.heycloud.id`, `DB_DSN`, the two secrets, the first superadmin, `IPAYMU_ENV=production` with the iPaymu credentials, the mail service, the backup storage, `UPLOAD_DIR=/data/uploads` and `CLAMAV_ADDR=clamav:3310`. `deploy/docker-compose.yml` is for local use.
+2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `API_URL=https://api.heycloud.id`, `CORS_ALLOWED_ORIGINS=https://heycloud.id,https://www.heycloud.id`, `DB_DSN`, the two secrets, the first superadmin, `IPAYMU_ENV=production` with the iPaymu credentials, the mail service, the backup storage, `UPLOAD_DIR=/data/uploads` and `CLAMAV_ADDR=clamav:3310`. `deploy/docker-compose.yml` is for local use.
 3. Build and start the API. It migrates and seeds the database by itself:
 
    ```sh
@@ -534,7 +553,7 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
    Docker reads `--env-file` literally, so write values without quotes there, also those with spaces.
 4. Put a reverse proxy with HTTPS in front as `api.heycloud.id`. With Caddy: `api.heycloud.id { reverse_proxy 127.0.0.1:8080 }`.
 5. Deploy the website (see its README) with `NEXT_PUBLIC_API_URL=https://api.heycloud.id`.
-6. Sign in at `/admin`, connect an authenticator app, save the recovery codes, set the real prices at `/admin/packages`, and add the first nodes with the tags `umkm-shared` and `high-cpu`.
+6. Sign in at `/admin`, connect an authenticator app, save the recovery codes, set the real prices at `/admin/packages`, and add the first nodes with the tags `umkm-shared` and `high-cpu`. Register Hey Cloud on GitHub at `/admin/github` (see *GitHub*).
 
 To update, back up the database and the uploads volume, build again and replace the container. Deploy the API and the website together. `golang-migrate` skips a migration whose number is lower than one already applied, so a new migration always takes the next free number (000006 is unused on purpose).
 
@@ -557,7 +576,8 @@ Keep in mind:
 - **The disk space of a container outside its kept folders is not limited**, and neither is the size of an image.
 - **Client sites share our domain.** A phishing page on `*.heycloud.id` can get the whole domain on a blocklist. A separate domain for `SITES_DOMAIN`, listed in the Public Suffix List, avoids that.
 - **Signing out only removes the cookie.** *Sign out other devices* ends sessions on the server.
-- **Git and Docker sources must be public.** Private code can be uploaded as a ZIP.
+- **Private repositories work with GitHub only** (see *GitHub*). Other Git servers and Docker images must be public. Private code from elsewhere can be uploaded as a ZIP.
+- **Private submodules and Git LFS files are not fetched**, because the key for a deployment opens one repository.
 - **Packages can only get bigger**, and keep their billing cycle.
 - **Database passwords cannot be changed** by clients, and databases are not reachable over IPv6.
 - **Backups cover the databases and files of clients only**, not the API's own MySQL (see *Backups*).
@@ -598,6 +618,7 @@ internal/handler        HTTP handlers and middleware
 internal/photo          photos of landing pages: checks, smaller copies
 internal/sitepage       page templates: checks, rendering, built-ins
 internal/projectzip     checks of uploaded ZIPs, tech stack detection, Dockerfiles
+internal/github         client of the GitHub API, webhook signatures
 internal/orchestrator   SSHExecutor, MockExecutor
 internal/backup         encrypted backups, S3 storage
 internal/invoicepdf     PDF invoices
