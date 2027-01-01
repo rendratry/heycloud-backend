@@ -1360,7 +1360,8 @@ paths:
       description: >-
         Does not use the voucher up. Send voucher_code with the order to redeem it. For a database added to an existing
         backend, package_id is the database package. Errors: voucher_invalid (also for codes that are inactive or not
-        live yet), voucher_expired, voucher_used_up, voucher_already_used, voucher_min_order, voucher_not_applicable.
+        live yet), voucher_expired, voucher_used_up, voucher_already_used, voucher_min_order, voucher_not_applicable,
+        voucher_new_users_only, voucher_smallest_only.
         At most 30 calls a minute, shared with placing orders.
       requestBody:
         required: true
@@ -1389,6 +1390,30 @@ paths:
         '422':
           $ref: '#/components/responses/Error'
         '429':
+          $ref: '#/components/responses/Error'
+  /api/v1/vouchers/welcome:
+    get:
+      tags:
+      - Client
+      summary: The voucher for new clients that the caller can still use
+      operationId: getApiV1VouchersWelcome
+      description: >-
+        data is null when there is none, because the time to claim it is over, it was used, or its total uses are gone.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    anyOf:
+                    - $ref: '#/components/schemas/WelcomeOffer'
+                    - type: 'null'
+                required:
+                - data
+        '401':
           $ref: '#/components/responses/Error'
   /api/v1/uploads/rules:
     get:
@@ -9248,6 +9273,18 @@ components:
           - monthly
           - yearly
           - null
+        new_user_days:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          maximum: 365
+          description: >-
+            Only clients who signed up at most this many days ago can use it, once per person when max_uses_per_user is 1.
+            It discounts one package of an order and no add-ons. Null means every client.
+        smallest_only:
+          type: boolean
+          description: Only the cheapest size on sale of each product is discounted.
         max_uses:
           type:
           - integer
@@ -9312,6 +9349,57 @@ components:
         - discount_idr
         - created_at
         - updated_at
+    WelcomeOffer:
+      type: object
+      properties:
+        code:
+          type: string
+        discount_type:
+          type: string
+          enum:
+          - percent
+          - fixed
+        discount_value:
+          type: integer
+          format: int64
+        max_discount_idr:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        products:
+          type: array
+          description: Empty means every product.
+          items:
+            type: string
+            enum:
+            - landing_page
+            - backend
+            - database
+            - bundle
+        billing_cycle:
+          type:
+          - string
+          - 'null'
+          enum:
+          - monthly
+          - yearly
+          - null
+        smallest_only:
+          type: boolean
+        claim_until:
+          type: integer
+          format: int64
+          description: Unix epoch milliseconds (UTC)
+      required:
+      - code
+      - discount_type
+      - discount_value
+      - max_discount_idr
+      - products
+      - billing_cycle
+      - smallest_only
+      - claim_until
     VoucherCheck:
       type: object
       properties:

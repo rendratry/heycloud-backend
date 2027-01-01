@@ -20,6 +20,15 @@ func (a *API) checkVoucher(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, http.StatusOK, quote)
 }
 
+// welcomeOffer answers null when there is nothing to claim.
+func (a *API) welcomeOffer(w http.ResponseWriter, r *http.Request) error {
+	offer, err := a.Billing.WelcomeOffer(r.Context(), currentUser(r))
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, offer)
+}
+
 func (a *API) adminListVouchers(w http.ResponseWriter, r *http.Request) error {
 	p, err := pagination(r)
 	if err != nil {

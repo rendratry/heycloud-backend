@@ -175,6 +175,7 @@ func (a *API) Routes() (http.Handler, error) {
 				post(r, "/orders", a.createOrder)
 				post(r, "/deployments/{id}/database", a.addDatabase)
 			})
+			get(r, "/vouchers/welcome", a.welcomeOffer)
 			r.Route("/github", func(r chi.Router) {
 				r.Use(requireClient)
 				// Most of these ask GitHub.
