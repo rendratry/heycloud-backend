@@ -154,6 +154,9 @@ func TestVoucherAdmin(t *testing.T) {
 	for query, want := range map[string]string{"status=active": "AKTIF", "status=scheduled": "NANTI", "status=expired": "LEWAT", "status=inactive": "MATI", "q=lebaran": "AKTIF"} {
 		_, got, text := admin.do("GET", "/admin/vouchers?"+query, nil)
 		list := got["data"].([]any)
+		if query == "status=active" {
+			list = list[:len(list)-1] // The voucher for new clients comes with the migrations.
+		}
 		if len(list) != 1 || list[0].(object)["code"] != want {
 			t.Errorf("%s: %s", query, text)
 		}

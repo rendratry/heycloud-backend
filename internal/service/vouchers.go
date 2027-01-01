@@ -26,6 +26,8 @@ type VoucherInput struct {
 	MinOrderIDR    int64    `json:"min_order_idr" validate:"gte=0,lte=1000000000"`
 	Products       []string `json:"products" validate:"max=4,unique,dive,oneof=landing_page backend database bundle"`
 	BillingCycle   *string  `json:"billing_cycle" validate:"omitempty,oneof=monthly yearly"`
+	NewUserDays    *int     `json:"new_user_days" validate:"omitempty,gte=1,lte=365"`
+	SmallestOnly   bool     `json:"smallest_only"`
 	MaxUses        *int     `json:"max_uses" validate:"omitempty,gte=1,lte=1000000"`
 	MaxUsesPerUser *int     `json:"max_uses_per_user" validate:"omitempty,gte=1,lte=1000000"`
 	StartsAt       *int64   `json:"starts_at" validate:"omitempty,gte=1"`
@@ -40,6 +42,7 @@ func normalizeVoucher(code string) string { return strings.ToUpper(strings.TrimS
 func (in VoucherInput) voucher() (domain.Voucher, error) {
 	v := domain.Voucher{Code: normalizeVoucher(in.Code), Note: strings.TrimSpace(in.Note), DiscountType: in.DiscountType, DiscountValue: in.DiscountValue,
 		MaxDiscountIDR: in.MaxDiscountIDR, MinOrderIDR: in.MinOrderIDR, Products: slices.Clone(in.Products), BillingCycle: in.BillingCycle,
+		NewUserDays: in.NewUserDays, SmallestOnly: in.SmallestOnly,
 		MaxUses: in.MaxUses, MaxUsesPerUser: in.MaxUsesPerUser, StartsAt: in.StartsAt, EndsAt: in.EndsAt, IsActive: *in.IsActive}
 	if !voucherPattern.MatchString(v.Code) {
 		return v, domain.E(domain.KindInvalid, "invalid_voucher_code", "code must be 3 to 32 characters of A-Z, 0-9 and hyphens")
@@ -153,11 +156,49 @@ func redeemVoucher(ctx context.Context, tx *repository.Store, inv *domain.Invoic
 }
 
 func applyVoucher(ctx context.Context, store *repository.Store, inv *domain.Invoice, v domain.Voucher, lines []domain.OrderLine) error {
-	discount, err := v.Discount(lines, inv.BillingCycle, repository.Now())
+	if v.SmallestOnly {
+		var err error
+		if lines, err = markSmallest(ctx, store, lines, inv.BillingCycle); err != nil {
+			return err
+		}
+	}
+	now := repository.Now()
+	discount, err := v.Discount(lines, inv.BillingCycle, now)
 	if err != nil {
 		return err
 	}
-	all, own, err := store.VoucherUses(ctx, v.ID, inv.UserID)
+	if v.NewUserDays != nil {
+		user, err := store.UserByID(ctx, inv.UserID)
+		if err != nil {
+			return err
+		}
+		if err := v.CheckNewUser(user.CreatedAt, now); err != nil {
+			return err
+		}
+	}
+	if err := checkVoucherUses(ctx, store, v, inv.UserID); err != nil {
+		return err
+	}
+	inv.VoucherID, inv.VoucherCode = &v.ID, &v.Code
+	inv.DiscountIDR, inv.AmountIDR = discount, inv.SubtotalIDR-discount
+	return nil
+}
+
+// markSmallest returns the lines with Smallest set.
+func markSmallest(ctx context.Context, store *repository.Store, lines []domain.OrderLine, cycle string) ([]domain.OrderLine, error) {
+	packages, err := store.Packages(ctx, true)
+	lines = slices.Clone(lines)
+	for i, l := range lines {
+		lines[i].Smallest = l.PackageID != 0 && !slices.ContainsFunc(packages, func(p domain.Package) bool {
+			return p.Product == l.Product && price(p, cycle) < l.PriceIDR
+		})
+	}
+	return lines, err
+}
+
+func checkVoucherUses(ctx context.Context, store *repository.Store, v domain.Voucher, userID int64) error {
+	// A voucher for new clients counts a second account of the same person too.
+	all, own, err := store.VoucherUses(ctx, v.ID, userID, v.NewUserDays != nil)
 	if err != nil {
 		return err
 	}
@@ -167,7 +208,46 @@ func applyVoucher(ctx context.Context, store *repository.Store, inv *domain.Invo
 	if v.MaxUses != nil && all >= *v.MaxUses {
 		return domain.E(domain.KindConflict, "voucher_used_up", "this voucher has been used up")
 	}
-	inv.VoucherID, inv.VoucherCode = &v.ID, &v.Code
-	inv.DiscountIDR, inv.AmountIDR = discount, inv.SubtotalIDR-discount
 	return nil
+}
+
+// WelcomeOffer is a voucher for new clients that one client can still use.
+type WelcomeOffer struct {
+	Code           string            `json:"code"`
+	DiscountType   string            `json:"discount_type"`
+	DiscountValue  int64             `json:"discount_value"`
+	MaxDiscountIDR *int64            `json:"max_discount_idr"`
+	Products       domain.StringList `json:"products"`
+	BillingCycle   *string           `json:"billing_cycle"`
+	SmallestOnly   bool              `json:"smallest_only"`
+	ClaimUntil     int64             `json:"claim_until"`
+}
+
+// WelcomeOffer returns the newest voucher for new clients that the client can
+// still use, or nil.
+func (b *Billing) WelcomeOffer(ctx context.Context, user domain.User) (*WelcomeOffer, error) {
+	if user.Role != domain.RoleClient {
+		return nil, nil
+	}
+	now := repository.Now()
+	vouchers, err := b.Store.NewUserVouchers(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range vouchers {
+		if v.CheckNewUser(user.CreatedAt, now) != nil {
+			continue
+		}
+		err := checkVoucherUses(ctx, b.Store, v, user.ID)
+		var refused *domain.Error
+		if errors.As(err, &refused) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &WelcomeOffer{Code: v.Code, DiscountType: v.DiscountType, DiscountValue: v.DiscountValue, MaxDiscountIDR: v.MaxDiscountIDR,
+			Products: v.Products, BillingCycle: v.BillingCycle, SmallestOnly: v.SmallestOnly, ClaimUntil: v.ClaimUntil(user.CreatedAt)}, nil
+	}
+	return nil, nil
 }

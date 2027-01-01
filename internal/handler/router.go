@@ -172,6 +172,7 @@ func (a *API) Routes() (http.Handler, error) {
 				post(r, "/orders", a.createOrder)
 				post(r, "/deployments/{id}/database", a.addDatabase)
 			})
+			get(r, "/vouchers/welcome", a.welcomeOffer)
 			get(r, "/uploads/rules", a.uploadRules)
 			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/uploads", endpoint(a.createUpload))
 			get(r, "/deployments", a.listDeployments)

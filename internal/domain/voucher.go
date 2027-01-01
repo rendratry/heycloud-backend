@@ -29,15 +29,20 @@ type Voucher struct {
 	// MinOrderIDR is compared with the whole order before the discount.
 	MinOrderIDR int64 `db:"min_order_idr" json:"min_order_idr"`
 	// Products limits the discount to these products. Empty means all.
-	Products       StringList `db:"products" json:"products"`
-	BillingCycle   *string    `db:"billing_cycle" json:"billing_cycle"`
-	MaxUses        *int       `db:"max_uses" json:"max_uses"`
-	MaxUsesPerUser *int       `db:"max_uses_per_user" json:"max_uses_per_user"`
-	StartsAt       *int64     `db:"starts_at" json:"starts_at"`
-	EndsAt         *int64     `db:"ends_at" json:"ends_at"`
-	IsActive       bool       `db:"is_active" json:"is_active"`
-	CreatedAt      int64      `db:"created_at" json:"created_at"`
-	UpdatedAt      int64      `db:"updated_at" json:"updated_at"`
+	Products     StringList `db:"products" json:"products"`
+	BillingCycle *string    `db:"billing_cycle" json:"billing_cycle"`
+	// NewUserDays limits the voucher to clients who signed up at most this many
+	// days ago. It then pays for one package of an order, not for all of them.
+	NewUserDays *int `db:"new_user_days" json:"new_user_days"`
+	// SmallestOnly limits it to the cheapest size on sale of each product.
+	SmallestOnly   bool   `db:"smallest_only" json:"smallest_only"`
+	MaxUses        *int   `db:"max_uses" json:"max_uses"`
+	MaxUsesPerUser *int   `db:"max_uses_per_user" json:"max_uses_per_user"`
+	StartsAt       *int64 `db:"starts_at" json:"starts_at"`
+	EndsAt         *int64 `db:"ends_at" json:"ends_at"`
+	IsActive       bool   `db:"is_active" json:"is_active"`
+	CreatedAt      int64  `db:"created_at" json:"created_at"`
+	UpdatedAt      int64  `db:"updated_at" json:"updated_at"`
 }
 
 // OrderLine is one package or add-on on an invoice.
@@ -49,6 +54,32 @@ type OrderLine struct {
 	PackageID int64
 	AddonID   int64 // instead of PackageID
 	Amount    int   // of the add-on
+	// Smallest means that no size of this product on sale is cheaper.
+	Smallest bool `json:"-"`
+}
+
+// ClaimUntil is the last moment that a client who signed up at createdAt can
+// order with the voucher. 0 means no limit.
+func (v Voucher) ClaimUntil(createdAt int64) int64 {
+	var until int64
+	if v.EndsAt != nil {
+		until = *v.EndsAt
+	}
+	if v.NewUserDays != nil {
+		own := createdAt + int64(*v.NewUserDays)*day.Milliseconds()
+		if until == 0 || own < until {
+			until = own
+		}
+	}
+	return until
+}
+
+// CheckNewUser returns an error when the voucher is for newer clients.
+func (v Voucher) CheckNewUser(createdAt, now int64) error {
+	if v.NewUserDays != nil && now > createdAt+int64(*v.NewUserDays)*day.Milliseconds() {
+		return E(KindConflict, "voucher_new_users_only", "this voucher is for clients who signed up in the last %d days", *v.NewUserDays)
+	}
+	return nil
 }
 
 // Discount returns how much the voucher takes off the lines at time now, or
@@ -62,14 +93,27 @@ func (v Voucher) Discount(lines []OrderLine, cycle string, now int64) (int64, er
 		return 0, E(KindConflict, "voucher_expired", "this voucher has expired")
 	}
 	var subtotal, eligible int64
+	var matches, larger bool
 	for _, l := range lines {
 		subtotal += l.PriceIDR
-		if len(v.Products) == 0 || v.Products.Contains(l.Product) {
+		if len(v.Products) > 0 && !v.Products.Contains(l.Product) || v.NewUserDays != nil && l.AddonID != 0 {
+			continue
+		}
+		matches = true
+		switch {
+		case v.SmallestOnly && !l.Smallest:
+			larger = true
+		case v.NewUserDays != nil:
+			eligible = max(eligible, l.PriceIDR)
+		default:
 			eligible += l.PriceIDR
 		}
 	}
-	if eligible == 0 || v.BillingCycle != nil && *v.BillingCycle != cycle {
+	if !matches || v.BillingCycle != nil && *v.BillingCycle != cycle {
 		return 0, errVoucherNotApplicable()
+	}
+	if eligible == 0 && larger {
+		return 0, E(KindConflict, "voucher_smallest_only", "this voucher is for the smallest size of a product")
 	}
 	if subtotal < v.MinOrderIDR {
 		return 0, E(KindConflict, "voucher_min_order", "this voucher needs an order of at least Rp%d", v.MinOrderIDR)

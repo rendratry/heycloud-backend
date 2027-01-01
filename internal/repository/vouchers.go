@@ -67,14 +67,24 @@ func (s *Store) LockVoucher(ctx context.Context, code string) (v domain.Voucher,
 	return v, s.get(ctx, &v, `SELECT * FROM vouchers WHERE code = ? FOR UPDATE`, code)
 }
 
-// VoucherUses counts all uses, and those of one client.
-func (s *Store) VoucherUses(ctx context.Context, id, userID int64) (all, own int, err error) {
+// NewUserVouchers returns the live vouchers for new clients, newest first.
+func (s *Store) NewUserVouchers(ctx context.Context, now int64) (out []domain.Voucher, err error) {
+	return out, s.list(ctx, &out, `SELECT * FROM vouchers WHERE new_user_days IS NOT NULL AND is_active
+		AND (starts_at IS NULL OR starts_at <= ?) AND (ends_at IS NULL OR ends_at >= ?) ORDER BY id DESC`, now, now)
+}
+
+// VoucherUses counts all uses, and those of one client. With samePerson, uses
+// of other accounts with the same phone number count as own, and so do paid
+// invoices in the same email address, which outlive a deleted account.
+func (s *Store) VoucherUses(ctx context.Context, id, userID int64, samePerson bool) (all, own int, err error) {
 	var n struct {
 		All int `db:"all_uses"`
 		Own int `db:"own_uses"`
 	}
-	err = s.get(ctx, &n, `SELECT COUNT(*) AS all_uses, CAST(COALESCE(SUM(user_id = ?), 0) AS SIGNED) AS own_uses
-		FROM invoices WHERE voucher_id = ? AND status IN ('unpaid','paid')`, userID, id)
+	err = s.get(ctx, &n, `SELECT COUNT(*) AS all_uses, CAST(COALESCE(SUM(i.user_id = me.id
+			OR ? AND (me.phone <> '' AND u.phone = me.phone OR COALESCE(i.buyer->>'$.email' = me.email, FALSE))), 0) AS SIGNED) AS own_uses
+		FROM invoices i JOIN users u ON u.id = i.user_id JOIN users me ON me.id = ?
+		WHERE i.voucher_id = ? AND i.status IN ('unpaid','paid')`, samePerson, userID, id)
 	return n.All, n.Own, err
 }
 
@@ -83,18 +93,18 @@ func (s *Store) CreateVoucher(ctx context.Context, v *domain.Voucher) (err error
 	v.UpdatedAt = v.CreatedAt
 	v.ID, err = s.insert(ctx, `INSERT INTO vouchers
 		(code, note, discount_type, discount_value, max_discount_idr, min_order_idr, products, billing_cycle,
-		 max_uses, max_uses_per_user, starts_at, ends_at, is_active, created_at, updated_at)
+		 new_user_days, smallest_only, max_uses, max_uses_per_user, starts_at, ends_at, is_active, created_at, updated_at)
 		VALUES (:code, :note, :discount_type, :discount_value, :max_discount_idr, :min_order_idr, :products, :billing_cycle,
-		 :max_uses, :max_uses_per_user, :starts_at, :ends_at, :is_active, :created_at, :updated_at)`, v)
+		 :new_user_days, :smallest_only, :max_uses, :max_uses_per_user, :starts_at, :ends_at, :is_active, :created_at, :updated_at)`, v)
 	return err
 }
 
 func (s *Store) UpdateVoucher(ctx context.Context, v *domain.Voucher) error {
 	_, err := s.exec(ctx, `UPDATE vouchers SET code = ?, note = ?, discount_type = ?, discount_value = ?, max_discount_idr = ?,
-		min_order_idr = ?, products = ?, billing_cycle = ?, max_uses = ?, max_uses_per_user = ?, starts_at = ?, ends_at = ?,
+		min_order_idr = ?, products = ?, billing_cycle = ?, new_user_days = ?, smallest_only = ?, max_uses = ?, max_uses_per_user = ?, starts_at = ?, ends_at = ?,
 		is_active = ?, updated_at = ? WHERE id = ?`,
 		v.Code, v.Note, v.DiscountType, v.DiscountValue, v.MaxDiscountIDR, v.MinOrderIDR, v.Products, v.BillingCycle,
-		v.MaxUses, v.MaxUsesPerUser, v.StartsAt, v.EndsAt, v.IsActive, Now(), v.ID)
+		v.NewUserDays, v.SmallestOnly, v.MaxUses, v.MaxUsesPerUser, v.StartsAt, v.EndsAt, v.IsActive, Now(), v.ID)
 	return err
 }
 

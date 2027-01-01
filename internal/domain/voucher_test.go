@@ -40,3 +40,38 @@ func TestVoucherDiscount(t *testing.T) {
 		t.Error("an inactive voucher must not work")
 	}
 }
+
+func TestNewUserVoucher(t *testing.T) {
+	days := 14
+	v := Voucher{DiscountType: DiscountPercent, DiscountValue: 100, IsActive: true, NewUserDays: &days, SmallestOnly: true,
+		Products: StringList{ProductLandingPage, ProductBackend, ProductDatabase}}
+	backend := OrderLine{Product: ProductBackend, PriceIDR: 79_000, Smallest: true}
+	database := OrderLine{Product: ProductDatabase, PriceIDR: 49_000, Smallest: true}
+	large := OrderLine{Product: ProductBackend, PriceIDR: 149_000}
+	for name, c := range map[string]struct {
+		lines []OrderLine
+		want  int64
+		code  string
+	}{
+		"one package":           {lines: []OrderLine{backend}, want: 79_000},
+		"only one of two":       {lines: []OrderLine{database, backend}, want: 79_000},
+		"the small one of two":  {lines: []OrderLine{large, database}, want: 49_000},
+		"larger size":           {lines: []OrderLine{large}, code: "voucher_smallest_only"},
+		"bundle":                {lines: []OrderLine{{Product: ProductBundle, PriceIDR: 149_000, Smallest: true}}, code: "voucher_not_applicable"},
+		"add-ons are not free":  {lines: []OrderLine{database, {Product: "database_backup", AddonID: 1, PriceIDR: 15_000}}, want: 49_000},
+		"a payable sum is left": {lines: []OrderLine{database, {Product: "database_backup", AddonID: 1, PriceIDR: 5_000}}, want: 44_000},
+	} {
+		got, err := v.Discount(c.lines, CycleMonthly, 100)
+		var known *Error
+		if errors.As(err, &known) != (c.code != "") || known != nil && known.Code != c.code || got != c.want {
+			t.Errorf("%s: got %d, %v", name, got, err)
+		}
+	}
+	end := 14 * day.Milliseconds()
+	if v.ClaimUntil(0) != end || v.CheckNewUser(0, end) != nil || v.CheckNewUser(0, end+1) == nil {
+		t.Error("the voucher must work for exactly 14 days")
+	}
+	if early := int64(5); (Voucher{NewUserDays: &days, EndsAt: &early}).ClaimUntil(0) != early {
+		t.Error("the end of the voucher comes first")
+	}
+}
