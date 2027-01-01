@@ -12,6 +12,7 @@ const (
 	KindConflict
 	KindUpstream
 	KindUnavailable
+	KindLimited
 )
 
 // Error is safe to show to API callers. Any other error becomes a generic 500.

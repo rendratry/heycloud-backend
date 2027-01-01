@@ -57,6 +57,9 @@ func DNSHost(name string) string {
 func (b *Billing) subdomainFor(ctx context.Context, customDomain string) (string, error) {
 	base := strings.ReplaceAll(strings.TrimPrefix(customDomain, "www."), ".", "-")
 	base = strings.Trim(base[:min(len(base), 50)], "-")
+	if strings.Contains(strings.ReplaceAll(base, "-", ""), "heycloud") {
+		base = "situs"
+	}
 	name := base
 	for range 5 {
 		got, err := b.CheckSubdomain(ctx, name)
@@ -212,6 +215,29 @@ func (s *Deployments) lookUpDomain(ctx context.Context, host, target, nodeIP str
 	return domain.DomainConnected, nil
 }
 
+// domainStateOf is lookUpDomain, with more proof for a name below a domain that
+// another client uses here. Their wildcard record, or an old A record, leads to
+// this node as well, so only the CNAME tells the two clients apart.
+func (s *Deployments) domainStateOf(ctx context.Context, d domain.Deployment, nodeIP string) (string, error) {
+	target := *d.Subdomain + "." + s.SitesDomain
+	state, err := s.lookUpDomain(ctx, *d.CustomDomain, target, nodeIP)
+	if err != nil || state != domain.DomainConnected || s.Resolver == nil {
+		return state, err
+	}
+	zone, err := publicsuffix.EffectiveTLDPlusOne(*d.CustomDomain)
+	if err != nil {
+		return state, nil // it is a public suffix itself, so nobody owns more of it
+	}
+	foreign, err := s.Store.ZoneUsedByOther(ctx, zone, d.UserID)
+	if err != nil {
+		return "", err
+	}
+	if foreign && !s.isAlias(ctx, *d.CustomDomain, target) {
+		return domain.DomainElsewhere, nil
+	}
+	return state, nil
+}
+
 // CheckDomain looks the custom domain up and saves what it finds.
 func (s *Deployments) CheckDomain(ctx context.Context, id int64) error {
 	d, err := s.Store.DeploymentByID(ctx, id)
@@ -237,7 +263,7 @@ func (s *Deployments) checkDomain(ctx context.Context, d domain.Deployment) erro
 	if err != nil {
 		return err
 	}
-	state, lookupErr := s.lookUpDomain(ctx, *d.CustomDomain, *d.Subdomain+"."+s.SitesDomain, node.IPAddress)
+	state, lookupErr := s.domainStateOf(ctx, d, node.IPAddress)
 	if lookupErr != nil {
 		state = d.DomainState
 	}
@@ -345,7 +371,7 @@ func (s *Deployments) recheckMovedDomain(ctx context.Context, d domain.Deploymen
 		slog.Error("cannot check the domain of a moved site", "deployment_id", d.ID, "error", err)
 		return
 	}
-	state, err := s.lookUpDomain(ctx, *d.CustomDomain, *d.Subdomain+"."+s.SitesDomain, node.IPAddress)
+	state, err := s.domainStateOf(ctx, d, node.IPAddress)
 	if err != nil || state == domain.DomainConnected {
 		return
 	}

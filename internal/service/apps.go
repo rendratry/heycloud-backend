@@ -48,10 +48,10 @@ func (s *Deployments) setSource(ctx context.Context, d *domain.Deployment, site 
 		}
 		d.UploadID, source = &upload.ID, upload.FileName
 	}
-	if in.SourceType == domain.TemplateDockerApp && !imagePattern.MatchString(source) {
+	if in.SourceType == domain.TemplateDockerApp && !validImage(source) {
 		return domain.E(domain.KindInvalid, "invalid_image", "repo_or_image must be a public Docker image such as nginx:alpine")
 	}
-	if in.SourceType == domain.TemplateGitApp && !repoPattern.MatchString(source) {
+	if in.SourceType == domain.TemplateGitApp && !validRepository(source) {
 		return domain.E(domain.KindInvalid, "invalid_repo", "repo_or_image must be a public https Git repository URL")
 	}
 	if domain.NamesMiner(source) {

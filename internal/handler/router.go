@@ -63,7 +63,7 @@ func (a *API) Routes() (http.Handler, error) {
 	if a.Config.TrustProxyHeaders {
 		r.Use(realIP)
 	}
-	r.Use(trace)
+	r.Use(trace, a.secureHeaders)
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   a.Config.AllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE"},

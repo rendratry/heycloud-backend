@@ -102,7 +102,7 @@ paths:
       - Auth
       summary: Sign in
       operationId: postApiV1AuthLogin
-      description: 'Sets the session cookie. Superadmins, admins and clients with two-step login get 202 instead, and a cookie for the second step, which is valid for 10 minutes and opens nothing else: verify asks for a code, setup connects an authenticator app first. Errors: invalid_credentials, account_disabled (403).'
+      description: 'Sets the session cookie. Superadmins, admins and clients with two-step login get 202 instead, and a cookie for the second step, which is valid for 10 minutes and opens nothing else: verify asks for a code, setup connects an authenticator app first. Errors: invalid_credentials, account_disabled (403), login_paused (429) after 10 wrong passwords for one account from one network, or 100 from anywhere, within 15 minutes.'
       requestBody:
         required: true
         content:
