@@ -155,6 +155,13 @@ func (s *Store) ReleaseDomain(ctx context.Context, name string) (id int64, err e
 	return id, err
 }
 
+// ZoneUsedByOther reports whether another client has a connected domain that is
+// zone itself or a name below it.
+func (s *Store) ZoneUsedByOther(ctx context.Context, zone string, userID int64) (used bool, err error) {
+	return used, s.get(ctx, &used, `SELECT EXISTS(SELECT 1 FROM deployments WHERE user_id <> ? AND domain_state = 'connected'
+		AND (custom_domain = ? OR custom_domain LIKE CONCAT('%.', ?)))`, userID, zone, zone)
+}
+
 // SetDomainState saves a DNS check and reports whether the state changed. The
 // hostnames to serve, and so the certificate, change with "connected".
 func (s *Store) SetDomainState(ctx context.Context, id int64, name, state string) (changed bool, err error) {

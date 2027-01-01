@@ -145,10 +145,13 @@ func (s *Deployments) update(parent context.Context, id int64) {
 		s.tellPushFailed(parent, before)
 	}
 	s.deployChanges(parent, id)
-	// Whatever was asked for in the meantime had to wait.
+	// Whatever was asked for in the meantime had to wait. Requests from here on
+	// wait for the lock, so none falls in between.
+	s.updating.Delete(id)
 	if d, err := s.Store.DeploymentByID(parent, id); err == nil && d.Status == domain.StatusQueued {
-		s.updating.Delete(id)
 		s.wake(id)
+	} else if err == nil && d.UpdateState == domain.UpdateQueued {
+		s.wakeUpdate(id)
 	}
 }
 

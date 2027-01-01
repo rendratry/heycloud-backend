@@ -1,5 +1,5 @@
 # Looks for crypto miners in client containers, and blocks the way to mining
-# pools. Runs as root on a node, in /opt/heycloud/guard, through "node.sh guard".
+# pools and to the network around the server. Runs as root on a node, in /opt/heycloud/guard, through "node.sh guard".
 # "containers" lists the clients' containers and "pools" the addresses to block.
 #
 # Prints one line per finding, with tabs in between:
@@ -15,6 +15,11 @@ set -eu
 # attempts, because the port alone proves nothing.
 PORTS="3333-3336, 4444, 5555-5556, 7777-7778, 10128-10130, 14433, 14444, 20128, 45560, 45700"
 CLIENT="ip saddr 10.64.0.0/10 ip daddr != 10.64.0.0/10 ct direction original"
+# Clients choose what runs in containers, and which address Git reads. Neither
+# may reach the private network of the provider, other servers in it, or the
+# metadata service at 169.254.169.254, which can hand out credentials. Only DNS
+# is open, because the resolver of a provider often has such an address.
+PRIVATE="0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3"
 {
   cat <<NFT
 add table inet heycloud_guard
@@ -22,7 +27,11 @@ add set inet heycloud_guard pools { type ipv4_addr; }
 add set inet heycloud_guard pool_attempts { type ipv4_addr . ipv4_addr; size 65535; flags dynamic,timeout; timeout 15m; }
 add set inet heycloud_guard port_attempts { type ipv4_addr . inet_service; size 65535; flags dynamic,timeout; timeout 15m; }
 add chain inet heycloud_guard forward { type filter hook forward priority -10; policy accept; }
+add chain inet heycloud_guard input { type filter hook input priority -10; policy accept; }
+add chain inet heycloud_guard private
 flush chain inet heycloud_guard forward
+flush chain inet heycloud_guard input
+flush chain inet heycloud_guard private
 NFT
   # Without an answer from DNS the last known addresses stay.
   if [ -s pools ]; then
@@ -35,11 +44,43 @@ add rule inet heycloud_guard forward $CLIENT ip daddr @pools update @pool_attemp
 add rule inet heycloud_guard forward $CLIENT ip daddr @pools reject
 add rule inet heycloud_guard forward $CLIENT tcp dport { $PORTS } update @port_attempts { ip saddr . tcp dport counter }
 add rule inet heycloud_guard forward $CLIENT tcp dport { $PORTS } reject with tcp reset
+add rule inet heycloud_guard forward $CLIENT jump private
+add rule inet heycloud_guard forward iifname "docker0" oifname != "docker0" ct direction original jump private
+# A website on this same server: its public address was translated already.
+add rule inet heycloud_guard private ct status dnat return
+add rule inet heycloud_guard private meta l4proto { tcp, udp } th dport 53 return
+add rule inet heycloud_guard private ip daddr { $PRIVATE } reject
+# Mail servers accept spam on this port from anyone, and then block the address
+# of the server. Mail services for applications use 587 or 465.
+add rule inet heycloud_guard private tcp dport 25 reject with tcp reset
+# The server itself: only what visitors can reach too, and never SSH.
+add rule inet heycloud_guard input ip saddr 10.64.0.0/10 ct state new tcp dport != { 53, 80, 443, 20000-29999 } reject with tcp reset
+add rule inet heycloud_guard input ip saddr 10.64.0.0/10 ct state new udp dport != { 53, 443 } reject
 NFT
 } >rules.nft
 # Without the firewall the rest still runs, and the scan ends as failed.
 failed=0
 nft -f rules.nft || failed=1
+
+# Brings the rules back at the start of the server, before any container runs.
+unit=/etc/systemd/system/heycloud-guard.service
+if [ -d /run/systemd/system ] && [ ! -f "$unit" ]; then
+  cat >"$unit" <<UNIT
+[Unit]
+Description=Hey Cloud firewall for client containers
+Before=docker.service
+RequiresMountsFor=$PWD
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$(command -v nft) -f $PWD/rules.nft
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  { systemctl daemon-reload && systemctl enable heycloud-guard.service; } >/dev/null 2>&1 || rm -f "$unit"
+fi
 
 for kind in pool port; do
   { nft -n list set inet heycloud_guard "${kind}_attempts" || true; } | tr ',{' '\n\n' |

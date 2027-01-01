@@ -480,17 +480,52 @@ files_load() { # <mb>
   in_files 'find /to -mindepth 1 -maxdepth 1 ! -name lost+found ! -name hc+reserved -exec rm -rf {} +; tar -xpzf - -C /to' >&2
 }
 
-# git.env holds the token for a private repository, see gitEnv in render.go.
-clone() { # <git url, with #branch or without> <target folder in $DIR>
+# Clients choose the repository, so everything that reads one has limits.
+GIT_LIMITS="--memory 1g --memory-swap 1g --cpus 1 --pids-limit 256 --security-opt no-new-privileges"
+MAX_REPO_MB=1024
+
+folder_mb() { du -sm "$1" 2>/dev/null | cut -f 1; }
+
+# Stops a container as soon as the folder it fills is too large.
+stop_when_large() { # <container> <folder>
+  # Ends by itself, in case nobody is left to stop it.
+  for _ in $(seq 700); do
+    sleep 1
+    size=$(folder_mb "$2")
+    if [ "${size:-0}" -gt "$MAX_REPO_MB" ]; then docker rm -f "$1" >/dev/null 2>&1 || true; fi
+  done
+}
+
+# git.env holds the token for a private repository, see gitEnv in render.go. It
+# is gone after the clone, also when the connection to the API breaks. A subshell
+# keeps the traps of the caller.
+clone() ( # <git url, with #branch or without> <target folder in $DIR>
+  trap 'rm -f "$DIR/git.env"' EXIT
+  trap 'exit 21' HUP INT TERM
   rm -rf "$DIR/$2"
-  [ -f "$DIR/git.env" ] || (umask 077 && : >"$DIR/git.env")
   url=${1%%#*}
   branch=${1#"$url"}
+  login=
+  if [ -f "$DIR/git.env" ]; then login="--env-file=$DIR/git.env"; fi
+  docker rm -f "hc-clone-$ID" >/dev/null 2>&1 || true
+  stop_when_large "hc-clone-$ID" "$DIR/$2" </dev/null >/dev/null 2>&1 &
+  watcher=$!
   s=0
-  shown docker run --rm --user "$(id -u):$(id -g)" --env-file "$DIR/git.env" -e HOME=/tmp -e GIT_TERMINAL_PROMPT=0 -v "$DIR:/out" \
+  shown timeout -k 10 600 docker run --rm --name "hc-clone-$ID" $GIT_LIMITS --ulimit "fsize=$((MAX_REPO_MB * 1048576))" \
+    --user "$(id -u):$(id -g)" ${login:+"$login"} -e HOME=/tmp -e GIT_TERMINAL_PROMPT=0 -v "$DIR:/out" \
     alpine/git clone --quiet --depth 1 ${branch:+"--branch=${branch#?}"} -- "$url" "/out/$2" || s=$?
   rm -f "$DIR/git.env"
-  [ "$s" = 0 ] || exit 21
+  kill "$watcher" 2>/dev/null || true
+  docker rm -f "hc-clone-$ID" >/dev/null 2>&1 || true
+  size=$(folder_mb "$DIR/$2")
+  if [ "$s" = 124 ] || [ "${size:-0}" -gt "$MAX_REPO_MB" ]; then
+    echo "@client Dihentikan: repositori lebih dari 1 GB, atau pengunduhannya melebihi 10 menit."
+    s=1
+  fi
+  if [ "$s" != 0 ]; then
+    rm -rf "$DIR/$2"
+    exit 21
+  fi
   docker run --rm --network none --user "$(id -u):$(id -g)" -v "$DIR:/out" alpine/git -C "/out/$2" rev-parse HEAD >"$DIR/version.new"
   rm -rf "$DIR/$2/.git"
   # The same words that refuse a ZIP. guard.sh finds what this cannot see.
@@ -498,7 +533,7 @@ clone() { # <git url, with #branch or without> <target folder in $DIR>
     rm -rf "$DIR/$2"
     exit 25
   fi
-}
+)
 
 # Builds run the client's code, so every build gets a BuildKit of its own. The
 # one inside Docker has no limits, lets "FROM hc-app-<id>" read the images of
@@ -814,7 +849,7 @@ case $CMD in
     trap 'rm -rf "$look"' EXIT
     cd "$DIR/src"
     find . -maxdepth 1 -type f -print0 | head -z -n 5000 | (cd "$look" && xargs -0 -r touch)
-    for name in package.json .nvmrc .node-version Procfile next.config.*; do
+    for name in package.json .nvmrc .node-version Procfile next.config.js next.config.mjs next.config.cjs next.config.ts next.config.mts next.config.cts; do
       if [ -f "$name" ] && [ ! -L "$name" ]; then head -c 1048576 "$name" >"$look/$name"; fi
     done
     tar -C "$look" -cf - .
@@ -823,6 +858,8 @@ case $CMD in
     [ ! -d "$DIR/public/photos" ] || find "$DIR/public/photos" -type f -printf '%f %s\n'
     ;;
   photos-add) # <id>, reads new ones as a .tar from stdin
+    # A page from Git can have left a link here that leads out of the folder.
+    if [ -L "$DIR/public/photos" ]; then rm -f "$DIR/public/photos"; fi
     (umask 022 && mkdir -p "$DIR/public/photos")
     tar -xf - -C "$DIR/public/photos" --no-same-owner
     ;;
@@ -933,7 +970,7 @@ case $CMD in
     ;;
   update-check) # <id> <image|build> <image or git url>
     if [ "$3" = build ]; then
-      latest=$(docker run --rm -e GIT_TERMINAL_PROMPT=0 alpine/git ls-remote -- "$4" HEAD | cut -f 1) || exit 21
+      latest=$(timeout -k 5 60 docker run --rm $GIT_LIMITS -e GIT_TERMINAL_PROMPT=0 alpine/git ls-remote -- "$4" HEAD | cut -f 1) || exit 21
       [ -n "$latest" ] || exit 21
     else
       latest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$4") || exit 24

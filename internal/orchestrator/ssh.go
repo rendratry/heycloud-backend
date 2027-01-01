@@ -240,15 +240,21 @@ func (c *connection) upload(ctx context.Context, path, content string) error {
 	if strings.HasSuffix(path, "/compose.yml") || strings.HasSuffix(path, "/compose.new.yml") || strings.HasSuffix(path, "/build.env") || strings.HasSuffix(path, "/git.env") || strings.HasSuffix(path, ".key") {
 		mode = "600"
 	}
-	// $$ keeps parallel uploads of the shared Caddyfile apart.
-	command := fmt.Sprintf("umask 022 && mkdir -p %[1]s && (umask 077 && cat > %[2]s.$$) && chmod %[3]s %[2]s.$$ && mv %[2]s.$$ %[2]s",
-		shellQuote(dir), shellQuote(path), mode)
-	err := c.run(ctx, command, content,
+	err := c.run(ctx, uploadCommand(dir, path, mode), content,
 		func(l string) { output = append(output, l) })
 	if err != nil {
 		return fmt.Errorf("upload %s: %w: %s", path, err, strings.Join(output, "; "))
 	}
 	return nil
+}
+
+// uploadCommand writes stdin to path. $$ keeps parallel uploads of the shared
+// Caddyfile apart. The folder can hold a client's repository, so a link in it
+// must be replaced and never followed: "set -C" only creates new files, and
+// "mv -T" does not move into a folder that a link leads to.
+func uploadCommand(dir, path, mode string) string {
+	return fmt.Sprintf("umask 022 && mkdir -p %[1]s && rm -f %[2]s.$$ && (umask 077 && set -C && cat > %[2]s.$$) && chmod %[3]s %[2]s.$$ && mv -fT %[2]s.$$ %[2]s",
+		shellQuote(dir), shellQuote(path), mode)
 }
 
 func (e SSHExecutor) Probe(ctx context.Context, t Target) (NodeSpecs, error) {
@@ -493,11 +499,11 @@ func (c *connection) fetchFrontend(ctx context.Context, s Site, repo string, log
 	if err := s.explain(c.script(ctx, output(log), "fetch", id(s), repo)); err != nil {
 		return err
 	}
-	var archive bytes.Buffer
+	archive := limitedBuffer{max: maxMainFiles}
 	if err := c.pipe(ctx, nil, &archive, "main-files", id(s)); err != nil {
 		return err
 	}
-	files, err := untar(&archive)
+	files, err := untar(&archive.Buffer)
 	if err != nil {
 		return fmt.Errorf("read the repository: %w", err)
 	}
@@ -513,6 +519,24 @@ func (c *connection) fetchFrontend(ctx context.Context, s Site, repo string, log
 		return nil
 	}
 	return c.upload(ctx, siteDir(s)+"/src/Dockerfile", project.Dockerfile)
+}
+
+// maxMainFiles is more than "main-files" can send: 5000 names and ten files of
+// at most 1 MB.
+const maxMainFiles = 32 << 20
+
+// limitedBuffer refuses more than max bytes, because clients decide how much
+// their repository holds.
+type limitedBuffer struct {
+	bytes.Buffer
+	max int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.Len()+len(p) > b.max {
+		return 0, fmt.Errorf("more than %d bytes", b.max)
+	}
+	return b.Buffer.Write(p)
 }
 
 func untar(r io.Reader) (map[string][]byte, error) {

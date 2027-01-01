@@ -159,10 +159,25 @@ func Load() (*Config, error) {
 	} else if c.Env != "development" && u.Scheme != "https" {
 		fail("API_URL must start with https:// outside development")
 	}
-	for _, o := range strings.Split(get("CORS_ALLOWED_ORIGINS", "https://heycloud.id,https://www.heycloud.id,http://localhost:3000"), ",") {
+	// Development has cookies without "Secure" and payments that clients confirm
+	// themselves, so a forgotten APP_ENV must not go online with it.
+	if c.Env == "development" && strings.HasPrefix(c.WebURL, "https://") {
+		fail("APP_ENV must be staging or production when WEB_URL starts with https://")
+	}
+	if c.Env != "development" && !strings.HasPrefix(c.WebURL, "https://") {
+		fail("WEB_URL must start with https:// outside development")
+	}
+	origins := "https://heycloud.id,https://www.heycloud.id"
+	if c.Env == "development" {
+		origins = "http://localhost:3000"
+	}
+	for _, o := range strings.Split(get("CORS_ALLOWED_ORIGINS", origins), ",") {
 		o = strings.TrimRight(strings.TrimSpace(o), "/")
 		if u, err := url.Parse(o); err != nil || u.Scheme == "" || u.Host == "" || strings.Contains(o, "*") {
 			fail("CORS_ALLOWED_ORIGINS: %q is not an exact origin", o)
+			continue
+		} else if c.Env != "development" && u.Scheme != "https" {
+			fail("CORS_ALLOWED_ORIGINS: %q must start with https:// outside development", o)
 			continue
 		}
 		c.AllowedOrigins = append(c.AllowedOrigins, o)
@@ -286,6 +301,10 @@ func Load() (*Config, error) {
 	if c.IsProduction() {
 		if c.OrchestratorMode == ModeMock {
 			fail("ORCHESTRATOR_MODE=mock is not allowed in production")
+		}
+		// Anyone can pay an invoice at the sandbox without money.
+		if c.IPaymuEnv != "production" {
+			fail("IPAYMU_ENV must be production in production; use APP_ENV=staging to try the sandbox")
 		}
 	}
 	return c, errors.Join(errs...)

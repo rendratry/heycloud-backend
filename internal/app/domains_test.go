@@ -209,6 +209,32 @@ func TestDomainTakeoverNeedsProof(t *testing.T) {
 	}
 }
 
+// Both sites are on one node, where a wildcard record of the owner leads too.
+func TestNamesBelowADomainNeedProof(t *testing.T) {
+	e, dns := newDomainEnv(t)
+	siti, budi := e.client("siti@example.com"), e.client("budi@example.com")
+	owner, other := siti.live("tokositi"), budi.live("penipu")
+	dns.set("tokositi.com", "203.0.113.10")
+	siti.want(200, "PUT", fmt.Sprintf("/deployments/%d/domain", owner), object{"custom_domain": "tokositi.com"})
+	siti.awaitHosts("tokositi.com", "tokositi.heycloud.id")
+
+	dns.set("login.tokositi.com", "203.0.113.10")
+	path := fmt.Sprintf("/deployments/%d/domain", other)
+	budi.want(200, "PUT", path, object{"custom_domain": "login.tokositi.com"})
+	if d := budi.want(200, "POST", path+"/check", nil); domainOf(d) != "login.tokositi.com elsewhere" {
+		t.Fatalf("a wildcard record must not be enough, got %s", domainOf(d))
+	}
+	// Siti's own second site needs no more proof than before.
+	second := siti.live("tokositi-dua")
+	dns.set("dua.tokositi.com", "203.0.113.10")
+	siti.want(200, "PUT", fmt.Sprintf("/deployments/%d/domain", second), object{"custom_domain": "dua.tokositi.com"})
+	siti.awaitHosts("dua.tokositi.com", "tokositi-dua.heycloud.id")
+	// Who can change the DNS may point it at any site.
+	dns.set("login.tokositi.com", "penipu.heycloud.id")
+	budi.want(200, "POST", path+"/check", nil)
+	budi.awaitHosts("login.tokositi.com", "penipu.heycloud.id")
+}
+
 func TestDomainChangeSurvivesABrokenNode(t *testing.T) {
 	e, dns := newDomainEnv(t)
 	client := e.client("budi@example.com")

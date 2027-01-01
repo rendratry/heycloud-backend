@@ -41,6 +41,21 @@ func trace(next http.Handler) http.Handler {
 	})
 }
 
+// secureHeaders are for browsers. Handlers that send a page or an image replace
+// the policy with their own.
+func (a *API) secureHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+		h.Set("Referrer-Policy", "no-referrer")
+		if a.secureCookies() {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // realIP trusts the last X-Forwarded-For entry, the one our own proxy added.
 func realIP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

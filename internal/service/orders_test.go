@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -23,12 +24,13 @@ func TestInputPatterns(t *testing.T) {
 		good  []string
 		bad   []string
 	}{
-		{"image", imagePattern.MatchString,
-			[]string{"nginx", "nginx:alpine", "ghcr.io/acme/app:1.2", "localhost:5000/app", "acme/app"},
-			[]string{"", "nginx; rm -rf /", "$(id)", "-v/:/host", "nginx alpine", "${HOME}", "a\nb"}},
-		{"repo", repoPattern.MatchString,
+		{"image", validImage,
+			[]string{"nginx", "nginx:alpine", "ghcr.io/acme/app:1.2", "registry.gitlab.com:443/acme/app", "acme/app", "quay.io/acme/app@sha256:" + strings.Repeat("a", 64)},
+			[]string{"", "nginx; rm -rf /", "$(id)", "-v/:/host", "nginx alpine", "${HOME}", "a\nb",
+				"localhost:5000/app", "localhost/app", "node:19090/app", "10.0.0.5:5000/app", "169.254.169.254/latest", "metadata.google.internal/app"}},
+		{"repo", validRepository,
 			[]string{"https://github.com/acme/site", "https://gitlab.com/a/b.git"},
-			[]string{"http://github.com/a/b", "file:///etc", "https://user:pw@github.com/a/b", "https://127.0.0.1/a", "https://github.com/a b", "--upload-pack=x"}},
+			[]string{"http://github.com/a/b", "file:///etc", "https://user:pw@github.com/a/b", "https://127.0.0.1/a", "https://github.com/a b", "--upload-pack=x", "https://git.internal/a", "https://metadata.google.internal/a"}},
 		{"domain", domainPattern.MatchString,
 			[]string{"tokoku.id", "www.toko-ku.co.id"},
 			[]string{"tokoku", "-a.id", "a..id", "toko.id {", "*.toko.id", "toko.id\n"}},
@@ -42,6 +44,19 @@ func TestInputPatterns(t *testing.T) {
 			if c.match(s) {
 				t.Errorf("%s must reject %q", c.name, s)
 			}
+		}
+	}
+}
+
+func TestReservedNames(t *testing.T) {
+	for _, name := range []string{"admin", "autodiscover", "mta-sts", "heycloud", "hey-cloud", "heycloud-login", "my-hey-cloud", "h-e-y-cloud"} {
+		if !reservedName(name) {
+			t.Errorf("%s must be refused", name)
+		}
+	}
+	for _, name := range []string{"tokobudi", "admin-toko", "cloud-kitchen"} {
+		if reservedName(name) {
+			t.Errorf("%s must be allowed", name)
 		}
 	}
 }

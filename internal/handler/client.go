@@ -89,7 +89,7 @@ func (a *API) login(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	u, err := a.Auth.Login(r.Context(), in)
+	u, err := a.Auth.Login(r.Context(), in, r.RemoteAddr)
 	if err != nil {
 		return err
 	}

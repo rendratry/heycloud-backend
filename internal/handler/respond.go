@@ -59,6 +59,7 @@ var statusByKind = map[domain.ErrorKind]int{
 	domain.KindConflict:     http.StatusConflict,
 	domain.KindUpstream:     http.StatusBadGateway,
 	domain.KindUnavailable:  http.StatusServiceUnavailable,
+	domain.KindLimited:      http.StatusTooManyRequests,
 }
 
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
