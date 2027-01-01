@@ -237,7 +237,7 @@ func (c *connection) upload(ctx context.Context, path, content string) error {
 	// These files hold passwords. Everything else is read by containers that
 	// run as other users.
 	mode := "644"
-	if strings.HasSuffix(path, "/compose.yml") || strings.HasSuffix(path, "/compose.new.yml") || strings.HasSuffix(path, "/build.env") || strings.HasSuffix(path, ".key") {
+	if strings.HasSuffix(path, "/compose.yml") || strings.HasSuffix(path, "/compose.new.yml") || strings.HasSuffix(path, "/build.env") || strings.HasSuffix(path, "/git.env") || strings.HasSuffix(path, ".key") {
 		mode = "600"
 	}
 	err := c.run(ctx, uploadCommand(dir, path, mode), content,
@@ -469,6 +469,15 @@ func tarPhotos(w io.Writer, photos []Photo) error {
 // source for node.sh. The repository is empty when the project is there already.
 func (c *connection) prepareSource(ctx context.Context, s Site, log LogFunc) (source, repo string, err error) {
 	source, repo = s.source()
+	if s.GitToken != nil {
+		token, err := s.GitToken(ctx)
+		if err != nil {
+			return source, repo, err
+		}
+		if err := c.upload(ctx, siteDir(s)+"/git.env", gitEnv(token)); err != nil {
+			return source, repo, err
+		}
+	}
 	switch {
 	case s.Project != nil:
 		err = c.pipe(ctx, s.Project, io.Discard, "unpack", id(s))

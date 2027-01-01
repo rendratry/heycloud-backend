@@ -1,0 +1,11 @@
+ALTER TABLE deployments
+  DROP KEY idx_deployments_github_repo,
+  DROP KEY idx_deployments_pushed,
+  DROP COLUMN github_repo_id,
+  DROP COLUMN git_branch,
+  DROP COLUMN auto_deploy,
+  DROP COLUMN pushed_commit,
+  DROP COLUMN git_commit,
+  DROP COLUMN git_commit_message;
+DROP TABLE github_accounts;
+DROP TABLE github_app;

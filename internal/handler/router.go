@@ -55,6 +55,7 @@ func (a *API) Routes() (http.Handler, error) {
 		}
 	}
 	csrf.AddInsecureBypassPattern("POST " + webhookPath)
+	csrf.AddInsecureBypassPattern("POST " + service.GitHubWebhookPath)
 	csrf.SetDenyHandler(endpoint(func(http.ResponseWriter, *http.Request) error {
 		return domain.E(domain.KindForbidden, "origin_not_allowed", "this origin may not call the API")
 	}))
@@ -83,6 +84,8 @@ func (a *API) Routes() (http.Handler, error) {
 
 	get(r, "/healthz", a.health)
 	r.With(limit(120, time.Minute)).Method(http.MethodPost, webhookPath, endpoint(a.ipaymuWebhook))
+	// Generous, because all pushes come from a few addresses of GitHub.
+	r.With(limit(1200, time.Minute)).Method(http.MethodPost, service.GitHubWebhookPath, endpoint(a.githubWebhook))
 
 	r.Route("/api/v1", func(r chi.Router) {
 		get(r, "/packages", a.listPackages)
@@ -172,6 +175,19 @@ func (a *API) Routes() (http.Handler, error) {
 				post(r, "/orders", a.createOrder)
 				post(r, "/deployments/{id}/database", a.addDatabase)
 			})
+			r.Route("/github", func(r chi.Router) {
+				r.Use(requireClient)
+				// Most of these ask GitHub.
+				r.Use(limit(60, time.Minute))
+				get(r, "/", a.githubConnection)
+				r.Method(http.MethodDelete, "/", endpoint(a.githubDisconnect))
+				get(r, "/connect", a.githubConnect)
+				get(r, "/callback", a.githubCallback)
+				get(r, "/install", a.githubInstall)
+				get(r, "/installed", a.githubInstalled)
+				get(r, "/repositories", a.githubRepositories)
+				get(r, "/branches", a.githubBranches)
+			})
 			get(r, "/uploads/rules", a.uploadRules)
 			r.With(limit(10, time.Minute)).Method(http.MethodPost, "/uploads", endpoint(a.createUpload))
 			get(r, "/deployments", a.listDeployments)
@@ -191,6 +207,7 @@ func (a *API) Routes() (http.Handler, error) {
 			// Asks the Docker registry or Git server, through the node.
 			r.With(limit(20, time.Minute)).Method(http.MethodGet, "/deployments/{id}/update", endpoint(a.checkUpdate))
 			post(r, "/deployments/{id}/update", a.updateToLatest)
+			r.Method(http.MethodPut, "/deployments/{id}/auto-deploy", endpoint(a.setAutoDeploy))
 			get(r, "/deployments/{id}/database", a.getDatabase)
 			r.With(limit(30, time.Minute)).Method(http.MethodPut, "/deployments/{id}/database/access", endpoint(a.setDatabaseAccess))
 			post(r, "/deployments/{id}/renewal", a.renew(a.ownDeployment, false))
@@ -259,6 +276,11 @@ func (a *API) Routes() (http.Handler, error) {
 				r.Method(http.MethodPut, "/admins/{id}", endpoint(a.adminUpdateAdmin))
 				r.Method(http.MethodDelete, "/admins/{id}", endpoint(a.adminDeleteAdmin))
 				r.Method(http.MethodDelete, "/admins/{id}/two-step", endpoint(a.adminResetTwoStep))
+
+				get(r, "/github", a.adminGitHub)
+				post(r, "/github", a.adminRegisterGitHub)
+				get(r, "/github/registered", a.adminGitHubRegistered)
+				r.Method(http.MethodDelete, "/github", endpoint(a.adminDeleteGitHub))
 
 				get(overview, "/overview", a.adminOverview)
 				get(overview, "/analytics", a.adminAnalytics)

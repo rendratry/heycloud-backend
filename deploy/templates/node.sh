@@ -496,15 +496,25 @@ stop_when_large() { # <container> <folder>
   done
 }
 
-clone() { # <git url> <target folder in $DIR>
+# git.env holds the token for a private repository, see gitEnv in render.go. It
+# is gone after the clone, also when the connection to the API breaks. A subshell
+# keeps the traps of the caller.
+clone() ( # <git url, with #branch or without> <target folder in $DIR>
+  trap 'rm -f "$DIR/git.env"' EXIT
+  trap 'exit 21' HUP INT TERM
   rm -rf "$DIR/$2"
+  url=${1%%#*}
+  branch=${1#"$url"}
+  login=
+  if [ -f "$DIR/git.env" ]; then login="--env-file=$DIR/git.env"; fi
   docker rm -f "hc-clone-$ID" >/dev/null 2>&1 || true
   stop_when_large "hc-clone-$ID" "$DIR/$2" </dev/null >/dev/null 2>&1 &
   watcher=$!
   s=0
   shown timeout -k 10 600 docker run --rm --name "hc-clone-$ID" $GIT_LIMITS --ulimit "fsize=$((MAX_REPO_MB * 1048576))" \
-    --user "$(id -u):$(id -g)" -e HOME=/tmp -e GIT_TERMINAL_PROMPT=0 -v "$DIR:/out" \
-    alpine/git clone --quiet --depth 1 -- "$1" "/out/$2" || s=$?
+    --user "$(id -u):$(id -g)" ${login:+"$login"} -e HOME=/tmp -e GIT_TERMINAL_PROMPT=0 -v "$DIR:/out" \
+    alpine/git clone --quiet --depth 1 ${branch:+"--branch=${branch#?}"} -- "$url" "/out/$2" || s=$?
+  rm -f "$DIR/git.env"
   kill "$watcher" 2>/dev/null || true
   docker rm -f "hc-clone-$ID" >/dev/null 2>&1 || true
   size=$(folder_mb "$DIR/$2")
@@ -523,7 +533,7 @@ clone() { # <git url> <target folder in $DIR>
     rm -rf "$DIR/$2"
     exit 25
   fi
-}
+)
 
 # Builds run the client's code, so every build gets a BuildKit of its own. The
 # one inside Docker has no limits, lets "FROM hc-app-<id>" read the images of

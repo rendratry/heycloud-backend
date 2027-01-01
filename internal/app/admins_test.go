@@ -101,7 +101,7 @@ func TestConsoleRoutesAreGuarded(t *testing.T) {
 		"GET /nodes":            {"backups", "deployments", "monitoring", "nodes"},
 		"GET /deployments/{id}": {"deployments", "monitoring"},
 	}
-	superadminOnly := []string{"/admins"}
+	superadminOnly := []string{"/admins", "/github"}
 	// The path does not name the feature here.
 	named := map[string]string{"invoices": "orders", "analytics": "overview", "tickets": "support", "addons": "packages"}
 

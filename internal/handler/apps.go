@@ -57,6 +57,9 @@ func (a *API) getApp(w http.ResponseWriter, r *http.Request) error {
 	}
 	view := appView{AppInput: service.AppInput{Env: env, StorageFolders: append([]string{}, d.StorageFolders...),
 		AppSource: service.AppSource{SourceType: d.Source(), RepoOrImage: d.RepoOrImage, ContainerPort: d.ContainerPort}}}
+	if d.GitHubRepoID != nil {
+		view.GitHub = &service.GitHubSource{RepoID: *d.GitHubRepoID, Branch: d.GitBranch}
+	}
 	if d.UploadID != nil {
 		upload, err := a.Store.UploadByID(r.Context(), *d.UploadID)
 		if err != nil {

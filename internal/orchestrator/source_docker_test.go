@@ -99,6 +99,29 @@ func TestCloneLimits(t *testing.T) {
 		return string(out), cmd.ProcessState.ExitCode()
 	}
 	run("mkdir", "-p", root+"/sites/990300")
+	run("git", "-C", root+"/git/small", "branch", "fitur/baru")
+	// Whatever happens, the token for the repository must not stay.
+	token := root + "/sites/990300/git.env"
+	fetch := func(source string) (string, int) {
+		t.Helper()
+		if err := os.WriteFile(token, []byte(gitEnv("secret")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, code := node("fetch", "990300", source)
+		if _, err := os.Stat(token); !os.IsNotExist(err) {
+			t.Errorf("%s: the token must be gone", source)
+		}
+		if strings.Contains(out, "secret") {
+			t.Errorf("%s: the log shows the token", source)
+		}
+		return out, code
+	}
+	if out, code := fetch(address + "small#fitur/baru"); code != 0 {
+		t.Errorf("a branch: %d: %s", code, out)
+	}
+	if _, code := fetch(address + "small#missing"); code != 21 {
+		t.Errorf("a missing branch: %d", code)
+	}
 	if out, code := node("fetch", "990300", address+"small"); code != 0 {
 		t.Fatalf("a normal repository: %d: %s", code, out)
 	}
@@ -106,7 +129,7 @@ func TestCloneLimits(t *testing.T) {
 		t.Errorf("only known settings of Next.js are read: %d", code)
 	}
 	for _, repo := range []string{"file", "many"} {
-		out, code := node("fetch", "990300", address+repo)
+		out, code := fetch(address + repo)
 		if code != 21 {
 			t.Errorf("%s: a repository over the limit got %d: %s", repo, code, out)
 		}
