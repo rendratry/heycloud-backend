@@ -400,20 +400,7 @@ func (b *Billing) syncRecords(ctx context.Context) error {
 	}
 	var errs []error
 	for _, d := range active {
-		wanted := map[string]string{}
-		for _, h := range hosts {
-			if h.DomainID != d.ID {
-				continue
-			}
-			if h.Host == d.Name {
-				wanted["@"] = h.IP
-				if _, own := wanted["www"]; !own {
-					wanted["www"] = h.IP
-				}
-				continue
-			}
-			wanted[strings.TrimSuffix(h.Host, "."+d.Name)] = h.IP
-		}
+		wanted := websiteHosts(d, hosts)
 		if recordList(wanted) == d.Records || d.NextTryAt > repository.Now() {
 			continue
 		}
@@ -422,13 +409,39 @@ func (b *Billing) syncRecords(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if err := b.Registrar.SetRecords(ctx, d.Name, r, wanted, leftOver(d.Records, wanted)); err != nil {
+			defer b.lockZone(d.ID)()
+			zone, err := b.Registrar.Records(ctx, d.Name, r)
+			if err != nil {
 				return err
+			}
+			if zone, changed := zone.PointAt(wanted, leftOver(d.Records, wanted)); changed {
+				if err := b.Registrar.SaveRecords(ctx, d.Name, r, zone); err != nil {
+					return err
+				}
 			}
 			return b.Store.SaveDomainRecords(ctx, d.ID, recordList(wanted))
 		}))
 	}
 	return errors.Join(errs...)
+}
+
+// websiteHosts returns the servers that the hosts of a domain must lead to.
+func websiteHosts(d domain.SoldDomain, hosts []repository.DomainHost) map[string]string {
+	wanted := map[string]string{}
+	for _, h := range hosts {
+		if h.DomainID != d.ID {
+			continue
+		}
+		if h.Host == d.Name {
+			wanted["@"] = h.IP
+			if _, own := wanted["www"]; !own {
+				wanted["www"] = h.IP
+			}
+			continue
+		}
+		wanted[strings.TrimSuffix(h.Host, "."+d.Name)] = h.IP
+	}
+	return wanted
 }
 
 func recordList(hosts map[string]string) string {

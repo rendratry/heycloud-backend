@@ -18,6 +18,8 @@ var (
 	ErrNotOurs = errors.New("registrar: the domain is not in this account")
 	// ErrTaken means that someone else owns the name, so retrying is useless.
 	ErrTaken = errors.New("registrar: the domain is already registered")
+	// ErrRefused means that the registrar does not accept the given records.
+	ErrRefused = errors.New("registrar: refused")
 )
 
 // Registration is a domain in our account.
@@ -38,9 +40,10 @@ type Registrar interface {
 	Register(ctx context.Context, name string, owner domain.Registrant) error
 	// Renew adds one year to a registration that Find returned.
 	Renew(ctx context.Context, name string, current Registration) error
-	// SetRecords points hosts ("@", "www") at IPv4 addresses, and drops the A
-	// records of the other hosts in remove. It leaves all other records alone.
-	SetRecords(ctx context.Context, name string, current Registration, hosts map[string]string, remove []string) error
+	// Records returns the DNS records of a domain, without NS and SOA.
+	Records(ctx context.Context, name string, current Registration) (domain.Zone, error)
+	// SaveRecords replaces all of them.
+	SaveRecords(ctx context.Context, name string, current Registration, zone domain.Zone) error
 }
 
 // SplitDomain separates a lowercase name into label and extension.
@@ -53,8 +56,7 @@ func SplitDomain(name string) (label, tld string) {
 type Mock struct {
 	mu    sync.Mutex
 	owned map[string]Registration
-	// Records are the A records by name and host.
-	Records map[string]map[string]string
+	zones map[string]domain.Zone
 	// Fail, when set, is asked before every change.
 	Fail func(action, name string) error
 }
@@ -92,7 +94,7 @@ func (m *Mock) change(action, name string, fn func()) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.owned == nil {
-		m.owned, m.Records = map[string]Registration{}, map[string]map[string]string{}
+		m.owned, m.zones = map[string]Registration{}, map[string]domain.Zone{}
 	}
 	fn()
 	return nil
@@ -110,23 +112,24 @@ func (m *Mock) Renew(_ context.Context, name string, current Registration) error
 	})
 }
 
-func (m *Mock) SetRecords(_ context.Context, name string, _ Registration, hosts map[string]string, remove []string) error {
-	return m.change("records", name, func() {
-		if m.Records[name] == nil {
-			m.Records[name] = map[string]string{}
-		}
-		for host, ip := range hosts {
-			m.Records[name][host] = ip
-		}
-		for _, host := range remove {
-			delete(m.Records[name], host)
-		}
-	})
+func (m *Mock) Records(_ context.Context, name string, _ Registration) (domain.Zone, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.zones[name]), nil
+}
+
+func (m *Mock) SaveRecords(_ context.Context, name string, _ Registration, zone domain.Zone) error {
+	return m.change("records", name, func() { m.zones[name] = slices.Clone(zone) })
 }
 
 // Record returns where a host of a domain leads.
 func (m *Mock) Record(name, host string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.Records[name][host]
+	for _, r := range m.zones[name] {
+		if r.Host == host && r.IsAddress() {
+			return r.Value
+		}
+	}
+	return ""
 }

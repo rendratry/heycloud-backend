@@ -45,6 +45,7 @@ type Billing struct {
 
 	attempts  sync.Map // renewalAttempt -> time.Time
 	domainsMu sync.Mutex
+	zones     sync.Map // domain id -> *sync.Mutex, held while its records change
 	// domainsDue asks to work on domains now.
 	domainsDue chan struct{}
 }

@@ -3448,6 +3448,231 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/domains/{id}/records:
+    get:
+      tags:
+      - Client
+      summary: DNS records of a bought domain
+      operationId: getApiV1DomainsByidRecords
+      description: >-
+        Read live at the registrar, without NS and SOA. Errors: domain_not_active, registrar_unavailable.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DomainZone'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
+    post:
+      tags:
+      - Client
+      summary: Add a DNS record
+      operationId: postApiV1DomainsByidRecords
+      description: >-
+        Returns the new zone. Errors: invalid_record_host, invalid_record_ip, invalid_record_target, invalid_record_text,
+        cname_at_root, record_managed, record_exists, cname_conflict, spf_exists, too_many_records, record_refused.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DNSRecordInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DomainZone'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
+  /api/v1/domains/{id}/records/{record}:
+    put:
+      tags:
+      - Client
+      summary: Change a DNS record
+      operationId: putApiV1DomainsByidRecordsByrecord
+      description: >-
+        Returns the new zone. Same errors as adding one.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: record
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The id of the record, which changes with its content.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DNSRecordInput'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DomainZone'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
+    delete:
+      tags:
+      - Client
+      summary: Delete a DNS record
+      operationId: deleteApiV1DomainsByidRecordsByrecord
+      description: >-
+        Returns the new zone. Errors: record_managed.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      - name: record
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The id of the record, which changes with its content.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DomainZone'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
+  /api/v1/domains/{id}/google-mail:
+    put:
+      tags:
+      - Client
+      summary: Use Google Workspace for email
+      operationId: putApiV1DomainsByidGooglemail
+      description: >-
+        Replaces the MX records of the domain itself, adds Google to its SPF record, and returns the new zone.
+        Errors: invalid_verification.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                verification:
+                  type: string
+                  description: Optional, starts with google-site-verification=.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DomainZone'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
   /api/v1/invoices:
     get:
       tags:
@@ -8281,6 +8506,57 @@ components:
       - user_email
       - created_at
       - updated_at
+    DNSRecordInput:
+      type: object
+      properties:
+        host:
+          type: string
+          description: Relative to the domain or the full name. Empty or @ is the domain itself.
+        type:
+          type: string
+          enum: [A, AAAA, CNAME, MX, TXT]
+        value:
+          type: string
+        priority:
+          type: integer
+          description: Only for MX.
+      required:
+      - type
+      - value
+    DomainZone:
+      type: object
+      properties:
+        domain:
+          type: string
+        simulated:
+          type: boolean
+          description: True while no real registrar is connected.
+        records:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              host:
+                type: string
+                description: Relative to the domain, @ for the domain itself.
+              type:
+                type: string
+              value:
+                type: string
+              priority:
+                type: integer
+              ttl:
+                type: integer
+              managed:
+                type: boolean
+                description: Leads to the client's service. Set automatically, so it cannot be changed.
+            required: [id, host, type, value, priority, ttl, managed]
+      required:
+      - domain
+      - simulated
+      - records
     AdminDomain:
       allOf:
       - $ref: '#/components/schemas/SoldDomain'

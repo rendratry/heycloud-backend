@@ -332,3 +332,84 @@ func merge(base, change object) object {
 	}
 	return out
 }
+
+func TestDomainRecords(t *testing.T) {
+	e := newEnv(t)
+	admin, budi, sari := e.admin(), e.client("budi@example.com"), e.client("sari@example.com")
+	ids, inv := budi.place(object{"package_id": 1, "new_domain": purchase("tokobudi.com"), "site": object{"site_name": "Toko Budi", "subdomain": "toko-7", "template_id": 1}})
+	id := num(budi.want(200, "GET", "/domains", nil)["data"].([]any)[0].(object)["id"])
+	path := fmt.Sprintf("/domains/%d/records", id)
+	if got := budi.want(409, "GET", path, nil); got["code"] != "domain_not_active" {
+		t.Errorf("got %v", got)
+	}
+	budi.pay(inv)
+	admin.awaitStatus(ids[0], "active")
+	budi.awaitDomain("tokobudi.com", inStatus("active"))
+	e.sync()
+	budi.awaitDomain("tokobudi.com", func(d object) bool { return d["service_id"] != nil })
+	e.sync()
+
+	list := func(got object) map[string]object {
+		out := map[string]object{}
+		for _, r := range got["records"].([]any) {
+			r := r.(object)
+			out[fmt.Sprint(r["host"], " ", r["type"], " ", r["value"])] = r
+		}
+		return out
+	}
+	record := func(host, kind, value string) object {
+		return object{"host": host, "type": kind, "value": value, "priority": 0}
+	}
+	ip := e.registrar().Record("tokobudi.com", "@")
+	zone := list(budi.want(200, "GET", path, nil))
+	if len(zone) != 2 || zone["@ A "+ip]["managed"] != true || zone["www A "+ip]["managed"] != true {
+		t.Fatalf("unexpected zone %v", zone)
+	}
+	// The website's own records cannot be changed, replaced or joined.
+	managed := fmt.Sprint(path, "/", zone["www A "+ip]["id"])
+	budi.want(409, "DELETE", managed, nil)
+	budi.want(409, "PUT", managed, record("www", "A", "9.9.9.9"))
+	for _, r := range []object{record("@", "A", "9.9.9.9"), record("www", "CNAME", "x.net")} {
+		if got := budi.want(409, "POST", path, r); got["code"] != "record_managed" {
+			t.Errorf("%v: got %v", r, got)
+		}
+	}
+	if got := budi.want(422, "POST", path, record("x", "A", "nope")); got["code"] != "invalid_record_ip" {
+		t.Errorf("got %v", got)
+	}
+	budi.want(422, "POST", path, record("x", "NS", "ns1.x.net"))
+
+	budi.want(200, "POST", path, record("@", "TXT", "one"))
+	zone = list(budi.want(200, "POST", path, record("shop.tokobudi.com", "CNAME", "shops.example.net.")))
+	shop := fmt.Sprint(path, "/", zone["shop CNAME shops.example.net"]["id"])
+	// A change can keep the name, and another record cannot be moved onto the website.
+	budi.want(409, "PUT", shop, record("www", "CNAME", "other.net"))
+	budi.want(200, "PUT", shop, record("shop", "CNAME", "other.net"))
+	budi.want(404, "DELETE", shop, nil)
+	zone = list(budi.want(200, "PUT", fmt.Sprintf("/domains/%d/google-mail", id), object{"verification": ""}))
+	if len(zone) != 6 || zone["@ MX smtp.google.com"] == nil || zone["@ TXT one"] == nil || zone["shop CNAME other.net"] == nil {
+		t.Fatalf("unexpected zone %v", zone)
+	}
+
+	// Strangers see nothing.
+	sari.want(404, "GET", path, nil)
+	sari.want(404, "POST", path, record("x", "A", "9.9.9.9"))
+	sari.want(404, "PUT", fmt.Sprintf("/domains/%d/google-mail", id), object{"verification": ""})
+
+	// After a failed change the website's records are checked again, and a move
+	// to another server leaves the client's records alone.
+	e.registrar().Fail = func(action, _ string) error {
+		if action == "records" {
+			return errors.New("no answer")
+		}
+		return nil
+	}
+	budi.want(502, "POST", path, record("y", "A", "9.9.9.9"))
+	e.registrar().Fail = nil
+	e.backdate(`UPDATE vps_nodes SET ip_address = '203.0.113.99' WHERE id = (SELECT vps_node_id FROM deployments WHERE id = ?)`, ids[0])
+	e.sync()
+	zone = list(budi.want(200, "GET", path, nil))
+	if len(zone) != 6 || zone["@ A 203.0.113.99"] == nil || zone["@ TXT one"] == nil || zone["@ MX smtp.google.com"] == nil {
+		t.Errorf("unexpected zone after the move %v", zone)
+	}
+}

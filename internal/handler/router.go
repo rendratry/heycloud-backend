@@ -244,6 +244,15 @@ func (a *API) Routes() (http.Handler, error) {
 				post(r, "/deployments/{id}/domain/purchase", a.buyDomain)
 				post(r, "/domains/{id}/renewal", a.renewDomain)
 			})
+			r.Group(func(r chi.Router) {
+				// These ask the registrar.
+				r.Use(limit(60, time.Minute))
+				get(r, "/domains/{id}/records", a.domainRecords)
+				post(r, "/domains/{id}/records", a.addDomainRecord)
+				r.Method(http.MethodPut, "/domains/{id}/records/{record}", endpoint(a.changeDomainRecord))
+				r.Method(http.MethodDelete, "/domains/{id}/records/{record}", endpoint(a.deleteDomainRecord))
+				r.Method(http.MethodPut, "/domains/{id}/google-mail", endpoint(a.useGoogleMail))
+			})
 			get(r, "/invoices", a.listInvoices)
 			get(r, "/invoices/{id}", a.getInvoice)
 			get(r, "/invoices/{id}/pdf", a.downloadInvoice)
