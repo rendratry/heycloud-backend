@@ -8,10 +8,11 @@ on:
 permissions:
   contents: read
 
-# A new push replaces the run of the previous one on the same pull request.
+# A new push to a pull request replaces its older run. Runs on main wait for each
+# other, so that an older version is never deployed after a newer one.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -73,3 +74,159 @@ jobs:
             echo "::error::Tests were skipped"
             exit 1
           fi
+
+  # Every push to main that passes the tests goes to Docker Hub and then to the
+  # VPS. Both jobs do nothing until the secrets exist, see "Deploying from GitHub"
+  # in the README.
+  build:
+    needs: [verify, full-flow]
+    if: github.event_name == 'push'
+    environment: main
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      ready: ${{ steps.secrets.outputs.ready }}
+    steps:
+      - name: Look for the secrets
+        id: secrets
+        env:
+          READY: ${{ secrets.DOCKER_USERNAME != '' && secrets.DOCKER_TOKEN != '' && secrets.SERVER != '' }}
+        run: |
+          echo "ready=$READY" >> "$GITHUB_OUTPUT"
+          if [ "$READY" != true ]; then
+            echo "::warning::Not deployed: DOCKER_USERNAME, DOCKER_TOKEN and SERVER are not set in the environment \"main\""
+          fi
+      - uses: actions/checkout@v7
+        if: steps.secrets.outputs.ready == 'true'
+        with:
+          persist-credentials: false
+      - name: Connect to Docker Hub
+        if: steps.secrets.outputs.ready == 'true'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_TOKEN }}
+      - name: Set up Docker Buildx
+        if: steps.secrets.outputs.ready == 'true'
+        uses: docker/setup-buildx-action@v4
+      - name: Build and push
+        if: steps.secrets.outputs.ready == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./deploy/Dockerfile
+          push: true
+          tags: ${{ secrets.DOCKER_USERNAME }}/heycloud-api:latest
+
+  deployment:
+    needs: build
+    if: needs.build.outputs.ready == 'true'
+    environment: main
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Deploy to VPS
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
+        env:
+          IMAGE: ${{ secrets.DOCKER_USERNAME }}/heycloud-api:latest
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_TOKEN: ${{ secrets.DOCKER_TOKEN }}
+          # The settings of the API. .env.example explains each one. An empty
+          # value means the default.
+          API_ENV: |
+            APP_ENV=${{ secrets.APP_ENV || 'production' }}
+            WEB_URL=https://heycloud.id
+            API_URL=https://api.heycloud.id
+            CORS_ALLOWED_ORIGINS=https://heycloud.id,https://www.heycloud.id
+            SITES_DOMAIN=heysite.cloud
+            TRUST_PROXY_HEADERS=true
+            ORCHESTRATOR_MODE=live
+            UPLOAD_DIR=/data/uploads
+            DB_DSN=${{ secrets.DB_DSN }}
+            JWT_SECRET=${{ secrets.JWT_SECRET }}
+            ENCRYPTION_MASTER_KEY=${{ secrets.ENCRYPTION_MASTER_KEY }}
+            SUPERADMIN_EMAIL=${{ secrets.SUPERADMIN_EMAIL }}
+            SUPERADMIN_PASSWORD=${{ secrets.SUPERADMIN_PASSWORD }}
+            IPAYMU_ENV=${{ secrets.IPAYMU_ENV || 'production' }}
+            IPAYMU_VA=${{ secrets.IPAYMU_VA }}
+            IPAYMU_API_KEY=${{ secrets.IPAYMU_API_KEY }}
+            IPAYMU_CALLBACK_URL=https://api.heycloud.id/api/v1/webhooks/ipaymu
+            SMTP_HOST=${{ secrets.SMTP_HOST }}
+            SMTP_PORT=${{ secrets.SMTP_PORT }}
+            SMTP_USERNAME=${{ secrets.SMTP_USERNAME }}
+            SMTP_PASSWORD=${{ secrets.SMTP_PASSWORD }}
+            MAIL_FROM=${{ secrets.MAIL_FROM }}
+            MAIL_REPLY_TO=${{ secrets.MAIL_REPLY_TO }}
+            CLOUDFLARE_API_TOKEN=${{ secrets.CLOUDFLARE_API_TOKEN }}
+            CLOUDFLARE_ZONE_ID=${{ secrets.CLOUDFLARE_ZONE_ID }}
+            CLAMAV_ADDR=${{ secrets.CLAMAV_ADDR }}
+            GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}
+            GOOGLE_CLIENT_SECRET=${{ secrets.GOOGLE_CLIENT_SECRET }}
+            GOOGLE_REDIRECT_URL=https://api.heycloud.id/api/v1/auth/google/callback
+            RNA_RESELLER_ID=${{ secrets.RNA_RESELLER_ID }}
+            RNA_API_KEY=${{ secrets.RNA_API_KEY }}
+            BACKUP_S3_ENDPOINT=${{ secrets.BACKUP_S3_ENDPOINT }}
+            BACKUP_S3_REGION=${{ secrets.BACKUP_S3_REGION }}
+            BACKUP_S3_BUCKET=${{ secrets.BACKUP_S3_BUCKET }}
+            BACKUP_S3_ACCESS_KEY_ID=${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+            BACKUP_S3_SECRET_ACCESS_KEY=${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+            ACME_EMAIL=${{ secrets.ACME_EMAIL }}
+            ALERT_EMAILS=${{ secrets.ALERT_EMAILS }}
+            INVOICE_SELLER_NAME=${{ secrets.INVOICE_SELLER_NAME }}
+            INVOICE_SELLER_ADDRESS=${{ secrets.INVOICE_SELLER_ADDRESS }}
+            INVOICE_SELLER_NPWP=${{ secrets.INVOICE_SELLER_NPWP }}
+            INVOICE_SELLER_EMAIL=${{ secrets.INVOICE_SELLER_EMAIL }}
+            INVOICE_SELLER_PHONE=${{ secrets.INVOICE_SELLER_PHONE }}
+        with:
+          host: ${{ secrets.SERVER }}
+          username: ${{ secrets.SERVER_USERNAME }}
+          password: ${{ secrets.SERVER_PASSWORD }}
+          port: ${{ secrets.SERVER_PORT || 22 }}
+          envs: IMAGE,DOCKER_USERNAME,DOCKER_TOKEN,API_ENV
+          script: |
+            set -eu
+            command -v curl > /dev/null || { echo "Install curl on the server first."; exit 1; }
+            printf '%s' "$DOCKER_TOKEN" | docker login -u "$DOCKER_USERNAME" --password-stdin
+            # Everything slow happens while the old version still runs.
+            docker pull -q "$IMAGE"
+            docker network inspect heycloud > /dev/null 2>&1 || docker network create heycloud
+            settings=$(mktemp)
+            trap 'rm -f "$settings"' EXIT
+            printf '%s\n' "$API_ENV" > "$settings"
+
+            # Only one API may use the database, so the old one stops first. It is
+            # kept until the new one answers.
+            docker rm -f heycloud-api-old heycloud-api-failed > /dev/null 2>&1 || true
+            old_image=
+            if docker inspect heycloud-api > /dev/null 2>&1; then
+              old_image=$(docker inspect -f '{{.Image}}' heycloud-api)
+              docker stop -t 60 heycloud-api
+              docker rename heycloud-api heycloud-api-old
+            fi
+            healthy=no
+            if docker run -d --name heycloud-api --restart unless-stopped \
+              --network heycloud --add-host host.docker.internal:host-gateway \
+              --env-file "$settings" -v heycloud-uploads:/data/uploads \
+              -p 127.0.0.1:8080:8080 "$IMAGE"; then
+              for _ in $(seq 60); do
+                if curl -fsS -o /dev/null http://127.0.0.1:8080/healthz 2> /dev/null; then healthy=yes; break; fi
+                # It keeps crashing, for example because a setting is missing.
+                if [ "$(docker inspect -f '{{.RestartCount}}' heycloud-api)" -gt 3 ]; then break; fi
+                sleep 2
+              done
+            fi
+            if [ "$healthy" = yes ]; then
+              docker rm heycloud-api-old > /dev/null 2>&1 || true
+              if [ -n "$old_image" ]; then docker image rm "$old_image" > /dev/null 2>&1 || true; fi
+              echo "The new version is online."
+              exit 0
+            fi
+            # Anyone can read the output of this workflow, so the logs stay here.
+            docker stop heycloud-api > /dev/null 2>&1 || true
+            docker rename heycloud-api heycloud-api-failed > /dev/null 2>&1 || true
+            if [ -n "$old_image" ]; then
+              docker rename heycloud-api-old heycloud-api
+              docker start heycloud-api
+            fi
+            echo "The new version did not start. On the server, run: docker logs heycloud-api-failed"
+            exit 1
