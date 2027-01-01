@@ -103,19 +103,19 @@ func TestCustomDomainOnALiveSite(t *testing.T) {
 	client.want(409, "POST", path+"/check", nil)
 	client.want(422, "PUT", path, object{"custom_domain": "co.id"})
 	d := client.want(200, "PUT", path, object{"custom_domain": "WWW.TokoBudi.com"})
-	if recordsOf(d) != "CNAME www tokobudi.heycloud.id" || d["live_url"] != "https://tokobudi.heycloud.id" {
+	if recordsOf(d) != "CNAME www tokobudi.heysite.cloud" || d["live_url"] != "https://tokobudi.heysite.cloud" {
 		t.Fatalf("unexpected deployment %v", d)
 	}
 	if d = client.want(200, "POST", path+"/check", nil); domainOf(d) != "www.tokobudi.com missing" {
 		t.Fatalf("got %s", domainOf(d))
 	}
 	// Another client's site on the same node has the same address.
-	dns.set("www.tokobudi.com", "tokolain.heycloud.id")
+	dns.set("www.tokobudi.com", "tokolain.heysite.cloud")
 	if d = client.want(200, "POST", path+"/check", nil); domainOf(d) != "www.tokobudi.com elsewhere" {
 		t.Fatalf("got %s", domainOf(d))
 	}
 	dns.set("www.tokobudi.com", "alias.tokobudi.com") // the same through a chain
-	dns.set("alias.tokobudi.com", "tokolain.heycloud.id")
+	dns.set("alias.tokobudi.com", "tokolain.heysite.cloud")
 	if d = client.want(200, "POST", path+"/check", nil); domainOf(d) != "www.tokobudi.com elsewhere" {
 		t.Fatalf("got %s", domainOf(d))
 	}
@@ -126,12 +126,12 @@ func TestCustomDomainOnALiveSite(t *testing.T) {
 		t.Fatalf("an unconnected domain must not reach the node: %v", hosts)
 	}
 
-	dns.set("alias.tokobudi.com", "tokobudi.heycloud.id")
+	dns.set("alias.tokobudi.com", "tokobudi.heysite.cloud")
 	d = client.want(200, "POST", path+"/check", nil)
 	if domainOf(d) != "www.tokobudi.com connected" || d["live_url"] != "https://www.tokobudi.com" {
 		t.Fatalf("unexpected deployment %v", d)
 	}
-	client.awaitHosts("www.tokobudi.com", "tokobudi.heycloud.id")
+	client.awaitHosts("www.tokobudi.com", "tokobudi.heysite.cloud")
 	for i := 0; client.want(200, "GET", fmt.Sprintf("/deployments/%d", id), nil)["ssl_status"] != "active"; i++ {
 		if i == 100 {
 			t.Fatal("no certificate")
@@ -146,16 +146,16 @@ func TestCustomDomainOnALiveSite(t *testing.T) {
 	admin := e.admin()
 	admin.want(200, "PUT", fmt.Sprintf("/admin/deployments/%d/node", id), object{"node_id": 2})
 	admin.awaitStatus(id, "active")
-	client.awaitHosts("www.tokobudi.com", "tokobudi.heycloud.id")
+	client.awaitHosts("www.tokobudi.com", "tokobudi.heysite.cloud")
 	if d = client.want(200, "GET", fmt.Sprintf("/deployments/%d", id), nil); domainOf(d) != "www.tokobudi.com connected" {
 		t.Fatalf("got %s", domainOf(d))
 	}
 
 	d = client.want(200, "DELETE", path, nil)
-	if domainOf(d) != "" || recordsOf(d) != "" || d["live_url"] != "https://tokobudi.heycloud.id" {
+	if domainOf(d) != "" || recordsOf(d) != "" || d["live_url"] != "https://tokobudi.heysite.cloud" {
 		t.Fatalf("unexpected deployment %v", d)
 	}
-	client.awaitHosts("tokobudi.heycloud.id")
+	client.awaitHosts("tokobudi.heysite.cloud")
 	e.client("siti@example.com").want(404, "PUT", path, object{"custom_domain": "siti.com"})
 }
 
@@ -165,24 +165,24 @@ func TestBareDomain(t *testing.T) {
 	// Ordered with a domain only: the site still gets a subdomain to point at.
 	ids, inv := client.place(object{"package_id": 1, "site": object{"site_name": "Toko Budi", "custom_domain": "tokobudi.co.id", "template_id": 1}})
 	id, get := ids[0], fmt.Sprintf("/deployments/%d", ids[0])
-	if d := client.want(200, "GET", get, nil); d["subdomain"] != "tokobudi-co-id" || recordsOf(d) != "CNAME @ tokobudi-co-id.heycloud.id" {
+	if d := client.want(200, "GET", get, nil); d["subdomain"] != "tokobudi-co-id" || recordsOf(d) != "CNAME @ tokobudi-co-id.heysite.cloud" {
 		t.Fatalf("unexpected deployment %v", d)
 	}
 	dns.set("tokobudi.co.id", "203.0.113.10", "2001:db8::1") // a leftover AAAA record
 	client.pay(inv)
 	admin.awaitStatus(id, "active")
 	if d := client.want(200, "POST", get+"/domain/check", nil); domainOf(d) != "tokobudi.co.id elsewhere" ||
-		recordsOf(d) != "CNAME @ tokobudi-co-id.heycloud.id, A @ 203.0.113.10" {
+		recordsOf(d) != "CNAME @ tokobudi-co-id.heysite.cloud, A @ 203.0.113.10" {
 		t.Fatalf("unexpected deployment %v", d)
 	}
 	dns.set("tokobudi.co.id", "203.0.113.10")
 	client.want(200, "POST", get+"/domain/check", nil)
-	client.awaitHosts("tokobudi.co.id", "tokobudi-co-id.heycloud.id")
+	client.awaitHosts("tokobudi.co.id", "tokobudi-co-id.heysite.cloud")
 
 	// An A record does not follow a migration, so the domain waits again.
 	admin.want(200, "PUT", fmt.Sprintf("/admin/deployments/%d/node", id), object{"node_id": 2})
 	admin.awaitStatus(id, "active")
-	client.awaitHosts("tokobudi-co-id.heycloud.id")
+	client.awaitHosts("tokobudi-co-id.heysite.cloud")
 	if d := client.want(200, "GET", get, nil); domainOf(d) != "tokobudi.co.id elsewhere" || !strings.Contains(recordsOf(d), "A @ 203.0.113.20") {
 		t.Fatalf("unexpected deployment %v", d)
 	}
@@ -198,9 +198,9 @@ func TestDomainTakeoverNeedsProof(t *testing.T) {
 	if got := siti.want(409, "PUT", path, want); got["code"] != "domain_taken" {
 		t.Fatalf("got %v", got)
 	}
-	dns.set("www.tokositi.com", "tokositi.heycloud.id")
+	dns.set("www.tokositi.com", "tokositi.heysite.cloud")
 	siti.want(200, "PUT", path, want)
-	siti.awaitHosts("www.tokositi.com", "tokositi.heycloud.id")
+	siti.awaitHosts("www.tokositi.com", "tokositi.heysite.cloud")
 	if d := budi.want(200, "GET", fmt.Sprintf("/deployments/%d", squatter), nil); d["custom_domain"] != nil {
 		t.Fatalf("unexpected deployment %v", d)
 	}
@@ -216,7 +216,7 @@ func TestNamesBelowADomainNeedProof(t *testing.T) {
 	owner, other := siti.live("tokositi"), budi.live("penipu")
 	dns.set("tokositi.com", "203.0.113.10")
 	siti.want(200, "PUT", fmt.Sprintf("/deployments/%d/domain", owner), object{"custom_domain": "tokositi.com"})
-	siti.awaitHosts("tokositi.com", "tokositi.heycloud.id")
+	siti.awaitHosts("tokositi.com", "tokositi.heysite.cloud")
 
 	dns.set("login.tokositi.com", "203.0.113.10")
 	path := fmt.Sprintf("/deployments/%d/domain", other)
@@ -228,11 +228,11 @@ func TestNamesBelowADomainNeedProof(t *testing.T) {
 	second := siti.live("tokositi-dua")
 	dns.set("dua.tokositi.com", "203.0.113.10")
 	siti.want(200, "PUT", fmt.Sprintf("/deployments/%d/domain", second), object{"custom_domain": "dua.tokositi.com"})
-	siti.awaitHosts("dua.tokositi.com", "tokositi-dua.heycloud.id")
+	siti.awaitHosts("dua.tokositi.com", "tokositi-dua.heysite.cloud")
 	// Who can change the DNS may point it at any site.
-	dns.set("login.tokositi.com", "penipu.heycloud.id")
+	dns.set("login.tokositi.com", "penipu.heysite.cloud")
 	budi.want(200, "POST", path+"/check", nil)
-	budi.awaitHosts("login.tokositi.com", "penipu.heycloud.id")
+	budi.awaitHosts("login.tokositi.com", "penipu.heysite.cloud")
 }
 
 func TestDomainChangeSurvivesABrokenNode(t *testing.T) {
@@ -240,9 +240,9 @@ func TestDomainChangeSurvivesABrokenNode(t *testing.T) {
 	client := e.client("budi@example.com")
 	id := client.live("tokobudi")
 	path := fmt.Sprintf("/deployments/%d/domain", id)
-	dns.set("www.tokobudi.com", "tokobudi.heycloud.id")
+	dns.set("www.tokobudi.com", "tokobudi.heysite.cloud")
 	client.want(200, "PUT", path, object{"custom_domain": "www.tokobudi.com"})
-	client.awaitHosts("www.tokobudi.com", "tokobudi.heycloud.id")
+	client.awaitHosts("www.tokobudi.com", "tokobudi.heysite.cloud")
 	e.exec.setFail(errors.New("node is down"))
 	client.want(200, "DELETE", path, nil)
 	if err := e.app.Deployments.SyncDomains(t.Context()); err == nil {
@@ -252,7 +252,7 @@ func TestDomainChangeSurvivesABrokenNode(t *testing.T) {
 	if err := e.app.Deployments.SyncDomains(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	client.awaitHosts("tokobudi.heycloud.id")
+	client.awaitHosts("tokobudi.heysite.cloud")
 	if ids, err := e.store.DomainsToSync(t.Context()); err != nil || len(ids) != 0 {
 		t.Fatalf("nothing should be left to do: %v %v", ids, err)
 	}

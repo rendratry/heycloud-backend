@@ -98,10 +98,16 @@ var (
 		"hostmaster", "abuse", "cpanel", "whm", "vpn", "ssh", "git", "ns3", "ns4", "dns", "node"}
 )
 
-// reservedName also refuses our own name inside another one, as in
+// reservedName also refuses our own names inside another one, as in
 // "heycloud-login": such an address asks for passwords in our name.
 func reservedName(name string) bool {
-	return slices.Contains(reservedSubdomains, name) || strings.Contains(strings.ReplaceAll(name, "-", ""), "heycloud")
+	return slices.Contains(reservedSubdomains, name) || usesOurName(name)
+}
+
+// usesOurName finds the names of CompanyDomain and of the domain of free sites.
+func usesOurName(name string) bool {
+	plain := strings.ReplaceAll(name, "-", "")
+	return strings.Contains(plain, "heycloud") || strings.Contains(plain, "heysite")
 }
 
 // publicHost tells whether a name can only belong to a server on the internet:

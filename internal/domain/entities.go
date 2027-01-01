@@ -12,6 +12,10 @@ import (
 
 type Role string
 
+// CompanyDomain holds the website, API and email of Hey Cloud. Free client
+// sites live on SITES_DOMAIN, a domain of their own.
+const CompanyDomain = "heycloud.id"
+
 const (
 	RoleClient     Role = "client"
 	RoleSuperadmin Role = "superadmin"

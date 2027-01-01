@@ -49,12 +49,12 @@ func TestInputPatterns(t *testing.T) {
 }
 
 func TestReservedNames(t *testing.T) {
-	for _, name := range []string{"admin", "autodiscover", "mta-sts", "heycloud", "hey-cloud", "heycloud-login", "my-hey-cloud", "h-e-y-cloud"} {
+	for _, name := range []string{"admin", "autodiscover", "mta-sts", "heycloud", "hey-cloud", "heycloud-login", "my-hey-cloud", "h-e-y-cloud", "heysite", "hey-site-login"} {
 		if !reservedName(name) {
 			t.Errorf("%s must be refused", name)
 		}
 	}
-	for _, name := range []string{"tokobudi", "admin-toko", "cloud-kitchen"} {
+	for _, name := range []string{"tokobudi", "admin-toko", "cloud-kitchen", "situs-toko"} {
 		if reservedName(name) {
 			t.Errorf("%s must be allowed", name)
 		}

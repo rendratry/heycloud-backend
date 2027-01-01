@@ -52,8 +52,8 @@ func TestMissedRenewalOfAnUploadedApp(t *testing.T) {
 	admin.awaitStatus(id, "suspended")
 
 	// It is down on purpose, so staff hears nothing.
-	health := &fakeHealth{down: map[string]bool{"api-budi.heycloud.id": true}}
-	alerts := &service.Alerts{Store: e.store, Checker: health, Mail: e.app.Mail, SitesDomain: "heycloud.id"}
+	health := &fakeHealth{down: map[string]bool{"api-budi.heysite.cloud": true}}
+	alerts := &service.Alerts{Store: e.store, Checker: health, Mail: e.app.Mail, SitesDomain: "heysite.cloud"}
 	for range 4 {
 		if err := alerts.Check(t.Context()); err != nil {
 			t.Fatal(err)

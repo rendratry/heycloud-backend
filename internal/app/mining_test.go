@@ -41,7 +41,7 @@ type miningEnv struct {
 func newMiningEnv(t *testing.T) *miningEnv {
 	e, box := newMailEnv(t)
 	m := &miningEnv{env: e, box: box, scanner: &fakeScanner{found: map[int64]domain.MiningSignals{}}, admin: e.admin()}
-	m.mining = &service.Mining{Store: e.store, Nodes: e.app.Nodes, Deployments: e.app.Deployments, Scanner: m.scanner, Alerts: e.app.Alerts, SitesDomain: "heycloud.id"}
+	m.mining = &service.Mining{Store: e.store, Nodes: e.app.Nodes, Deployments: e.app.Deployments, Scanner: m.scanner, Alerts: e.app.Alerts, SitesDomain: "heysite.cloud"}
 	return m
 }
 

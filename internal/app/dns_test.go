@@ -100,7 +100,7 @@ func (f *fakeCloudflare) with(fn func()) {
 func (f *fakeCloudflare) find(name string) (out []string) {
 	f.with(func() {
 		for _, r := range f.records {
-			if r["name"] == name+".heycloud.id" {
+			if r["name"] == name+".heysite.cloud" {
 				comment, _ := r["comment"].(string)
 				out = append(out, fmt.Sprintf("%v|%v", r["content"], strings.TrimSuffix(comment, " (automatic, do not edit)")))
 			}
@@ -139,7 +139,7 @@ func TestDNSFollowsTheSite(t *testing.T) {
 		t.Fatalf("unexpected record %v", r)
 	}
 	_, _, visible := client.do("GET", fmt.Sprintf("/deployments/%d/logs", id), nil)
-	if !strings.Contains(visible, "tokobudi.heycloud.id sudah diarahkan") || strings.Contains(visible, "203.0.113") {
+	if !strings.Contains(visible, "tokobudi.heysite.cloud sudah diarahkan") || strings.Contains(visible, "203.0.113") {
 		t.Fatalf("unexpected client log %s", visible)
 	}
 
@@ -215,7 +215,7 @@ func TestDNSLeavesOtherRecordsAlone(t *testing.T) {
 	manual, manualInv := client.order("manual")
 	add := func(kind, name, content, comment string) {
 		f.with(func() {
-			f.add(object{"type": kind, "name": name + ".heycloud.id", "content": content, "comment": comment})
+			f.add(object{"type": kind, "name": name + ".heysite.cloud", "content": content, "comment": comment})
 		})
 	}
 	for i := range 1100 { // more than one page
