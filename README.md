@@ -161,7 +161,7 @@ The PDF is a commercial invoice, not a tax invoice (*faktur pajak*), and shows n
 
 ## Emails
 
-Clients get an email when an order waits for payment, when a payment arrives, when staff answers a ticket, and to choose a new password. Any service that offers SMTP works.
+Clients get an email when an order waits for payment, when a payment arrives, when a new service can be opened for the first time, 3 days before an unused voucher for new clients ends, when staff answers a ticket, and to choose a new password. Any service that offers SMTP works.
 
 1. Add `heycloud.id` as a sending domain at the mail service, and create the DNS records it asks for (SPF, DKIM, DMARC) in Cloudflare. Without them emails land in spam.
 2. Put the service's values in the API's environment as `SMTP_HOST`, `SMTP_PORT` (587 or 465), `SMTP_USERNAME` and `SMTP_PASSWORD`, set `MAIL_FROM` to a sender on that domain, and restart the API.

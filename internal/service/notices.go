@@ -169,6 +169,61 @@ func (m *Mail) suspendedForMining(ctx context.Context, tx *repository.Store, d d
 	}})
 }
 
+// serviceOnline is sent once per service, when it can be opened. hosts has the
+// preferred address first.
+func (m *Mail) serviceOnline(ctx context.Context, tx *repository.Store, d domain.Deployment, hosts []string) error {
+	if !m.Enabled() || len(hosts) == 0 {
+		return nil
+	}
+	u, err := tx.UserByID(ctx, d.UserID)
+	if err != nil {
+		return err
+	}
+	l := format.Language(u.Language)
+	page := fmt.Sprintf("/dashboard/services/%d", d.ID)
+	message := mail.Message{Language: l, Greeting: u.Name,
+		Subject: l.Pick(d.SiteName+" sudah online", d.SiteName+" is online"),
+		Lines: []string{l.Pick("Layanan Anda sudah terpasang dan bisa dibuka siapa saja lewat alamat di bawah ini.", "Your service is deployed, and anyone can open it at the address below."),
+			l.Pick("Di dashboard Anda bisa membagikannya lewat WhatsApp atau mengunduh kode QR untuk dicetak.", "In the dashboard you can share it on WhatsApp or download a QR code to print.")},
+		Facts:  []mail.Fact{{Label: l.Pick("Alamat", "Address"), Value: "https://" + hosts[0]}},
+		Button: &mail.Button{Label: l.Pick("Buka dan bagikan", "Open and share"), URL: m.Link(page)},
+	}
+	switch {
+	case d.IsDatabase():
+		message.Subject = l.Pick("Database "+d.SiteName+" siap dipakai", "Database "+d.SiteName+" is ready")
+		message.Lines = []string{l.Pick("Database Anda sudah terpasang. Port, pengguna, dan password ada di dashboard.", "Your database is deployed. The port, user and password are in the dashboard.")}
+		message.Facts[0].Value = hosts[0]
+		message.Button.Label = l.Pick("Lihat data koneksi", "View connection details")
+	case d.TemplateType == domain.TemplatePage && len(d.Content) == 0:
+		message.Lines[1] = l.Pick("Halamannya baru berisi nama usaha Anda. Lengkapi isinya dulu sebelum dibagikan ke pelanggan.", "The page only shows your business name so far. Add your content before you share it with customers.")
+		message.Button = &mail.Button{Label: l.Pick("Isi website", "Add content"), URL: m.Link(page + "/content")}
+	}
+	return m.Queue(ctx, tx, Email{To: u.Email, Key: fmt.Sprintf("service-online:%d", d.ID), Message: message})
+}
+
+// offerEnding reminds a new client of a voucher that they did not use yet.
+func (m *Mail) offerEnding(ctx context.Context, tx *repository.Store, u domain.User, voucherID int64, o WelcomeOffer) error {
+	l := format.Language(u.Language)
+	until := l.DateTime(o.ClaimUntil)
+	subject, line := l.Pick("Voucher pengguna baru Anda segera berakhir", "Your voucher for new users ends soon"),
+		l.Pick("Anda belum memakai voucher pengguna baru Anda. Voucher ini berlaku sampai "+until+".", "You have not used your voucher for new users yet. It is valid until "+until+".")
+	if o.freeMonth() {
+		subject = l.Pick("Bulan gratis Anda segera berakhir", "Your free month offer ends soon")
+		line = l.Pick("Anda belum mengambil bulan pertama gratis di Hey Cloud. Pesan sebelum "+until+", dan bulan pertamanya tidak perlu dibayar.",
+			"You have not claimed your free first month at Hey Cloud yet. Order before "+until+", and the first month costs nothing.")
+	}
+	lines := []string{line}
+	if !o.EmailVerified {
+		lines = append(lines, l.Pick("Sebelum memesan, konfirmasi dulu alamat email Anda di dashboard.", "Before you order, confirm your email address in the dashboard."))
+	}
+	return m.Queue(ctx, tx, Email{To: u.Email, Key: offerEndingKey(voucherID, u.ID), ValidFor: time.Until(time.UnixMilli(o.ClaimUntil)), Message: mail.Message{Language: l,
+		Subject: subject, Greeting: u.Name, Lines: lines,
+		Button: &mail.Button{Label: l.Pick("Pilih layanan", "Choose a service"), URL: m.Link("/dashboard")},
+		Notes: []string{l.Pick("Ini satu-satunya pengingat untuk voucher ini. Email pengingat bisa dimatikan di halaman pengaturan.",
+			"This is the only reminder for this voucher. You can turn off reminder emails on the settings page.")},
+	}})
+}
+
 // pushFailed is sent once per commit. The reason is in the log of the service.
 func (m *Mail) pushFailed(ctx context.Context, tx *repository.Store, d domain.Deployment) error {
 	if !m.Enabled() {

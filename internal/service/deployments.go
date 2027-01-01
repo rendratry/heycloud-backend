@@ -542,6 +542,9 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 		slog.Error("cannot save the published hostnames", "deployment_id", id, "error", err)
 	}
 	log(domain.LevelInfo, noun(d)+" aktif", true)
+	if ssl == domain.SSLActive {
+		s.announce(ctx, id)
+	}
 	if d.PreviousNodeID != nil {
 		s.leavePreviousNode(ctx, d, site)
 		s.recheckMovedDomain(ctx, d)
@@ -550,6 +553,22 @@ func (s *Deployments) runProvision(ctx context.Context, id int64) (*int64, error
 		s.wakeDomain(id)
 	}
 	return d.NodeID, nil
+}
+
+// announcedFor is how long after the order a service can be announced, so that
+// older ones are not announced by a later deployment.
+const announcedFor = 7 * 24 * time.Hour
+
+// announce tells the client once that a new service can be opened. An email
+// that fails must not fail the deployment.
+func (s *Deployments) announce(ctx context.Context, id int64) {
+	d, err := s.Store.DeploymentByID(ctx, id)
+	if err == nil && d.Status == domain.StatusActive && time.Since(time.UnixMilli(d.CreatedAt)) < announcedFor {
+		err = s.Mail.serviceOnline(ctx, s.Store, d, Hosts(d, s.SitesDomain))
+	}
+	if err != nil {
+		slog.Error("cannot announce the service", "deployment_id", id, "error", err)
+	}
 }
 
 func (s *Deployments) awaitSSL(ctx context.Context, ip string, hosts []string) string {
@@ -588,6 +607,7 @@ func (s *Deployments) recheckSSL(ctx context.Context) error {
 				return err
 			}
 			s.logger(ctx, d.ID, d.NodeID, domain.ActionHealthCheck)(domain.LevelInfo, "Sertifikat SSL aktif", true)
+			s.announce(ctx, d.ID)
 		}
 	}
 	return nil
