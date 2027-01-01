@@ -631,6 +631,8 @@ TEST_CLAMAV_ADDR=127.0.0.1:3310 go test ./internal/projectzip
 
 With Docker, `TEST_DOCKER=1 go test ./internal/orchestrator` also runs every database engine for real: login, dump and restore, storage limit and restart, and the outside access of databases without a backend. It uses ports 29990 to 29993. As root it also tests the kept files: new versions, limits, moves and backups.
 
+GitHub Actions (`.github/workflows/ci.yml`) builds, vets and runs all of this on every pull request and on `main`, except the ClamAV and `TEST_DOCKER` tests. Run those by hand after changes to uploads or `deploy/templates`.
+
 ## Layout
 
 ```
