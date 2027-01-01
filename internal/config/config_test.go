@@ -7,7 +7,7 @@ import (
 
 func setValid(t *testing.T) {
 	for k, v := range map[string]string{"DB_DSN": "x", "JWT_SECRET": strings.Repeat("a", 32), "ENCRYPTION_MASTER_KEY": strings.Repeat("ab", 32),
-		"APP_ENV": "development", "ORCHESTRATOR_MODE": "mock", "IPAYMU_VA": "", "IPAYMU_API_KEY": "", "CLOUDFLARE_API_TOKEN": "", "CLOUDFLARE_ZONE_ID": "", "SUPERADMIN_EMAIL": "", "SUPERADMIN_PASSWORD": "",
+		"APP_ENV": "development", "ORCHESTRATOR_MODE": "mock", "IPAYMU_VA": "", "IPAYMU_API_KEY": "", "CLOUDFLARE_API_TOKEN": "", "CLOUDFLARE_ZONE_ID": "", "RNA_RESELLER_ID": "", "RNA_API_KEY": "", "SUPERADMIN_EMAIL": "", "SUPERADMIN_PASSWORD": "",
 		"GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "GOOGLE_REDIRECT_URL": "", "BACKUP_S3_ENDPOINT": "", "BACKUP_S3_REGION": "",
 		"BACKUP_S3_BUCKET": "", "BACKUP_S3_ACCESS_KEY_ID": "", "BACKUP_S3_SECRET_ACCESS_KEY": "", "BACKUP_RETENTION_DAYS": ""} {
 		t.Setenv(k, v)
@@ -113,6 +113,20 @@ func TestLoadCloudflare(t *testing.T) {
 		t.Fatalf("half a configuration must be refused, got %v", err)
 	}
 	t.Setenv("CLOUDFLARE_ZONE_ID", strings.Repeat("ab", 16))
+	t.Setenv("ORCHESTRATOR_MODE", "live")
+	if _, err := Load(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadRegistrar(t *testing.T) {
+	setValid(t)
+	t.Setenv("RNA_API_KEY", "key")
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "set together") || !strings.Contains(err.Error(), "ORCHESTRATOR_MODE=live") {
+		t.Fatalf("half a configuration must be refused, got %v", err)
+	}
+	t.Setenv("RNA_RESELLER_ID", "77")
 	t.Setenv("ORCHESTRATOR_MODE", "live")
 	if _, err := Load(); err != nil {
 		t.Fatal(err)

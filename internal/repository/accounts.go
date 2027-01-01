@@ -117,8 +117,9 @@ func (b DeletionBlockers) Any() bool { return b.Services > 0 || b.UnpaidInvoices
 
 func (s *Store) DeletionBlockers(ctx context.Context, userID int64) (b DeletionBlockers, err error) {
 	return b, s.get(ctx, &b, `SELECT
-		(SELECT COUNT(*) FROM deployments d WHERE d.user_id = ? AND `+liveDeployment+`) AS services,
-		(SELECT COUNT(*) FROM invoices WHERE user_id = ? AND status = 'unpaid') AS unpaid_invoices`, userID, userID)
+		(SELECT COUNT(*) FROM deployments d WHERE d.user_id = ? AND `+liveDeployment+`)
+			+ (SELECT COUNT(*) FROM domains WHERE user_id = ? AND status IN ('registering','active')) AS services,
+		(SELECT COUNT(*) FROM invoices WHERE user_id = ? AND status = 'unpaid') AS unpaid_invoices`, userID, userID, userID)
 }
 
 // EraseUser removes what identifies a client. Orders and invoices stay, because
@@ -132,6 +133,7 @@ func (s *Store) EraseUser(ctx context.Context, u domain.User) error {
 		`DELETE FROM github_accounts WHERE user_id = ?`,
 		`DELETE FROM two_step_logins WHERE user_id = ?`,
 		`DELETE FROM billing_profiles WHERE user_id = ?`,
+		`UPDATE domains SET contact = '{}' WHERE user_id = ?`,
 		`DELETE m FROM support_messages m JOIN support_tickets t ON t.id = m.ticket_id WHERE t.user_id = ?`,
 		`DELETE FROM support_tickets WHERE user_id = ?`,
 		`DELETE l FROM deployment_logs l JOIN deployments d ON d.id = l.deployment_id WHERE d.user_id = ?`,

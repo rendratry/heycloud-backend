@@ -9,7 +9,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -17,7 +16,6 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/format"
 	"github.com/rendratry/heycloud-backend/internal/invoicepdf"
-	"github.com/rendratry/heycloud-backend/internal/registrar"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/service"
 )
@@ -167,37 +165,6 @@ func (a *API) listPackages(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, http.StatusOK, list)
 }
 
-var domainLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-
-// checkDomain accepts "tokoku" (checks every supported TLD) or "tokoku.id".
-func (a *API) checkDomain(w http.ResponseWriter, r *http.Request) error {
-	name := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("name")))
-	label, names := name, []string{name}
-	if strings.Contains(name, ".") {
-		var supported bool
-		if label, _, supported = registrar.SplitDomain(name); !supported {
-			return domain.E(domain.KindInvalid, "unsupported_tld", "supported extensions: .%s", strings.Join(registrar.SupportedTLDs, ", ."))
-		}
-	} else {
-		names = nil
-		for _, tld := range registrar.SupportedTLDs {
-			names = append(names, name+"."+tld)
-		}
-	}
-	if !domainLabel.MatchString(label) {
-		return domain.E(domain.KindInvalid, "invalid_domain", "the domain name is not valid")
-	}
-	results := []registrar.Availability{}
-	for _, n := range names {
-		result, err := a.Registrar.CheckAvailability(r.Context(), n)
-		if err != nil {
-			return err
-		}
-		results = append(results, result)
-	}
-	return ok(w, http.StatusOK, map[string]any{"results": results, "simulated": a.Registrar.Simulated()})
-}
-
 func (a *API) checkSubdomain(w http.ResponseWriter, r *http.Request) error {
 	name, err := a.Billing.CheckSubdomain(r.Context(), r.URL.Query().Get("name"))
 	var known *domain.Error
@@ -222,6 +189,13 @@ type domainView struct {
 	State     string `json:"state"`
 	IsApex    bool   `json:"is_apex"`
 	CheckedAt *int64 `json:"checked_at"`
+	// Bought means that the domain was bought here, so its records are set by themselves.
+	Bought bool `json:"bought"`
+}
+
+type comingDomainView struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
 }
 
 type deploymentView struct {
@@ -241,6 +215,8 @@ type deploymentView struct {
 	SSLStatus     string                  `json:"ssl_status"`
 	LiveURL       *string                 `json:"live_url"`
 	Domain        *domainView             `json:"domain"`
+	// ComingDomain is being bought and does not lead to the service yet.
+	ComingDomain *comingDomainView `json:"coming_domain"`
 	// DNSRecords connect the custom domain. Any one of them is enough.
 	DNSRecords []dnsRecord `json:"dns_records"`
 	// Database is the summary; the login has its own endpoint.
@@ -437,7 +413,7 @@ func (a *API) view(d repository.DeploymentRow) deploymentView {
 	}
 	if d.CustomDomain != nil && d.Subdomain != nil {
 		name, host := *d.CustomDomain, service.DNSHost(*d.CustomDomain)
-		v.Domain = &domainView{name, d.DomainState, host == "@", d.DomainCheckAt}
+		v.Domain = &domainView{name, d.DomainState, host == "@", d.DomainCheckAt, d.DomainBought}
 		v.DNSRecords = append(v.DNSRecords, dnsRecord{"CNAME", host, name, *d.Subdomain + "." + a.Config.SitesDomain})
 		if host == "@" && d.NodeIP != nil {
 			recordType := "A"
@@ -446,6 +422,12 @@ func (a *API) view(d repository.DeploymentRow) deploymentView {
 			}
 			v.DNSRecords = append(v.DNSRecords, dnsRecord{recordType, host, name, *d.NodeIP})
 		}
+	}
+	if d.DomainBought {
+		v.DNSRecords = []dnsRecord{}
+	}
+	if d.ComingDomain != nil && d.ComingStatus != nil {
+		v.ComingDomain = &comingDomainView{*d.ComingDomain, *d.ComingStatus}
 	}
 	return v
 }

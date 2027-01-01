@@ -6,6 +6,8 @@
 //	server backup-key  print the passphrase of the database backups
 //	server test-email you@example.com
 //	                   send one email with the SMTP settings and exit
+//	server test-registrar
+//	                   print the deposit at RNA.id and exit
 //	server reset-two-step you@example.com
 //	                   remove the two-step login of an account that is locked out
 package main
@@ -28,6 +30,7 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/config"
 	"github.com/rendratry/heycloud-backend/internal/crypto"
 	"github.com/rendratry/heycloud-backend/internal/mail"
+	"github.com/rendratry/heycloud-backend/internal/registrar"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/service"
 	"github.com/rendratry/heycloud-backend/migrations"
@@ -61,6 +64,15 @@ func run() error {
 	case "", "migrate", "seed", "reset-two-step":
 	case "test-email":
 		return testEmail(ctx, cfg, os.Args[2:])
+	case "test-registrar":
+		if cfg.RNAAPIKey == "" {
+			return errors.New("RNA_API_KEY is empty")
+		}
+		balance, err := registrar.NewRNA(cfg.RNAResellerID, cfg.RNAAPIKey).Balance(ctx)
+		if err == nil {
+			slog.Info("RNA.id accepts the key", "deposit", balance)
+		}
+		return err
 	case "backup-key":
 		// Works without the database, for when that is lost too.
 		key, err := backup.Passphrase(cfg.EncryptionKey)
@@ -69,7 +81,7 @@ func run() error {
 		}
 		return err
 	default:
-		return errors.New("unknown command: use migrate, seed, test-email, backup-key, reset-two-step or no argument")
+		return errors.New("unknown command: use migrate, seed, test-email, test-registrar, backup-key, reset-two-step or no argument")
 	}
 
 	store, err := repository.Open(ctx, cfg.DBDSN)

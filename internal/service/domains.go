@@ -94,6 +94,16 @@ func (s *Deployments) SetDomain(ctx context.Context, d domain.Deployment, name s
 		if err != nil {
 			return err
 		}
+		// Both names of a domain that was bought here work anyway.
+		if bare, www := strings.CutPrefix(clean, "www."); www {
+			owned, err := s.Store.OwnsDomain(ctx, d.UserID, bare)
+			if err != nil {
+				return err
+			}
+			if owned {
+				clean = bare
+			}
+		}
 		wanted = &clean
 	}
 	if wanted == nil && d.CustomDomain == nil || wanted != nil && d.CustomDomain != nil && *wanted == *d.CustomDomain {
@@ -123,7 +133,11 @@ func (s *Deployments) SetDomain(ctx context.Context, d domain.Deployment, name s
 // site's own subdomain proves that the client controls the domain, so nobody
 // can block a domain by adding it first.
 func (s *Deployments) claimDomain(ctx context.Context, d domain.Deployment, name string) (ok bool, err error) {
-	if s.Resolver == nil || d.Subdomain == nil || !s.isAlias(ctx, name, *d.Subdomain+"."+s.SitesDomain) {
+	owned, err := s.Store.OwnsDomain(ctx, d.UserID, name)
+	if err != nil {
+		return false, err
+	}
+	if !owned && (s.Resolver == nil || d.Subdomain == nil || !s.isAlias(ctx, name, *d.Subdomain+"."+s.SitesDomain)) {
 		return false, domain.E(domain.KindConflict, "domain_taken", "another deployment uses this domain; point its CNAME at this site first to take it over")
 	}
 	var holder int64

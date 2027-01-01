@@ -16,6 +16,7 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/format"
 	"github.com/rendratry/heycloud-backend/internal/payment"
+	"github.com/rendratry/heycloud-backend/internal/registrar"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 )
 
@@ -37,7 +38,15 @@ type Billing struct {
 	SitesDomain string
 	WebURL      string
 
-	attempts sync.Map // renewalAttempt -> time.Time
+	// Registrar sells domains. DomainSales is false while it only simulates them
+	// outside development.
+	Registrar   registrar.Registrar
+	DomainSales bool
+
+	attempts  sync.Map // renewalAttempt -> time.Time
+	domainsMu sync.Mutex
+	// domainsDue asks to work on domains now.
+	domainsDue chan struct{}
 }
 
 // Address is where a service is published.
@@ -75,6 +84,8 @@ type OrderInput struct {
 	BackupAddonID int64 `json:"backup_addon_id"`
 	// Database is only for a database that is ordered without a backend.
 	Database *DatabaseSite `json:"database"`
+	// NewDomain is bought for the landing page, or for the backend without one.
+	NewDomain *DomainPurchase `json:"new_domain"`
 }
 
 // Placed is a new order. The database of a backend is not listed by itself.
@@ -269,6 +280,9 @@ type draft struct {
 	alone    *domain.Deployment
 	database *domain.ClientDatabase
 	lines    []domain.OrderLine
+	// bought is a new domain. It is not in lines, because it is paid by the year
+	// and no voucher covers it.
+	bought *domain.SoldDomain
 }
 
 func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (o draft, err error) {
@@ -277,6 +291,11 @@ func (b *Billing) draftOrder(ctx context.Context, userID int64, in OrderInput) (
 		return o, err
 	}
 	o.lines = []domain.OrderLine{orderLine(pkg, in.BillingCycle)}
+	if in.NewDomain != nil {
+		if o.bought, err = b.buyForOrder(ctx, userID, pkg.Product, in); err != nil {
+			return o, err
+		}
+	}
 	if in.DatabasePackageID != 0 && pkg.Product != domain.ProductBackend {
 		return o, domain.E(domain.KindInvalid, "wrong_product", "a database can only be added to a backend")
 	}
@@ -385,7 +404,11 @@ func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (
 	if err != nil {
 		return Placed{}, err
 	}
-	inv := newInvoice(userID, in.BillingCycle, o.lines)
+	charged := o.lines
+	if o.bought != nil {
+		charged = append(slices.Clone(o.lines), domainLine(*o.bought))
+	}
+	inv := newInvoice(userID, in.BillingCycle, charged)
 	var placed Placed
 	var queued []int64
 	err = b.Store.InTx(ctx, func(tx *repository.Store) error {
@@ -417,6 +440,14 @@ func (b *Billing) PlaceOrder(ctx context.Context, userID int64, in OrderInput) (
 			}
 			o.database.DeploymentID, o.database.InvoiceID = owner.ID, inv.ID
 			if err := tx.CreateDatabase(ctx, o.database); err != nil {
+				return err
+			}
+		}
+		if o.bought != nil {
+			o.bought.DeploymentID, o.bought.InvoiceID = placed.DeploymentIDs[0], inv.ID
+			if err := tx.CreateDomain(ctx, o.bought); repository.IsDuplicate(err) {
+				return errDomainUnavailable
+			} else if err != nil {
 				return err
 			}
 		}
@@ -583,6 +614,7 @@ func (b *Billing) settle(ctx context.Context, inv domain.Invoice, provider, refe
 	})
 	if err == nil {
 		b.wake(queued)
+		b.wakeDomains()
 		if inv.RenewalOf != nil {
 			b.resumeRenewed(ctx)
 		}
@@ -609,6 +641,9 @@ func (b *Billing) settleIn(ctx context.Context, tx *repository.Store, inv domain
 	}
 	if inv.UpgradeOf != nil {
 		return b.settleUpgrade(ctx, tx, inv, provider, reference)
+	}
+	if inv.DomainID != nil {
+		return nil, b.settleDomain(ctx, tx, inv, provider, reference)
 	}
 	var queued []int64
 	first, err := tx.MarkInvoicePaid(ctx, inv.ID, provider, reference, now.UnixMilli())
@@ -643,6 +678,9 @@ func (b *Billing) settleIn(ctx context.Context, tx *repository.Store, inv domain
 		return nil, err
 	}
 	tooLate := backend == 0 && len(queued) == 0
+	if _, err := tx.MoveDomains(ctx, inv.ID, domain.DomainPendingPayment, domain.DomainRegistering); err != nil {
+		return nil, err
+	}
 	if !tooLate {
 		inv.PeriodStart, inv.PeriodEnd = new(now.UnixMilli()), &expires
 		if err := tx.SetPeriod(ctx, inv.ID, *inv.PeriodStart, expires); err != nil {
@@ -710,6 +748,9 @@ func (b *Billing) closeOrder(ctx context.Context, inv domain.Invoice, status str
 				return err
 			}
 		}
+		if _, err := tx.MoveDomains(ctx, inv.ID, domain.DomainPendingPayment, domain.DomainCancelled); err != nil {
+			return err
+		}
 		return tx.CancelDatabase(ctx, inv.ID)
 	})
 	return closed, err
@@ -731,8 +772,11 @@ func (b *Billing) ExpireOverdue(ctx context.Context) error {
 
 // Run closes overdue invoices and renews services until ctx is cancelled.
 func (b *Billing) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Go(func() { everyOr(ctx, 30*time.Second, b.domainsDue, b.SyncDomains) })
 	every(ctx, 5*time.Minute, func(ctx context.Context) error {
-		return errors.Join(b.ExpireOverdue(ctx), b.RenewServices(ctx), b.EndStorage(ctx), b.RemindOffers(ctx))
+		return errors.Join(b.ExpireOverdue(ctx), b.RenewServices(ctx), b.EndStorage(ctx), b.RemindOffers(ctx), b.RenewDomains(ctx))
 	})
 }
 

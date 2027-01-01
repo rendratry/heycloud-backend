@@ -11,7 +11,6 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/config"
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/payment"
-	"github.com/rendratry/heycloud-backend/internal/registrar"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/service"
 )
@@ -40,7 +39,6 @@ type API struct {
 	Mining      *service.Mining
 	Analytics   *service.Analytics
 	Tickets     *service.Tickets
-	Registrar   registrar.Registrar
 	// Mock is set only while the mock payment gateway is in use.
 	Mock *payment.MockGateway
 }
@@ -98,6 +96,7 @@ func (a *API) Routes() (http.Handler, error) {
 		r.Group(func(r chi.Router) {
 			r.Use(limit(60, time.Minute))
 			get(r, "/domains/check", a.checkDomain)
+			get(r, "/domains/prices", a.domainPrices)
 			get(r, "/subdomains/check", a.checkSubdomain)
 		})
 		r.Group(func(r chi.Router) {
@@ -238,6 +237,13 @@ func (a *API) Routes() (http.Handler, error) {
 				r.Method(http.MethodDelete, "/deployments/{id}/domain", endpoint(a.removeDomain))
 				post(r, "/deployments/{id}/domain/check", a.checkDomainDNS)
 			})
+			get(r, "/domains", a.listDomains)
+			r.Group(func(r chi.Router) {
+				// Each of these can create an invoice, and a purchase asks the registrar.
+				r.Use(limit(20, time.Minute))
+				post(r, "/deployments/{id}/domain/purchase", a.buyDomain)
+				post(r, "/domains/{id}/renewal", a.renewDomain)
+			})
 			get(r, "/invoices", a.listInvoices)
 			get(r, "/invoices/{id}", a.getInvoice)
 			get(r, "/invoices/{id}/pdf", a.downloadInvoice)
@@ -268,6 +274,7 @@ func (a *API) Routes() (http.Handler, error) {
 				backups := feature(domain.FeatureBackups)
 				security := feature(domain.FeatureSecurity)
 				orders := feature(domain.FeatureOrders)
+				domains := feature(domain.FeatureDomains)
 				customers := feature(domain.FeatureCustomers)
 				packages := feature(domain.FeaturePackages)
 				vouchers := feature(domain.FeatureVouchers)
@@ -358,6 +365,11 @@ func (a *API) Routes() (http.Handler, error) {
 				get(support, "/tickets/{id}", ticketAction(staff, a.Tickets.Get))
 				post(support, "/tickets/{id}/messages", a.replyTicket(staff))
 				post(support, "/tickets/{id}/close", ticketAction(staff, a.Tickets.Close))
+
+				get(domains, "/domains", a.adminListDomains)
+				post(domains, "/domains/{id}/retry", a.adminRetryDomain)
+				get(domains, "/domains/prices", a.adminDomainPrices)
+				domains.Method(http.MethodPut, "/domains/prices", endpoint(a.adminSaveDomainPrice))
 
 				get(orders, "/invoices", a.adminListInvoices)
 				post(orders, "/invoices/{id}/mark-paid", a.adminMarkPaid)

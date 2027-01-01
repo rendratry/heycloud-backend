@@ -23,11 +23,20 @@ type DeploymentRow struct {
 	UserEmail    string  `db:"user_email"`
 	NodeName     *string `db:"node_name"`
 	NodeIP       *string `db:"node_ip"`
+	// DomainBought means that CustomDomain was bought here, or is below one that was.
+	DomainBought bool `db:"domain_bought"`
+	// ComingDomain is a domain that was ordered and does not lead here yet.
+	ComingDomain *string `db:"coming_domain"`
+	ComingStatus *string `db:"coming_status"`
 }
+
+const comingDomain = `FROM domains o WHERE o.deployment_id = d.id AND (o.status IN ('pending_payment','registering') OR o.status = 'active' AND o.attach) ORDER BY o.id DESC LIMIT 1`
 
 const deploymentRows = `SELECT d.*, p.name AS package_name, p.name_en AS package_name_en, p.features, t.name AS template_name, u.name AS user_name, u.email AS user_email,
 	n.name AS node_name, n.ip_address AS node_ip,
-	(SELECT CAST(COALESCE(SUM(f.size_bytes), 0) AS SIGNED) FROM site_photos f WHERE f.deployment_id = d.id) AS photo_bytes
+	(SELECT CAST(COALESCE(SUM(f.size_bytes), 0) AS SIGNED) FROM site_photos f WHERE f.deployment_id = d.id) AS photo_bytes,
+	EXISTS (SELECT 1 FROM domains o WHERE o.user_id = d.user_id AND o.status = 'active' AND (d.custom_domain = o.live_name OR d.custom_domain LIKE CONCAT('%.', o.live_name))) AS domain_bought,
+	(SELECT o.name ` + comingDomain + `) AS coming_domain, (SELECT o.status ` + comingDomain + `) AS coming_status
 	FROM deployments d
 	JOIN packages p ON p.id = d.package_id
 	JOIN users u ON u.id = d.user_id
@@ -135,8 +144,9 @@ func (s *Store) PublishedSubdomains(ctx context.Context) (out []PublishedSubdoma
 // deployment was in a state that allows it.
 func (s *Store) SetDomain(ctx context.Context, id int64, name *string) (bool, error) {
 	n, err := s.exec(ctx, `UPDATE deployments SET hosts_stale = hosts_stale OR domain_state = 'connected', custom_domain = ?,
+		domain_www = EXISTS (SELECT 1 FROM domains o WHERE o.live_name = ? AND o.user_id = deployments.user_id AND o.status = 'active'),
 		domain_state = 'unchecked', domain_checked_at = NULL, updated_at = ?
-		WHERE id = ? AND status IN ('pending_payment', 'active', 'failed')`, name, Now(), id)
+		WHERE id = ? AND status IN ('pending_payment', 'active', 'failed')`, name, name, Now(), id)
 	return n > 0, err
 }
 
@@ -150,7 +160,7 @@ func (s *Store) ReleaseDomain(ctx context.Context, name string) (id int64, err e
 	if err != nil {
 		return 0, err
 	}
-	_, err = s.exec(ctx, `UPDATE deployments SET hosts_stale = hosts_stale OR domain_state = 'connected', custom_domain = NULL,
+	_, err = s.exec(ctx, `UPDATE deployments SET hosts_stale = hosts_stale OR domain_state = 'connected', custom_domain = NULL, domain_www = FALSE,
 		domain_state = 'unchecked', domain_checked_at = NULL, updated_at = ? WHERE id = ?`, Now(), id)
 	return id, err
 }

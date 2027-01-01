@@ -161,7 +161,7 @@ The PDF is a commercial invoice, not a tax invoice (*faktur pajak*), and shows n
 
 ## Emails
 
-Clients get an email when an order waits for payment, when a payment arrives, when a new service can be opened for the first time, 3 days before an unused voucher for new clients ends, when staff answers a ticket, and to choose a new password. Any service that offers SMTP works.
+Clients get an email when an order waits for payment, when a payment arrives, when a new service can be opened for the first time, 3 days before an unused voucher for new clients ends, when staff answers a ticket, and to choose a new password. Buyers of a domain also hear when it is registered or cannot be, and when it is due for renewal. Any service that offers SMTP works.
 
 1. Add `heycloud.id` as a sending domain at the mail service, and create the DNS records it asks for (SPF, DKIM, DMARC) in Cloudflare. Without them emails land in spam.
 2. Put the service's values in the API's environment as `SMTP_HOST`, `SMTP_PORT` (587 or 465), `SMTP_USERNAME` and `SMTP_PASSWORD`, set `MAIL_FROM` to a sender on that domain, and restart the API.
@@ -537,6 +537,27 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
 
 `www.tokobudi.com` and `tokobudi.com` are two names. To have both, the client forwards one to the other at their domain provider.
 
+## Selling domains
+
+Clients choose between the free address, a domain that they have, and a new domain. A new one can be ordered with a landing page or backend (`new_domain` in `POST /api/v1/orders`) or later for a service (`POST /api/v1/deployments/{id}/domain/purchase`). The rules are in `internal/service/domain_sales.go`:
+
+To start selling:
+
+1. Become a reseller at [RNA.id](https://rna.id/signup/) and add a deposit. Every registration and renewal is paid from it at once, so keep it filled.
+2. Create an API key in their dashboard, and allow the IP address of the API server there.
+3. Set `RNA_RESELLER_ID` and `RNA_API_KEY` in the API's environment. `docker run --rm --env-file .env heycloud-api test-registrar` prints the deposit when the key works.
+4. Leave the default nameservers of the account at RNA.id's own (`ns1.rdash.id`, `ns2.rdash.id`), because the API sets the records there.
+5. Set your prices at `/admin/domains`, above the reseller prices including VAT, and restart the API.
+
+Without a key, domains are simulated in development and not sold elsewhere.
+
+- **Price.** Per year and per extension, set at `/admin/domains`. The prices in migration 35 are placeholders. Vouchers do not cover domains, so an order with a free month still has the domain to pay.
+- **Owner.** The client enters the owner. At RNA.id that is a customer per email address, with a contact for every other set of details. Names that the registry sells at a premium price count as taken.
+- **Registration** starts when the invoice is paid, because it cannot be undone. Until then the name is only held here, and someone else can register it elsewhere. The API looks in the registrar's account before it registers or renews, so an attempt whose answer got lost is not paid twice.
+- **Records.** The A records of `@`, `www` and other names in use point at the server of the service, and follow it to another one. Other records stay as they are. Both the bare name and `www` are served.
+- **Trouble.** A failed attempt is repeated after 1, 2, 4... minutes, at most an hour. Superadmins get an email after the third one, for example when the deposit is empty. When someone else took the name, the client and the superadmins get an email, and staff refunds by hand.
+- **Renewal.** The invoice comes 30 days before the end, with emails then, 7 days and 1 day before, and at the end. Clients pay by hand. An unpaid name is given up 30 days after its end. Until then staff can renew it at the registrar, and the new date is taken over.
+
 ## Going to production
 
 1. Have a MySQL 8 database and an empty server for the API. Do not run client sites on the same server: their Caddy needs ports 80 and 443.
@@ -572,7 +593,7 @@ Keep in mind:
 
 ### Known limits
 
-- **Domain sales are simulated.** `MockRegistrar` returns made-up availability.
+- **The RNA.id client has never talked to a real account.** It follows their published API and was tested against a stand-in. Buy one cheap domain yourself before you announce domain sales. Clients cannot manage other DNS records of a bought domain, such as MX for email.
 - **Renewals have no recurring charge.** iPaymu payments are one-off, so clients pay each renewal by hand.
 - **Suspended services are never deleted.** They keep their data and their place on the node until someone removes them.
 - **New tickets do not notify staff.** Clients get answers by email, staff sees new messages in the console only. Messages are text without attachments.
@@ -610,6 +631,8 @@ TEST_CLAMAV_ADDR=127.0.0.1:3310 go test ./internal/projectzip
 
 With Docker, `TEST_DOCKER=1 go test ./internal/orchestrator` also runs every database engine for real: login, dump and restore, storage limit and restart, and the outside access of databases without a backend. It uses ports 29990 to 29993. As root it also tests the kept files: new versions, limits, moves and backups.
 
+GitHub Actions (`.github/workflows/ci.yml`) builds, vets and runs all of this on every pull request and on `main`, except the ClamAV and `TEST_DOCKER` tests. Run those by hand after changes to uploads or `deploy/templates`.
+
 ## Layout
 
 ```
@@ -631,7 +654,7 @@ internal/mail           email layout, SMTP
 internal/format         amounts and dates in Indonesian
 internal/payment        iPaymu v2, mock gateway
 internal/dns            Cloudflare records of client subdomains
-internal/registrar      registrar interface, mock
+internal/registrar      registrar interface, RNA.id, mock
 internal/crypto         AES-256-GCM
 migrations              versioned SQL
 deploy                  Docker files; templates/ is rendered onto nodes

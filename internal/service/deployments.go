@@ -796,6 +796,9 @@ func Hosts(d domain.Deployment, sitesDomain string) []string {
 	hosts := []string{}
 	if d.CustomDomain != nil && d.DomainState == domain.DomainConnected {
 		hosts = append(hosts, *d.CustomDomain)
+		if d.DomainWWW {
+			hosts = append(hosts, "www."+*d.CustomDomain)
+		}
 	}
 	if d.Subdomain != nil {
 		hosts = append(hosts, *d.Subdomain+"."+sitesDomain)
