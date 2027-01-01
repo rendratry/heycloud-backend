@@ -20,12 +20,14 @@ const (
 )
 
 type User struct {
-	ID           int64  `db:"id" json:"id"`
-	Name         string `db:"name" json:"name"`
-	Email        string `db:"email" json:"email"`
-	Phone        string `db:"phone" json:"phone"`
-	PasswordHash string `db:"password_hash" json:"-"`
-	Role         Role   `db:"role" json:"role"`
+	ID    int64  `db:"id" json:"id"`
+	Name  string `db:"name" json:"name"`
+	Email string `db:"email" json:"email"`
+	// EmailVerifiedAt is when the client proved to own Email, nil if never.
+	EmailVerifiedAt *int64 `db:"email_verified_at" json:"email_verified_at"`
+	Phone           string `db:"phone" json:"phone"`
+	PasswordHash    string `db:"password_hash" json:"-"`
+	Role            Role   `db:"role" json:"role"`
 	// Language is "id" or "en", for emails and invoices.
 	Language string `db:"language" json:"language"`
 	// Permissions only matter for admins, see Can.

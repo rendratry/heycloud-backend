@@ -248,7 +248,8 @@ func (g *Google) Register(ctx context.Context, p GoogleProfile, in GoogleRegiste
 	if !ok {
 		return domain.User{}, domain.E(domain.KindInvalid, "invalid_phone", "phone must be an Indonesian mobile number")
 	}
-	u := domain.User{Name: cleanName(in.Name), Email: p.Email, Phone: phone, Role: domain.RoleClient, Language: in.Language, IsActive: true}
+	now := repository.Now()
+	u := domain.User{Name: cleanName(in.Name), Email: p.Email, EmailVerifiedAt: &now, Phone: phone, Role: domain.RoleClient, Language: in.Language, IsActive: true}
 	err := g.Auth.Store.InTx(ctx, func(tx *repository.Store) error {
 		if err := tx.CreateUser(ctx, &u); err != nil {
 			return err
@@ -267,7 +268,12 @@ func (g *Google) Link(ctx context.Context, u domain.User, p GoogleProfile) error
 	if u.Role != domain.RoleClient || u.Email != p.Email {
 		return nil
 	}
-	err := g.Auth.Store.InTx(ctx, func(tx *repository.Store) error { return tx.LinkGoogle(ctx, u.ID, p.Subject) })
+	err := g.Auth.Store.InTx(ctx, func(tx *repository.Store) error {
+		if err := tx.LinkGoogle(ctx, u.ID, p.Subject); err != nil {
+			return err
+		}
+		return tx.MarkEmailVerified(ctx, u.ID, p.Email)
+	})
 	if repository.IsDuplicate(err) {
 		return nil
 	}

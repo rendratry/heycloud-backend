@@ -167,6 +167,7 @@ func applyVoucher(ctx context.Context, store *repository.Store, inv *domain.Invo
 	if err != nil {
 		return err
 	}
+	unverified := false
 	if v.NewUserDays != nil {
 		user, err := store.UserByID(ctx, inv.UserID)
 		if err != nil {
@@ -175,9 +176,13 @@ func applyVoucher(ctx context.Context, store *repository.Store, inv *domain.Invo
 		if err := v.CheckNewUser(user.CreatedAt, now); err != nil {
 			return err
 		}
+		unverified = user.EmailVerifiedAt == nil
 	}
 	if err := checkVoucherUses(ctx, store, v, inv.UserID); err != nil {
 		return err
+	}
+	if unverified {
+		return domain.E(domain.KindConflict, "voucher_needs_email", "confirm your email address to use this voucher")
 	}
 	inv.VoucherID, inv.VoucherCode = &v.ID, &v.Code
 	inv.DiscountIDR, inv.AmountIDR = discount, inv.SubtotalIDR-discount
@@ -221,6 +226,8 @@ type WelcomeOffer struct {
 	BillingCycle   *string           `json:"billing_cycle"`
 	SmallestOnly   bool              `json:"smallest_only"`
 	ClaimUntil     int64             `json:"claim_until"`
+	// EmailVerified is false when the client has to confirm their address first.
+	EmailVerified bool `json:"email_verified"`
 }
 
 // WelcomeOffer returns the newest voucher for new clients that the client can
@@ -247,7 +254,7 @@ func (b *Billing) WelcomeOffer(ctx context.Context, user domain.User) (*WelcomeO
 			return nil, err
 		}
 		return &WelcomeOffer{Code: v.Code, DiscountType: v.DiscountType, DiscountValue: v.DiscountValue, MaxDiscountIDR: v.MaxDiscountIDR,
-			Products: v.Products, BillingCycle: v.BillingCycle, SmallestOnly: v.SmallestOnly, ClaimUntil: v.ClaimUntil(user.CreatedAt)}, nil
+			Products: v.Products, BillingCycle: v.BillingCycle, SmallestOnly: v.SmallestOnly, ClaimUntil: v.ClaimUntil(user.CreatedAt), EmailVerified: user.EmailVerifiedAt != nil}, nil
 	}
 	return nil, nil
 }

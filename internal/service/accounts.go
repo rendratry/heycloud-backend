@@ -23,6 +23,7 @@ import (
 
 const (
 	emailChangeIssuer = "heycloud-email-change"
+	emailVerifyIssuer = "heycloud-email-verify"
 	maxPageSites      = 1000
 )
 
@@ -307,12 +308,78 @@ func (s *Accounts) ConfirmEmail(ctx context.Context, in ConfirmEmailInput) error
 	return err
 }
 
+// emailVerifyTTL is how long the link to confirm the current address works.
+const emailVerifyTTL = 24 * time.Hour
+
+type emailVerifyClaims struct {
+	jwt.RegisteredClaims
+	Email string `json:"email"`
+}
+
+// RequestVerification sends a link that proves the client owns the address of
+// the account.
+func (s *Accounts) RequestVerification(ctx context.Context, u domain.User) error {
+	if u.EmailVerifiedAt != nil {
+		return domain.E(domain.KindConflict, "email_already_verified", "this address is confirmed already")
+	}
+	if !s.Mail.Enabled() {
+		return domain.E(domain.KindUnavailable, "email_unavailable", "emails are not configured")
+	}
+	now := time.Now()
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, emailVerifyClaims{jwt.RegisteredClaims{
+		Issuer: emailVerifyIssuer, Subject: strconv.FormatInt(u.ID, 10), ExpiresAt: jwt.NewNumericDate(now.Add(emailVerifyTTL)),
+	}, u.Email}).SignedString(s.Auth.Secret)
+	if err != nil {
+		return err
+	}
+	key := fmt.Sprintf("email-verify:%d:%d", u.ID, now.UnixMilli()/emailChangePause.Milliseconds())
+	return s.store().InTx(ctx, func(tx *repository.Store) error {
+		used, err := tx.EmailKeyUsed(ctx, key)
+		if err != nil {
+			return err
+		}
+		if used {
+			return domain.E(domain.KindConflict, "email_change_too_soon", "wait a minute before asking for another link")
+		}
+		return s.Mail.emailVerify(ctx, tx, u, token, key)
+	})
+}
+
+// VerifyEmail works without a session, because the email may be opened on
+// another device. Using the link again does no harm.
+func (s *Accounts) VerifyEmail(ctx context.Context, in ConfirmEmailInput) error {
+	expired := domain.E(domain.KindUnauthorized, "email_link_invalid", "the link is for another address or is too old")
+	var claims emailVerifyClaims
+	_, err := jwt.ParseWithClaims(in.Token, &claims, func(*jwt.Token) (any, error) { return s.Auth.Secret, nil },
+		jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer(emailVerifyIssuer), jwt.WithExpirationRequired())
+	if err != nil {
+		return expired
+	}
+	id, err := strconv.ParseInt(claims.Subject, 10, 64)
+	if err != nil {
+		return expired
+	}
+	u, err := s.store().UserByID(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (!u.IsActive || u.Email != claims.Email) {
+		return expired
+	}
+	if err != nil {
+		return err
+	}
+	return s.store().MarkEmailVerified(ctx, id, claims.Email)
+}
+
 // ConnectGoogle links the Google account that the client just proved to own.
 func (s *Accounts) ConnectGoogle(ctx context.Context, u domain.User, p GoogleProfile, in PasswordInput) error {
 	if err := s.confirm(ctx, u, in.Password, in.Code); err != nil {
 		return err
 	}
-	err := s.store().InTx(ctx, func(tx *repository.Store) error { return tx.LinkGoogle(ctx, u.ID, p.Subject) })
+	err := s.store().InTx(ctx, func(tx *repository.Store) error {
+		if err := tx.LinkGoogle(ctx, u.ID, p.Subject); err != nil {
+			return err
+		}
+		return tx.MarkEmailVerified(ctx, u.ID, p.Email)
+	})
 	if repository.IsDuplicate(err) {
 		return domain.E(domain.KindConflict, "google_taken", "this Google account belongs to another account")
 	}

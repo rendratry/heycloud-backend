@@ -682,6 +682,49 @@ paths:
         '429':
           $ref: '#/components/responses/Error'
       security: []
+  /api/v1/auth/email/verify:
+    post:
+      tags:
+      - Auth
+      summary: Confirm the address of an account
+      operationId: postApiV1AuthEmailVerify
+      description: >-
+        Uses the token of the link from POST /api/v1/account/email/verification. Needs no session. Errors: email_link_invalid (401).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmEmailInput'
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+      security: []
+  /api/v1/account/email/verification:
+    post:
+      tags:
+      - Client
+      summary: Email a link that confirms the address of the account
+      operationId: postApiV1AccountEmailVerification
+      description: >-
+        The link works for 24 hours. Errors: email_already_verified, email_change_too_soon (once a minute), email_unavailable (503).
+      responses:
+        '204':
+          description: OK
+        '401':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '503':
+          $ref: '#/components/responses/Error'
   /api/v1/avatars/{key}:
     get:
       tags:
@@ -1361,7 +1404,8 @@ paths:
         Does not use the voucher up. Send voucher_code with the order to redeem it. For a database added to an existing
         backend, package_id is the database package. Errors: voucher_invalid (also for codes that are inactive or not
         live yet), voucher_expired, voucher_used_up, voucher_already_used, voucher_min_order, voucher_not_applicable,
-        voucher_new_users_only, voucher_smallest_only.
+        voucher_new_users_only, voucher_smallest_only,
+        voucher_needs_email (the client has to confirm their email address first).
         At most 30 calls a minute, shared with placing orders.
       requestBody:
         required: true
@@ -7222,6 +7266,12 @@ components:
           - string
           - 'null'
           description: Address of the profile photo, see /avatars/{key}.
+        email_verified_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When the client proved to own the address. Unix epoch milliseconds (UTC)
         email_reminders:
           type: boolean
         email_tickets:
@@ -7243,6 +7293,7 @@ components:
       - permissions
       - is_active
       - avatar_key
+      - email_verified_at
       - email_reminders
       - email_tickets
       - created_at
@@ -9391,6 +9442,9 @@ components:
           type: integer
           format: int64
           description: Unix epoch milliseconds (UTC)
+        email_verified:
+          type: boolean
+          description: False means that the client has to confirm their email address before using the voucher.
       required:
       - code
       - discount_type
@@ -9400,6 +9454,7 @@ components:
       - billing_cycle
       - smallest_only
       - claim_until
+      - email_verified
     VoucherCheck:
       type: object
       properties:

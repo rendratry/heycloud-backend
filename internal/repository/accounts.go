@@ -30,11 +30,11 @@ func (s *Store) EndSessions(ctx context.Context, id int64) error {
 	return err
 }
 
-// ReplaceEmail also ends every session. It returns false when the address is
+// ReplaceEmail takes an address that was proven, and ends every session. It returns false when the address is
 // no longer the old one.
 func (s *Store) ReplaceEmail(ctx context.Context, id int64, oldEmail, newEmail string) (bool, error) {
-	n, err := s.exec(ctx, `UPDATE users SET email = ?, session_version = session_version + 1, updated_at = ? WHERE id = ? AND email = ?`,
-		newEmail, Now(), id, oldEmail)
+	n, err := s.exec(ctx, `UPDATE users SET email = ?, email_verified_at = ?, session_version = session_version + 1, updated_at = ? WHERE id = ? AND email = ?`,
+		newEmail, Now(), Now(), id, oldEmail)
 	return n > 0, err
 }
 
@@ -149,7 +149,7 @@ func (s *Store) EraseUser(ctx context.Context, u domain.User) error {
 		return err
 	}
 	now := Now()
-	_, err := s.exec(ctx, `UPDATE users SET name = 'Akun dihapus', email = ?, phone = '', password_hash = '', is_active = FALSE,
+	_, err := s.exec(ctx, `UPDATE users SET name = 'Akun dihapus', email = ?, email_verified_at = NULL, phone = '', password_hash = '', is_active = FALSE,
 		session_version = session_version + 1, deleted_at = ?, updated_at = ? WHERE id = ?`,
 		fmt.Sprintf("deleted-%d@%s", u.ID, domain.NoMailDomain), now, now, u.ID)
 	return err

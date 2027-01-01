@@ -157,6 +157,26 @@ func (a *API) confirmEmail(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+func (a *API) requestVerification(w http.ResponseWriter, r *http.Request) error {
+	if err := a.Accounts.RequestVerification(r.Context(), currentUser(r)); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (a *API) verifyEmail(w http.ResponseWriter, r *http.Request) error {
+	in, err := decode[service.ConfirmEmailInput](w, r)
+	if err != nil {
+		return err
+	}
+	if err := a.Accounts.VerifyEmail(r.Context(), in); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
 func (a *API) connectGoogle(w http.ResponseWriter, r *http.Request) error {
 	p, err := a.googleProfile(r)
 	if err != nil {
