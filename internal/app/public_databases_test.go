@@ -61,10 +61,10 @@ func TestDatabaseWithoutBackend(t *testing.T) {
 	detail := client.want(200, "GET", path+"/database", nil)
 	login, c := detail["login"].(object), detail["connection"].(object)
 	port := num(c["port"])
-	if c["host"] != "data-kasir.heycloud.id" || port < 20000 || port > 29999 || c["open"] != true || c["applied"] != true {
+	if c["host"] != "data-kasir.heysite.cloud" || port < 20000 || port > 29999 || c["open"] != true || c["applied"] != true {
 		t.Fatalf("unexpected connection %v", c)
 	}
-	want := fmt.Sprintf("postgresql://app:%s@data-kasir.heycloud.id:%d/app?sslmode=require", login["password"], port)
+	want := fmt.Sprintf("postgresql://app:%s@data-kasir.heysite.cloud:%d/app?sslmode=require", login["password"], port)
 	if login["url"] != want || login["host"] != c["host"] || num(login["port"]) != port {
 		t.Fatalf("unexpected login %v", login)
 	}
@@ -84,7 +84,7 @@ func TestDatabaseWithoutBackend(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM([]byte(detail["ca_certificate"].(string)))
 	leaf, _ := x509.ParseCertificate(pair.Certificate[0])
-	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: "data-kasir.heycloud.id"}); err != nil {
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: "data-kasir.heysite.cloud"}); err != nil {
 		t.Fatal(err)
 	}
 	if block, rest := pem.Decode([]byte(detail["ca_certificate"].(string))); block == nil || len(rest) > 0 {
@@ -206,7 +206,7 @@ func TestUnpaidDatabaseWithoutBackend(t *testing.T) {
 	client.pay(inv)
 	d := admin.awaitStatus(id, "active")
 	health := &fakeHealth{down: map[string]bool{}}
-	alerts := &service.Alerts{Store: e.store, Checker: health, Mail: e.app.Mail, SitesDomain: "heycloud.id"}
+	alerts := &service.Alerts{Store: e.store, Checker: health, Mail: e.app.Mail, SitesDomain: "heysite.cloud"}
 	nodeIP := d["node_ip"].(string)
 	health.set(fmt.Sprintf("%s:%d", nodeIP, num(client.connection(id)["port"])), true)
 	for range 4 {
@@ -214,7 +214,7 @@ func TestUnpaidDatabaseWithoutBackend(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := e.mails(box, "Database data-kasir.heycloud.id tidak menjawab"); len(got) != 1 {
+	if got := e.mails(box, "Database data-kasir.heysite.cloud tidak menjawab"); len(got) != 1 {
 		t.Fatalf("staff must hear about a database that is down, got %v", got)
 	}
 

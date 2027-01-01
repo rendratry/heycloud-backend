@@ -85,7 +85,7 @@ Sparse files only take the space that is used, so the packages on a node can add
 
 A `deployments` row with `template_type = 'database'` and its `client_databases` row, on one invoice. It therefore renews, moves, is backed up and is suspended like any other service.
 
-- **Address.** `<subdomain>.heycloud.id` and a port from 20000 to 29999 that is unique across all nodes, so both stay the same after a move. **Open TCP 20000 to 29999 in the firewall of every server provider**, or clients cannot connect.
+- **Address.** `<subdomain>.heysite.cloud` and a port from 20000 to 29999 that is unique across all nodes, so both stay the same after a move. **Open TCP 20000 to 29999 in the firewall of every server provider**, or clients cannot connect.
 - **Gate.** The database container itself has no public port. `hc-gate-<id>`, an nginx proxy, is the only way in and checks the address of each visitor (`gate.conf.tmpl`). Clients edit the list with `PUT /deployments/{id}/database/access`; it is applied in the background and repeated every minute until the node has it. A new list also ends open connections. IPv4 only.
 - **Encryption** is required. MySQL, MariaDB and PostgreSQL refuse plain connections themselves; for Valkey the gate speaks TLS. Each database has a certificate from a CA of its own, valid for 30 years, whose key is thrown away. Clients download the CA to verify the server.
 - **Administrators** of the engines cannot log in from outside, except the one of Valkey with its own random password.
@@ -503,13 +503,17 @@ The rules of `guard.sh` also cover everything else that clients run: application
 
 ## Automatic DNS
 
+Free client sites live on `SITES_DOMAIN`, `heysite.cloud`. The website, API and email stay on `heycloud.id`, so a phishing page of a client cannot get those on a blocklist. The website has the same name in `src/lib/deployment.ts`; change both together.
+
+Choose it before the first client site goes live. A later change does not move existing sites: they need a new deployment, clients must change their CNAME, and the records in the old zone must be removed by hand.
+
 With `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` set, the API manages one record per free subdomain:
 
 - **First deployment:** the record is created just before the site is deployed.
 - **Migration, or a changed node address:** the record follows the site. It moves once the new node serves it.
 - **Every 5 minutes:** missing or wrong records of live sites are repaired, which also covers sites from before this was set up. Records of released names are removed.
 
-Create the token at *User settings > API credentials > API tokens* with the *Edit Zone DNS* template, limited to the zone of `SITES_DOMAIN`. Do not use the Global API Key.
+Create the token at *User settings > API credentials > API tokens* with the *Edit Zone DNS* template, limited to the zone of `SITES_DOMAIN`, which is `heysite.cloud` and not `heycloud.id`. `CLOUDFLARE_ZONE_ID` is the ID of that same zone. Do not use the Global API Key.
 
 Managed records carry a comment such as `heycloud:production:42`. Records without it are never changed or removed, and their names cannot be ordered. The exception is a record made by hand for a client site that already has the right address, which is adopted. Staging and production can share a zone, but give them different `SITES_DOMAIN` values.
 
@@ -520,7 +524,7 @@ Records are *DNS only*, because Caddy on the node obtains the certificate. Check
 A client can add, replace or remove one custom domain per site, while ordering or later, at `/api/v1/deployments/{id}/domain`. Every site has a free subdomain, and the custom domain is a CNAME to it:
 
 ```
-www.tokobudi.com  CNAME  tokobudi.heycloud.id  A  <node>
+www.tokobudi.com  CNAME  tokobudi.heysite.cloud  A  <node>
 ```
 
 The API keeps the last record right (see *Automatic DNS*), so a site can move to another node without the client doing anything. An order with only a custom domain gets a subdomain made from it.
@@ -536,8 +540,9 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
 ## Going to production
 
 1. Have a MySQL 8 database and an empty server for the API. Do not run client sites on the same server: their Caddy needs ports 80 and 443.
-2. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `API_URL=https://api.heycloud.id`, `CORS_ALLOWED_ORIGINS=https://heycloud.id,https://www.heycloud.id`, `DB_DSN`, the two secrets, the first superadmin, `IPAYMU_ENV=production` with the iPaymu credentials, the mail service, the backup storage, `UPLOAD_DIR=/data/uploads` and `CLAMAV_ADDR=clamav:3310`. `deploy/docker-compose.yml` is for local use.
-3. Build and start the API. It migrates and seeds the database by itself:
+2. Add `heysite.cloud` to Cloudflare and wait until the zone is active. Create its API token (see *Automatic DNS*).
+3. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `API_URL=https://api.heycloud.id`, `CORS_ALLOWED_ORIGINS=https://heycloud.id,https://www.heycloud.id`, `SITES_DOMAIN=heysite.cloud` with the Cloudflare token and zone ID, `DB_DSN`, the two secrets, the first superadmin, `IPAYMU_ENV=production` with the iPaymu credentials, the mail service, the backup storage, `UPLOAD_DIR=/data/uploads` and `CLAMAV_ADDR=clamav:3310`. `deploy/docker-compose.yml` is for local use.
+4. Build and start the API. It migrates and seeds the database by itself:
 
    ```sh
    docker build -f deploy/Dockerfile -t heycloud-api .
@@ -551,9 +556,9 @@ The API keeps the last record right (see *Automatic DNS*), so a site can move to
    The `heycloud-uploads` volume holds the projects that clients sent as a ZIP. Without it they are lost when the container is replaced. A `DB_DSN` on `127.0.0.1` would mean the container itself, so use an address that it can reach. ClamAV needs a few minutes for its first start.
 
    Docker reads `--env-file` literally, so write values without quotes there, also those with spaces.
-4. Put a reverse proxy with HTTPS in front as `api.heycloud.id`. With Caddy: `api.heycloud.id { reverse_proxy 127.0.0.1:8080 }`.
-5. Deploy the website (see its README) with `NEXT_PUBLIC_API_URL=https://api.heycloud.id`.
-6. Sign in at `/admin`, connect an authenticator app, save the recovery codes, set the real prices at `/admin/packages`, and add the first nodes with the tags `umkm-shared` and `high-cpu`. Register Hey Cloud on GitHub at `/admin/github` (see *GitHub*).
+5. Put a reverse proxy with HTTPS in front as `api.heycloud.id`. With Caddy: `api.heycloud.id { reverse_proxy 127.0.0.1:8080 }`.
+6. Deploy the website (see its README) with `NEXT_PUBLIC_API_URL=https://api.heycloud.id`.
+7. Sign in at `/admin`, connect an authenticator app, save the recovery codes, set the real prices at `/admin/packages`, and add the first nodes with the tags `umkm-shared` and `high-cpu`. Register Hey Cloud on GitHub at `/admin/github` (see *GitHub*).
 
 To update, back up the database and the uploads volume, build again and replace the container. Deploy the API and the website together. `golang-migrate` skips a migration whose number is lower than one already applied, so a new migration always takes the next free number (000006 is unused on purpose).
 
@@ -563,7 +568,7 @@ Keep in mind:
 - Set `TRUST_PROXY_HEADERS=true` behind your own reverse proxy, otherwise rate limits treat all visitors as one.
 - Back up `ENCRYPTION_MASTER_KEY` away from this server. Without it every node credential must be entered again, and no backup can be opened.
 - Run one API process per database. Startup recovery assumes no other process is deploying.
-- Never give the session cookie a `Domain`. Client sites live on `*.heycloud.id` and would receive it.
+- Never give the session cookie a `Domain`. Every other host of `heycloud.id` would receive it.
 
 ### Known limits
 
@@ -574,7 +579,7 @@ Keep in mind:
 - **A database can pass its limit** between two checks. The files of backends cannot.
 - **Builds run on the node that serves clients**, with at most half of its CPU and memory each.
 - **The disk space of a container outside its kept folders is not limited**, and neither is the size of an image.
-- **Client sites share our domain.** A phishing page on `*.heycloud.id` can get the whole domain on a blocklist. A separate domain for `SITES_DOMAIN`, listed in the Public Suffix List, avoids that.
+- **Client sites share one domain.** A phishing page on `*.heysite.cloud` can get the free addresses of all clients on a blocklist, and client sites can set cookies for each other. Listing the domain in the Public Suffix List limits both.
 - **Signing out only removes the cookie.** *Sign out other devices* ends sessions on the server.
 - **Private repositories work with GitHub only** (see *GitHub*). Other Git servers and Docker images must be public. Private code from elsewhere can be uploaded as a ZIP.
 - **Private submodules and Git LFS files are not fetched**, because the key for a deployment opens one repository.

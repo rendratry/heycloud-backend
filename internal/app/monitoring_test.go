@@ -140,7 +140,7 @@ func TestMonitoring(t *testing.T) {
 	}
 	loads := admin.want(200, "GET", "/admin/monitoring/sites?range=24h", nil)
 	site := loads["sites"].([]any)[0].(object)
-	if site["hostname"] != "tokobudi.heycloud.id" || num(site["usage"].(object)["requests"]) == 0 {
+	if site["hostname"] != "tokobudi.heysite.cloud" || num(site["usage"].(object)["requests"]) == 0 {
 		t.Fatalf("unexpected site %v", site)
 	}
 	for _, p := range []string{"/admin/monitoring/nodes/1", fmt.Sprintf("/admin/monitoring/sites/%d", id)} {

@@ -97,19 +97,19 @@ var defaultPackages = []domain.Package{
 		Product: domain.ProductLandingPage, Slug: "landing-kecil", Name: "Landing Page Kecil", NameEN: "Small Landing Page", PriceMonthlyIDR: 49_000, TargetNodeTag: "umkm-shared",
 		Description:   "Untuk website pertama Anda, langsung online tanpa urusan server.",
 		DescriptionEN: "For your first website, online right away with no server work.",
-		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 128, CPU: 0.25, Items: []string{"Dari Git, Docker, ZIP, atau template", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp"}, ItemsEN: []string{"From Git, Docker, ZIP or a template", "heycloud.id subdomain or your own domain", "Free SSL", "WhatsApp support"}},
+		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 128, CPU: 0.25, Items: []string{"Dari Git, Docker, ZIP, atau template", "Subdomain heysite.cloud atau domain sendiri", "SSL gratis", "Dukungan WhatsApp"}, ItemsEN: []string{"From Git, Docker, ZIP or a template", "heysite.cloud subdomain or your own domain", "Free SSL", "WhatsApp support"}},
 	},
 	{
 		Product: domain.ProductLandingPage, Slug: "landing-sedang", Name: "Landing Page Sedang", NameEN: "Medium Landing Page", PriceMonthlyIDR: 99_000, TargetNodeTag: "umkm-shared",
 		Description:   "Untuk usaha yang rutin beriklan dan menerima pengunjung setiap hari.",
 		DescriptionEN: "For businesses that advertise regularly and get visitors every day.",
-		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 256, CPU: 0.5, Items: []string{"Dari Git, Docker, ZIP, atau template", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp", "Kapasitas 2 kali ukuran Kecil"}, ItemsEN: []string{"From Git, Docker, ZIP or a template", "heycloud.id subdomain or your own domain", "Free SSL", "WhatsApp support", "2 times the capacity of Small"}},
+		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 256, CPU: 0.5, Items: []string{"Dari Git, Docker, ZIP, atau template", "Subdomain heysite.cloud atau domain sendiri", "SSL gratis", "Dukungan WhatsApp", "Kapasitas 2 kali ukuran Kecil"}, ItemsEN: []string{"From Git, Docker, ZIP or a template", "heysite.cloud subdomain or your own domain", "Free SSL", "WhatsApp support", "2 times the capacity of Small"}},
 	},
 	{
 		Product: domain.ProductLandingPage, Slug: "landing-besar", Name: "Landing Page Besar", NameEN: "Large Landing Page", PriceMonthlyIDR: 199_000, TargetNodeTag: "umkm-shared",
 		Description:   "Untuk promo dan katalog dengan lonjakan pengunjung.",
 		DescriptionEN: "For promotions and catalogues with peaks in visitors.",
-		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 512, CPU: 1, Items: []string{"Dari Git, Docker, ZIP, atau template", "Subdomain heycloud.id atau domain sendiri", "SSL gratis", "Dukungan WhatsApp", "Kapasitas 4 kali ukuran Kecil"}, ItemsEN: []string{"From Git, Docker, ZIP or a template", "heycloud.id subdomain or your own domain", "Free SSL", "WhatsApp support", "4 times the capacity of Small"}},
+		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 512, CPU: 1, Items: []string{"Dari Git, Docker, ZIP, atau template", "Subdomain heysite.cloud atau domain sendiri", "SSL gratis", "Dukungan WhatsApp", "Kapasitas 4 kali ukuran Kecil"}, ItemsEN: []string{"From Git, Docker, ZIP or a template", "heysite.cloud subdomain or your own domain", "Free SSL", "WhatsApp support", "4 times the capacity of Small"}},
 	},
 	{
 		Product: domain.ProductBackend, Slug: "backend-kecil", Name: "Backend Kecil", NameEN: "Small Backend", PriceMonthlyIDR: 79_000, TargetNodeTag: "high-cpu",

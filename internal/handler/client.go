@@ -26,9 +26,9 @@ import (
 
 const sessionCookie = "hc_session"
 
-// The __Host- prefix stops client sites on *.heycloud.id from planting a
-// cookie. Cookies must also never get a Domain attribute, because
-// that would send the session to every one of those sites.
+// The __Host- prefix stops other hosts of our domain from planting a cookie.
+// That matters most if client sites ever share it. Cookies must also never get
+// a Domain attribute, because that would send the session to all those hosts.
 func (a *API) cookieName(name string) string {
 	if a.secureCookies() {
 		return "__Host-" + name
@@ -741,7 +741,7 @@ func (a *API) downloadInvoice(w http.ResponseWriter, r *http.Request) error {
 	}
 	pdf, err := invoicepdf.Render(invoicepdf.Data{
 		Seller: invoicepdf.Seller{Name: c.InvoiceSellerName, Address: c.InvoiceSellerAddress, NPWP: c.InvoiceSellerNPWP,
-			Email: c.InvoiceSellerEmail, Phone: c.InvoiceSellerPhone, Website: c.SitesDomain},
+			Email: c.InvoiceSellerEmail, Phone: c.InvoiceSellerPhone, Website: domain.CompanyDomain},
 		Buyer: *buyer, SiteName: inv.SiteName, Invoice: inv.Invoice, Language: format.Language(currentUser(r).Language),
 	}, time.Now())
 	if err != nil {

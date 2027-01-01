@@ -31,7 +31,7 @@ type Config struct {
 	WebURL   string
 	// APIURL is where browsers and GitHub reach this API.
 	APIURL            string
-	SitesDomain       string
+	SitesDomain       string // of free client sites, apart from domain.CompanyDomain
 	AllowedOrigins    []string
 	TrustProxyHeaders bool
 
@@ -114,7 +114,7 @@ func Load() (*Config, error) {
 		HTTPAddr:           get("HTTP_ADDR", ":8080"),
 		WebURL:             strings.TrimRight(get("WEB_URL", "http://localhost:3000"), "/"),
 		APIURL:             strings.TrimRight(get("API_URL", "http://localhost:8080"), "/"),
-		SitesDomain:        strings.ToLower(get("SITES_DOMAIN", "heycloud.id")),
+		SitesDomain:        strings.ToLower(get("SITES_DOMAIN", "heysite.cloud")),
 		DBDSN:              get("DB_DSN", ""),
 		JWTSecret:          []byte(get("JWT_SECRET", "")),
 		SuperadminName:     get("SUPERADMIN_NAME", "Hey Cloud Admin"),

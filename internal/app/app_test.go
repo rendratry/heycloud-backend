@@ -324,7 +324,7 @@ func newEnvWith(t *testing.T, configure func(*App)) *env {
 		t.Fatal(err)
 	}
 	dsn.DBName = name
-	cfg := &config.Config{Env: "development", WebURL: "http://localhost:3000", SitesDomain: "heycloud.id", AllowedOrigins: []string{"http://localhost:3000"},
+	cfg := &config.Config{Env: "development", WebURL: "http://localhost:3000", SitesDomain: "heysite.cloud", AllowedOrigins: []string{"http://localhost:3000"},
 		DBDSN: dsn.FormatDSN(), JWTSecret: bytes.Repeat([]byte("k"), 32), JWTTTL: time.Hour, EncryptionKey: bytes.Repeat([]byte{1}, 32),
 		SuperadminName: "Admin", SuperadminEmail: "admin@heycloud.id", SuperadminPassword: "admin-password", OrchestratorMode: "mock", DeployWorkers: 3, UploadDir: t.TempDir(),
 		BackupRetentionDays: 1, BackupFilesRetentionDays: 7, GoogleClientID: "test-client", GoogleClientSecret: "test-secret", GoogleRedirectURL: "http://localhost:8080" + config.GoogleCallbackPath}
@@ -487,7 +487,7 @@ func TestOrderPayDeployFlow(t *testing.T) {
 		t.Fatalf("unexpected invoice %v", got)
 	}
 	d := admin.awaitStatus(id, "active")
-	if d["node_name"] != "jkt-shared-01" || d["ssl_status"] != "active" || d["live_url"] != "https://tokobudi.heycloud.id" || num(d["expires_at"]) == 0 {
+	if d["node_name"] != "jkt-shared-01" || d["ssl_status"] != "active" || d["live_url"] != "https://tokobudi.heysite.cloud" || num(d["expires_at"]) == 0 {
 		t.Fatalf("unexpected deployment %v", d)
 	}
 	if admin.slots(1) != 1 {
@@ -727,6 +727,7 @@ func TestOrderValidationAndExpiry(t *testing.T) {
 		{422, "validation_failed", merge(landing(object{"subdomain": "tokoa"}), object{"billing_cycle": "weekly"})},
 		{409, "subdomain_taken", landing(object{"subdomain": "admin"})},
 		{422, "invalid_custom_domain", landing(object{"custom_domain": "admin.heycloud.id"})},
+		{422, "invalid_custom_domain", landing(object{"custom_domain": "tokobudi.heysite.cloud"})},
 		{409, "template_unavailable", landing(object{"subdomain": "tokoa", "template_id": 99})},
 		{404, "not_found", merge(landing(object{"subdomain": "tokoa"}), object{"package_id": 99})},
 		{422, "invalid_image", app(object{"repo_or_image": "nginx; reboot"})},

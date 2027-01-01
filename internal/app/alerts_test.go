@@ -64,7 +64,7 @@ func newOutageEnv(t *testing.T) *outageEnv {
 // restart forgets what a new process would not know. The running app has its
 // own Alerts, which finds everything up.
 func (o *outageEnv) restart() {
-	o.alerts = &service.Alerts{Store: o.store, Checker: o.health, Mail: o.app.Mail, SitesDomain: "heycloud.id"}
+	o.alerts = &service.Alerts{Store: o.store, Checker: o.health, Mail: o.app.Mail, SitesDomain: "heysite.cloud"}
 }
 
 // check runs some rounds and returns the subjects of the emails they sent.
@@ -111,14 +111,14 @@ func TestWebsiteOutage(t *testing.T) {
 
 	o.want(o.check(5))
 	// A short interruption alerts nobody.
-	o.health.set("tokobudi.heycloud.id", true)
+	o.health.set("tokobudi.heysite.cloud", true)
 	o.want(o.check(2))
-	o.health.set("tokobudi.heycloud.id", false)
+	o.health.set("tokobudi.heysite.cloud", false)
 	o.want(o.check(1))
-	o.health.set("tokobudi.heycloud.id", true)
+	o.health.set("tokobudi.heysite.cloud", true)
 	o.want(o.check(2))
 
-	o.want(o.check(1), "Website tokobudi.heycloud.id tidak menjawab")
+	o.want(o.check(1), "Website tokobudi.heysite.cloud tidak menjawab")
 	if m := o.last; m.Button.URL != "http://localhost:3000/admin/monitoring" || !strings.Contains(m.Lines[0], "Tidak menjawab dalam 10 detik.") {
 		t.Fatalf("unexpected email %+v", m)
 	}
@@ -133,9 +133,9 @@ func TestWebsiteOutage(t *testing.T) {
 		t.Fatalf("unexpected report %v", report)
 	}
 
-	o.health.set("tokobudi.heycloud.id", false)
+	o.health.set("tokobudi.heysite.cloud", false)
 	o.want(o.check(2))
-	o.want(o.check(3), "Website tokobudi.heycloud.id sudah pulih")
+	o.want(o.check(3), "Website tokobudi.heysite.cloud sudah pulih")
 	report = admin.want(200, "GET", "/admin/monitoring/incidents", nil)
 	ended := report["ended"].([]any)
 	if len(report["open"].([]any)) != 0 || len(ended) != 1 || ended[0].(object)["is_recovered"] != true {
@@ -152,10 +152,10 @@ func TestWebsiteOutage(t *testing.T) {
 func TestServerOutageCoversItsWebsites(t *testing.T) {
 	o := newOutageEnv(t)
 	admin, client := o.admin(), o.client("budi@example.com")
-	hosts := []string{"satu.heycloud.id", "dua.heycloud.id"}
+	hosts := []string{"satu.heysite.cloud", "dua.heysite.cloud"}
 	id := 0
 	for _, h := range hosts {
-		id = o.site(admin, client, strings.TrimSuffix(h, ".heycloud.id"))
+		id = o.site(admin, client, strings.TrimSuffix(h, ".heysite.cloud"))
 	}
 	node := num(admin.want(200, "GET", fmt.Sprintf("/admin/deployments/%d", id), nil)["vps_node_id"])
 	path := fmt.Sprintf("/admin/nodes/%d", node)
@@ -180,7 +180,7 @@ func TestServerOutageCoversItsWebsites(t *testing.T) {
 	for _, h := range hosts {
 		o.health.set(h, true)
 	}
-	o.want(o.check(3), "2 gangguan baru: Website dua.heycloud.id dan lainnya")
+	o.want(o.check(3), "2 gangguan baru: Website dua.heysite.cloud dan lainnya")
 	if lines := o.last.Lines; len(lines) != 2 {
 		t.Fatalf("unexpected lines %q", lines)
 	}
@@ -207,8 +207,8 @@ func TestSuspendedWebsitesAreNotWatched(t *testing.T) {
 	o := newOutageEnv(t)
 	admin, client := o.admin(), o.client("budi@example.com")
 	id := o.site(admin, client, "tokobudi")
-	o.health.set("tokobudi.heycloud.id", true)
-	o.want(o.check(3), "Website tokobudi.heycloud.id tidak menjawab")
+	o.health.set("tokobudi.heysite.cloud", true)
+	o.want(o.check(3), "Website tokobudi.heysite.cloud tidak menjawab")
 	admin.want(202, "POST", fmt.Sprintf("/admin/deployments/%d/suspend", id), nil)
 	admin.awaitStatus(id, "suspended")
 	o.want(o.check(4))

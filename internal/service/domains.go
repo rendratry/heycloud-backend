@@ -31,15 +31,19 @@ type Resolver interface {
 }
 
 // CleanDomain normalizes a custom domain, or tells why it cannot be used. Our
-// own zone is only reachable through subdomains, which have reserved names.
+// own domains are refused: free addresses go through CheckSubdomain, and nobody
+// gets a name below the company domain.
 func CleanDomain(name, sitesDomain string) (string, error) {
 	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
 	_, err := publicsuffix.EffectiveTLDPlusOne(name)
-	if err != nil || len(name) > 253 || !domainPattern.MatchString(name) || name == sitesDomain || strings.HasSuffix(name, "."+sitesDomain) {
+	if err != nil || len(name) > 253 || !domainPattern.MatchString(name) ||
+		within(name, sitesDomain) || within(name, domain.CompanyDomain) {
 		return "", domain.E(domain.KindInvalid, "invalid_custom_domain", "custom_domain is not a valid domain name")
 	}
 	return name, nil
 }
+
+func within(name, zone string) bool { return name == zone || strings.HasSuffix(name, "."+zone) }
 
 // DNSHost is the name to enter in the DNS settings of the registered domain:
 // "www" for www.toko.co.id, and "@" for toko.co.id, where the DNS standard
@@ -57,7 +61,7 @@ func DNSHost(name string) string {
 func (b *Billing) subdomainFor(ctx context.Context, customDomain string) (string, error) {
 	base := strings.ReplaceAll(strings.TrimPrefix(customDomain, "www."), ".", "-")
 	base = strings.Trim(base[:min(len(base), 50)], "-")
-	if strings.Contains(strings.ReplaceAll(base, "-", ""), "heycloud") {
+	if usesOurName(base) {
 		base = "situs"
 	}
 	name := base

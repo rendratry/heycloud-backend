@@ -8105,7 +8105,7 @@ components:
               maxLength: 120
             subdomain:
               type: string
-              description: The host becomes <subdomain>.heycloud.id.
+              description: The host becomes <subdomain>.heysite.cloud.
           required:
           - site_name
           - subdomain
