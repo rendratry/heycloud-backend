@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +26,8 @@ type fakeRNA struct {
 	available any
 	// broken makes the next registration work without an answer.
 	broken bool
-	calls  []string
+	// invalid makes the API refuse records.
+	invalid bool
 }
 
 func (f *fakeRNA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -57,9 +59,6 @@ func (f *fakeRNA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	form := values{}
 	for k := range r.PostForm {
 		form[k] = r.PostForm.Get(k)
-	}
-	if r.Method != http.MethodGet {
-		f.calls = append(f.calls, r.Method+" "+r.URL.Path)
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /account/balance":
@@ -103,25 +102,22 @@ func (f *fakeRNA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET /domains/269/dns":
 		reply(values{"success": true, "data": f.records})
 	case "POST /domains/269/dns":
-		for i := range 2 {
-			f.records = append(f.records, values{"name": form[fmt.Sprintf("records[%d][name]", i)], "type": form[fmt.Sprintf("records[%d][type]", i)], "content": form[fmt.Sprintf("records[%d][content]", i)]})
+		if f.invalid {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			reply(values{"success": false, "message": "The given data was invalid"})
+			return
+		}
+		f.records = nil
+		for i := 0; form[fmt.Sprintf("records[%d][name]", i)] != nil; i++ {
+			record := values{}
+			for _, key := range []string{"name", "type", "content", "ttl"} {
+				record[key] = form[fmt.Sprintf("records[%d][%s]", i, key)]
+			}
+			f.records = append(f.records, record)
 		}
 		reply(values{"success": true, "data": ""})
-	case "PUT /domains/269/dns":
-		f.records = append(f.records, form)
-		reply(values{"success": true, "data": ""})
-	case "DELETE /domains/269/dns/record":
-		kept := []values{}
-		for _, have := range f.records {
-			host := strings.TrimSuffix(strings.TrimSuffix(have["name"].(string), "tokobudi.com."), ".")
-			if host == "" {
-				host = "@"
-			}
-			if host != form["name"] || have["type"] != form["type"] || have["content"] != form["content"] {
-				kept = append(kept, have)
-			}
-		}
-		f.records = kept
+	case "DELETE /domains/269/dns":
+		f.records = nil
 		reply(values{"success": true, "data": ""})
 	default:
 		f.t.Errorf("unexpected call %s %s", r.Method, r.URL)
@@ -225,41 +221,33 @@ func TestRNATaken(t *testing.T) {
 func TestRNARecords(t *testing.T) {
 	f, c := fake(t)
 	current := Registration{Reference: "269"}
-	set := func(hosts map[string]string, remove ...string) string {
-		t.Helper()
-		f.calls = nil
-		if err := c.SetRecords(t.Context(), "tokobudi.com", current, hosts, remove); err != nil {
-			t.Fatal(err)
-		}
-		return strings.Join(f.calls, ", ")
-	}
-	// A new domain has no zone yet.
-	if got := set(map[string]string{"@": "1.1.1.1", "www": "1.1.1.1"}); got != "POST /domains/269/dns" {
-		t.Errorf("calls: %s", got)
-	}
-	// Afterwards the API returns full names.
 	f.records = []values{
-		{"name": "tokobudi.com.", "type": "A", "content": "1.1.1.1"},
-		{"name": "www.tokobudi.com.", "type": "CNAME", "content": "tokobudi.com."},
-		{"name": "tokobudi.com.", "type": "MX", "content": "1 mail.example.com."},
-		{"name": "blog.tokobudi.com.", "type": "A", "content": "9.9.9.9"},
-		{"name": "old.tokobudi.com.", "type": "A", "content": "1.1.1.1"},
+		{"name": "tokobudi.com.", "type": "A", "content": "1.1.1.1", "ttl": 60},
+		{"name": "www.tokobudi.com.", "type": "CNAME", "content": "tokobudi.com.", "ttl": 3600},
+		{"name": "tokobudi.com.", "type": "MX", "content": "1 mail.example.com.", "ttl": "3600"},
+		{"name": "tokobudi.com.", "type": "TXT", "content": `"v=spf1 -all"`},
+		{"name": "tokobudi.com.", "type": "NS", "content": "ns1.rdash.id."},
 	}
-	set(map[string]string{"@": "2.2.2.2", "www": "2.2.2.2"}, "old")
-	got := map[string]bool{}
-	for _, r := range f.records {
-		got[fmt.Sprint(r["name"], " ", r["type"], " ", r["content"])] = true
+	zone, err := c.Records(t.Context(), "tokobudi.com", current)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, want := range []string{"@ A 2.2.2.2", "www A 2.2.2.2", "tokobudi.com. MX 1 mail.example.com.", "blog.tokobudi.com. A 9.9.9.9"} {
-		if !got[want] {
-			t.Errorf("%q is missing in %v", want, got)
-		}
+	want := domain.Zone{{Host: "@", Type: "A", Value: "1.1.1.1", TTL: 60}, {Host: "www", Type: "CNAME", Value: "tokobudi.com", TTL: 3600},
+		{Host: "@", Type: "MX", Value: "mail.example.com", Priority: 1, TTL: 3600}, {Host: "@", Type: "TXT", Value: "v=spf1 -all", TTL: 300}}
+	if !slices.Equal(zone, want) {
+		t.Fatalf("got %v", zone)
 	}
-	if len(got) != 4 {
-		t.Errorf("unexpected records %v", got)
+	if err := c.SaveRecords(t.Context(), "tokobudi.com", current, zone); err != nil {
+		t.Fatal(err)
 	}
-	f.records = []values{{"name": "tokobudi.com.", "type": "A", "content": "2.2.2.2"}}
-	if calls := set(map[string]string{"@": "2.2.2.2"}); calls != "" {
-		t.Errorf("nothing to change, but called %s", calls)
+	if got := fmt.Sprint(f.records[2]["name"], " ", f.records[2]["content"], " ", f.records[1]["content"]); len(f.records) != 4 || got != "@ 1 mail.example.com. tokobudi.com." {
+		t.Errorf("sent %v", f.records)
+	}
+	f.invalid = true
+	if err := c.SaveRecords(t.Context(), "tokobudi.com", current, zone); !errors.Is(err, ErrRefused) {
+		t.Errorf("got %v", err)
+	}
+	if err := c.SaveRecords(t.Context(), "tokobudi.com", current, nil); err != nil || len(f.records) != 0 {
+		t.Errorf("left %v, %v", f.records, err)
 	}
 }

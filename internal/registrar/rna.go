@@ -22,7 +22,6 @@ const (
 	rnaAPI = "https://api.rdash.id/v1"
 	// rnaUnsure is how long an unanswered registration can still turn up.
 	rnaUnsure = time.Hour
-	dnsTTL    = 300
 )
 
 // The states of a domain at RNA.id. The others mean that it is in the account.
@@ -260,70 +259,66 @@ func (r *RNA) Renew(ctx context.Context, _ string, current Registration) error {
 		url.Values{"period": {"1"}, "current_date": {current.ExpiresAt.Format(time.DateOnly)}}, nil, nil)
 }
 
-func (r *RNA) SetRecords(ctx context.Context, name string, current Registration, hosts map[string]string, remove []string) error {
-	type record struct {
-		Name    string `json:"name"`
-		Type    string `json:"type"`
-		Content string `json:"content"`
+func (r *RNA) Records(ctx context.Context, name string, current Registration) (domain.Zone, error) {
+	var records []struct {
+		Name    string   `json:"name"`
+		Type    string   `json:"type"`
+		Content string   `json:"content"`
+		TTL     flexible `json:"ttl"`
 	}
-	path := "/domains/" + current.Reference + "/dns"
-	var records []record
-	if err := r.call(ctx, http.MethodGet, path, nil, &records, nil); err != nil {
-		return err
+	if err := r.call(ctx, http.MethodGet, "/domains/"+current.Reference+"/dns", nil, &records, nil); err != nil {
+		return nil, err
 	}
-	if len(records) == 0 && len(hosts) > 0 {
-		// Creates the zone. It replaces all records, and there are none.
-		form, i := url.Values{}, 0
-		for host, ip := range hosts {
-			at := fmt.Sprintf("records[%d]", i)
-			form.Set(at+"[name]", host)
-			form.Set(at+"[type]", recordType(ip))
-			form.Set(at+"[content]", ip)
-			form.Set(at+"[ttl]", strconv.Itoa(dnsTTL))
-			i++
-		}
-		return r.call(ctx, http.MethodPost, path, form, nil, nil)
-	}
-	stale := map[string]bool{}
-	for _, host := range remove {
-		stale[host] = true
-	}
-	done := map[string]bool{}
+	zone := domain.Zone{}
 	for _, have := range records {
 		host := strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(have.Name), "."), name)
-		host = cmp.Or(strings.TrimSuffix(host, "."), "@")
-		ip, wanted := hosts[host]
-		if have.Type != "A" && have.Type != "AAAA" && have.Type != "CNAME" || !wanted && !stale[host] {
+		record := domain.DNSRecord{Host: cmp.Or(strings.TrimSuffix(host, "."), "@"), Type: strings.ToUpper(have.Type), Value: have.Content, TTL: cmp.Or(have.TTL.number(), domain.DNSTTL)}
+		switch record.Type {
+		case "NS", "SOA":
 			continue
+		case "MX":
+			if priority, target, ok := strings.Cut(strings.TrimSpace(record.Value), " "); ok {
+				record.Priority, record.Value = flexible(priority).number(), strings.TrimSpace(target)
+			}
+			record.Value = strings.TrimSuffix(record.Value, ".")
+		case "CNAME":
+			record.Value = strings.TrimSuffix(record.Value, ".")
+		case "TXT", "SPF":
+			record.Value = domain.UnquoteTXT(record.Value)
 		}
-		if wanted && have.Type == recordType(ip) && have.Content == ip {
-			done[host] = true
-			continue
-		}
-		// Any other address on this name would take part of the visitors, and a
-		// CNAME does not allow an address next to it.
-		err := r.call(ctx, http.MethodDelete, path+"/record", url.Values{"name": {host}, "type": {have.Type}, "content": {have.Content}}, nil, nil)
-		if err != nil {
-			return err
-		}
+		zone = append(zone, record)
 	}
-	for host, ip := range hosts {
-		if done[host] {
-			continue
-		}
-		err := r.call(ctx, http.MethodPut, path, url.Values{"name": {host}, "type": {recordType(ip)}, "content": {ip}, "ttl": {strconv.Itoa(dnsTTL)}}, nil, nil)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return zone, nil
 }
 
-func recordType(ip string) string {
-	if strings.Contains(ip, ":") {
-		return "AAAA"
+// SaveRecords sends the whole zone, because the API documents that as replacing
+// every record. It does not say whether the endpoint for one record keeps
+// others with the same name and type, such as two TXT records.
+func (r *RNA) SaveRecords(ctx context.Context, _ string, current Registration, zone domain.Zone) error {
+	path := "/domains/" + current.Reference + "/dns"
+	if len(zone) == 0 {
+		return r.call(ctx, http.MethodDelete, path, nil, nil, nil)
 	}
-	return "A"
+	form := url.Values{}
+	for i, record := range zone {
+		content := record.Value
+		switch record.Type {
+		case "MX":
+			content = strconv.Itoa(record.Priority) + " " + content + "."
+		case "CNAME":
+			content += "."
+		}
+		at := fmt.Sprintf("records[%d]", i)
+		form.Set(at+"[name]", record.Host)
+		form.Set(at+"[type]", record.Type)
+		form.Set(at+"[content]", content)
+		form.Set(at+"[ttl]", strconv.Itoa(record.TTL))
+	}
+	err := r.call(ctx, http.MethodPost, path, form, nil, nil)
+	if refused := (*rnaError)(nil); errors.As(err, &refused) && (refused.status == http.StatusUnprocessableEntity || refused.status == http.StatusBadRequest) {
+		return fmt.Errorf("%w: %w", ErrRefused, err)
+	}
+	return err
 }
 
 type pageInfo struct {

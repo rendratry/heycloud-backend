@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/service"
@@ -40,19 +42,91 @@ func (a *API) listDomains(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *API) renewDomain(w http.ResponseWriter, r *http.Request) error {
-	id, err := pathID(r)
+	d, err := a.ownDomain(r)
 	if err != nil {
 		return err
 	}
-	d, err := a.Store.DomainByID(r.Context(), id)
-	if err != nil || d.UserID != currentUser(r).ID {
-		return notFoundOr(err, "domain")
-	}
-	inv, err := a.Billing.RenewDomain(r.Context(), id)
+	inv, err := a.Billing.RenewDomain(r.Context(), d.ID)
 	if err != nil {
 		return err
 	}
 	return ok(w, http.StatusOK, inv)
+}
+
+// ownDomain returns the domain in the path, if the caller bought it.
+func (a *API) ownDomain(r *http.Request) (domain.SoldDomain, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return domain.SoldDomain{}, err
+	}
+	d, err := a.Store.DomainByID(r.Context(), id)
+	if err != nil || d.UserID != currentUser(r).ID {
+		return d, notFoundOr(err, "domain")
+	}
+	return d, nil
+}
+
+func (a *API) domainRecords(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDomain(r)
+	if err != nil {
+		return err
+	}
+	return okZone(w)(a.Billing.DomainZone(r.Context(), d))
+}
+
+func (a *API) addDomainRecord(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDomain(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[domain.DNSRecordInput](w, r)
+	if err != nil {
+		return err
+	}
+	return okZone(w)(a.Billing.AddRecord(r.Context(), d, in))
+}
+
+func (a *API) changeDomainRecord(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDomain(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[domain.DNSRecordInput](w, r)
+	if err != nil {
+		return err
+	}
+	return okZone(w)(a.Billing.ChangeRecord(r.Context(), d, chi.URLParam(r, "record"), in))
+}
+
+func (a *API) deleteDomainRecord(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDomain(r)
+	if err != nil {
+		return err
+	}
+	return okZone(w)(a.Billing.DeleteRecord(r.Context(), d, chi.URLParam(r, "record")))
+}
+
+func (a *API) useGoogleMail(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDomain(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[struct {
+		Verification string `json:"verification" validate:"max=300"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	return okZone(w)(a.Billing.UseGoogleMail(r.Context(), d, in.Verification))
+}
+
+func okZone(w http.ResponseWriter) func(service.ZoneView, error) error {
+	return func(zone service.ZoneView, err error) error {
+		if err != nil {
+			return err
+		}
+		return ok(w, http.StatusOK, zone)
+	}
 }
 
 func (a *API) buyDomain(w http.ResponseWriter, r *http.Request) error {
