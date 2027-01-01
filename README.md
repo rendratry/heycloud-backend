@@ -584,6 +584,23 @@ Without a key, domains are simulated in development and not sold elsewhere.
 
 To update, back up the database and the uploads volume, build again and replace the container. Deploy the API and the website together. `golang-migrate` skips a migration whose number is lower than one already applied, so a new migration always takes the next free number (000006 is unused on purpose).
 
+### Deploying from GitHub
+
+`.github/workflows/ci.yml` does steps 3 and 4 on every push to `main` whose tests pass: it builds the image, pushes it to Docker Hub as `heycloud-api:latest` and replaces the container on the VPS. Until the secrets exist, it skips this with a warning.
+
+Add them under *Settings > Environments > main > Environment secrets*, and limit that environment to the branch `main`. Nothing else is read from a `.env` on the server. `.env.example` explains each setting; write values without quotes.
+
+- **Docker Hub and VPS:** `DOCKER_USERNAME`, `DOCKER_TOKEN` (with write access), `SERVER`, `SERVER_USERNAME`, `SERVER_PASSWORD`, `SERVER_PORT` (22 when empty). The user must be allowed to run Docker.
+- **Required:** `DB_DSN`, `JWT_SECRET`, `ENCRYPTION_MASTER_KEY`, `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD`, `IPAYMU_VA`, `IPAYMU_API_KEY`.
+- **Needed for emails, client addresses and ZIP uploads:** `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`, `CLAMAV_ADDR`.
+- **Optional:** `SMTP_PORT`, `MAIL_REPLY_TO`, `GOOGLE_*`, `RNA_*`, `BACKUP_S3_*`, `ACME_EMAIL`, `ALERT_EMAILS`, `INVOICE_SELLER_*`. To try the iPaymu sandbox first, set `APP_ENV` to `staging` and `IPAYMU_ENV` to `sandbox`.
+
+The addresses, such as `https://api.heycloud.id`, are in the workflow itself. A new setting of the API must be added there too, or it never reaches the server.
+
+On the server you still do once: install Docker and curl, set up MySQL and the HTTPS proxy of step 5, and start ClamAV as in step 4 (create the network first) if you set `CLAMAV_ADDR` to `clamav:3310`. For a MySQL on the same server, use `host.docker.internal` as its address in `DB_DSN` and let it accept connections from Docker's networks, not from the internet.
+
+Each deployment stops the API for a few seconds, because only one may use the database. If the new version does not answer within two minutes, the previous one is started again and the run fails; `docker logs heycloud-api-failed` on the server tells why. The previous version cannot start when the new one already changed the database, so fix such a problem with a new push. Back up the database before a release with a new migration.
+
 Keep in mind:
 
 - Use `APP_ENV=production`. It refuses mock payments, the iPaymu sandbox and the mock orchestrator, and marks the session cookie `Secure`. Try the sandbox with `APP_ENV=staging`.
@@ -632,7 +649,7 @@ TEST_CLAMAV_ADDR=127.0.0.1:3310 go test ./internal/projectzip
 
 With Docker, `TEST_DOCKER=1 go test ./internal/orchestrator` also runs every database engine for real: login, dump and restore, storage limit and restart, and the outside access of databases without a backend. It uses ports 29990 to 29993. As root it also tests the kept files: new versions, limits, moves and backups.
 
-GitHub Actions (`.github/workflows/ci.yml`) builds, vets and runs all of this on every pull request and on `main`, except the ClamAV and `TEST_DOCKER` tests. Run those by hand after changes to uploads or `deploy/templates`.
+GitHub Actions (`.github/workflows/ci.yml`) builds, vets and runs all of this on every push to `main`, except the ClamAV and `TEST_DOCKER` tests. Pull requests are not checked, so run the tests before you merge, and those two by hand after changes to uploads or `deploy/templates`. A push to `main` that passes is also deployed, see [Deploying from GitHub](#deploying-from-github).
 
 ## Layout
 
