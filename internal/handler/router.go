@@ -252,6 +252,7 @@ func (a *API) Routes() (http.Handler, error) {
 				r.Method(http.MethodPut, "/domains/{id}/records/{record}", endpoint(a.changeDomainRecord))
 				r.Method(http.MethodDelete, "/domains/{id}/records/{record}", endpoint(a.deleteDomainRecord))
 				r.Method(http.MethodPut, "/domains/{id}/google-mail", endpoint(a.useGoogleMail))
+				r.Method(http.MethodPut, "/domains/{id}/nameservers", endpoint(a.setNameservers))
 			})
 			get(r, "/invoices", a.listInvoices)
 			get(r, "/invoices/{id}", a.getInvoice)

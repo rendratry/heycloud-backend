@@ -176,10 +176,12 @@ type DomainHost struct {
 	DomainID int64  `db:"domain_id"`
 	Host     string `db:"host"`
 	IP       string `db:"ip"`
+	// Subdomain is the free address of the service, which a CNAME can lead to.
+	Subdomain string `db:"subdomain"`
 }
 
 func (s *Store) DomainHosts(ctx context.Context) (out []DomainHost, err error) {
-	return out, s.list(ctx, &out, `SELECT d.id AS domain_id, s.custom_domain AS host, n.ip_address AS ip
+	return out, s.list(ctx, &out, `SELECT d.id AS domain_id, s.custom_domain AS host, n.ip_address AS ip, COALESCE(s.subdomain, '') AS subdomain
 		FROM domains d
 		JOIN deployments s ON s.user_id = d.user_id AND (s.custom_domain = d.name OR s.custom_domain LIKE CONCAT('%.', d.name))
 		JOIN vps_nodes n ON n.id = s.vps_node_id
@@ -192,6 +194,13 @@ func (s *Store) ActiveDomains(ctx context.Context) (out []domain.SoldDomain, err
 
 func (s *Store) SaveDomainRecords(ctx context.Context, id int64, records string) error {
 	_, err := s.exec(ctx, `UPDATE domains SET records = ?, attempts = 0, next_try_at = 0, last_error = '', updated_at = ? WHERE id = ?`, records, Now(), id)
+	return err
+}
+
+// SetDomainNameservers forgets the records, so that the next sync writes those
+// of the website again once the DNS is back here.
+func (s *Store) SetDomainNameservers(ctx context.Context, id int64, nameservers, own string) error {
+	_, err := s.exec(ctx, `UPDATE domains SET nameservers = ?, own_nameservers = ?, records = '', next_try_at = IF(attach OR renew_to IS NOT NULL, next_try_at, 0), updated_at = ? WHERE id = ?`, nameservers, own, Now(), id)
 	return err
 }
 

@@ -125,6 +125,11 @@ func (r *RNA) Find(ctx context.Context, name string) (Registration, error) {
 		Label     string   `json:"status_label"`
 		Reason    string   `json:"status_reason"`
 		ExpiresAt string   `json:"expired_at"`
+		NS1       string   `json:"nameserver_1"`
+		NS2       string   `json:"nameserver_2"`
+		NS3       string   `json:"nameserver_3"`
+		NS4       string   `json:"nameserver_4"`
+		NS5       string   `json:"nameserver_5"`
 	}
 	found, err := list[item](ctx, r, "/domains", url.Values{"name": {name}})
 	if err != nil {
@@ -147,7 +152,13 @@ func (r *RNA) Find(ctx context.Context, name string) (Registration, error) {
 		if err != nil {
 			return Registration{}, fmt.Errorf("rna.id: no end date for %s: %w", name, err)
 		}
-		return Registration{Reference: string(d.ID), ExpiresAt: expires}, nil
+		r := Registration{Reference: string(d.ID), ExpiresAt: expires}
+		for _, ns := range []string{d.NS1, d.NS2, d.NS3, d.NS4, d.NS5} {
+			if ns != "" {
+				r.Nameservers = append(r.Nameservers, strings.TrimSuffix(strings.ToLower(ns), "."))
+			}
+		}
+		return r, nil
 	}
 	if problem != nil {
 		return Registration{}, problem
@@ -314,7 +325,21 @@ func (r *RNA) SaveRecords(ctx context.Context, _ string, current Registration, z
 		form.Set(at+"[content]", content)
 		form.Set(at+"[ttl]", strconv.Itoa(record.TTL))
 	}
-	err := r.call(ctx, http.MethodPost, path, form, nil, nil)
+	return refusal(r.call(ctx, http.MethodPost, path, form, nil, nil))
+}
+
+// SetNameservers takes at most four, because the documentation is unclear about
+// the name of the fifth field.
+func (r *RNA) SetNameservers(ctx context.Context, _ string, current Registration, nameservers []string) error {
+	form := url.Values{}
+	for i, ns := range nameservers[:min(len(nameservers), 4)] {
+		form.Set(fmt.Sprintf("nameserver[%d]", i), ns)
+	}
+	return refusal(r.call(ctx, http.MethodPut, "/domains/"+current.Reference+"/ns", form, nil, nil))
+}
+
+// refusal marks an answer about what the client entered.
+func refusal(err error) error {
 	if refused := (*rnaError)(nil); errors.As(err, &refused) && (refused.status == http.StatusUnprocessableEntity || refused.status == http.StatusBadRequest) {
 		return fmt.Errorf("%w: %w", ErrRefused, err)
 	}

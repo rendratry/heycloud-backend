@@ -97,3 +97,19 @@ func TestGoogleMail(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestNameservers(t *testing.T) {
+	got, err := Nameservers("tokobudi.com", []string{" Ada.NS.cloudflare.com. ", "", "bob.ns.cloudflare.com", "ada.ns.cloudflare.com"})
+	if err != nil || !SameNameservers(got, []string{"bob.ns.cloudflare.com", "ada.ns.cloudflare.com"}) {
+		t.Errorf("got %v, %v", got, err)
+	}
+	for want, in := range map[string][]string{
+		"nameserver_count":        {"ns1.x.net", "ns1.x.net"},
+		"invalid_nameserver":      {"ns1.x.net", "1.2.3.4"},
+		"nameserver_below_domain": {"ns1.tokobudi.com", "ns2.x.net"},
+	} {
+		if _, err := Nameservers("tokobudi.com", in); code(err) != want {
+			t.Errorf("%v: got %v", in, err)
+		}
+	}
+}

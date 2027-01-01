@@ -120,6 +120,20 @@ func (a *API) useGoogleMail(w http.ResponseWriter, r *http.Request) error {
 	return okZone(w)(a.Billing.UseGoogleMail(r.Context(), d, in.Verification))
 }
 
+func (a *API) setNameservers(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDomain(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[struct {
+		Nameservers []string `json:"nameservers" validate:"required,max=10,dive,max=255"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	return okZone(w)(a.Billing.SetNameservers(r.Context(), d, in.Nameservers))
+}
+
 func okZone(w http.ResponseWriter) func(service.ZoneView, error) error {
 	return func(zone service.ZoneView, err error) error {
 		if err != nil {

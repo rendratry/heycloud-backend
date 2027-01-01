@@ -116,6 +116,14 @@ func (f *fakeRNA) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.records = append(f.records, record)
 		}
 		reply(values{"success": true, "data": ""})
+	case "PUT /domains/269/ns":
+		if form["nameserver[0]"] == f.domains[0]["nameserver_1"] {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			reply(values{"success": false, "message": "The nameserver same value for new and old nameservers."})
+			return
+		}
+		f.domains[0]["nameserver_1"], f.domains[0]["nameserver_2"] = form["nameserver[0]"], form["nameserver[1]"]
+		reply(values{"success": true, "data": values{"id": 269}})
 	case "DELETE /domains/269/dns":
 		f.records = nil
 		reply(values{"success": true, "data": ""})
@@ -249,5 +257,24 @@ func TestRNARecords(t *testing.T) {
 	}
 	if err := c.SaveRecords(t.Context(), "tokobudi.com", current, nil); err != nil || len(f.records) != 0 {
 		t.Errorf("left %v, %v", f.records, err)
+	}
+}
+
+func TestRNANameservers(t *testing.T) {
+	f, c := fake(t)
+	f.domains = []values{{"id": 269, "name": "tokobudi.com", "status": 1, "expired_at": "2027-04-13", "nameserver_1": "ns1.rdash.id", "nameserver_2": "NS2.rdash.id", "nameserver_3": nil}}
+	r, err := c.Find(t.Context(), "tokobudi.com")
+	if err != nil || !slices.Equal(r.Nameservers, DefaultNameservers) {
+		t.Fatalf("got %v, %v", r, err)
+	}
+	wanted := []string{"ada.ns.cloudflare.com", "bob.ns.cloudflare.com"}
+	if err := c.SetNameservers(t.Context(), "tokobudi.com", r, wanted); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = c.Find(t.Context(), "tokobudi.com"); err != nil || !slices.Equal(r.Nameservers, wanted) {
+		t.Errorf("got %v, %v", r, err)
+	}
+	if err := c.SetNameservers(t.Context(), "tokobudi.com", r, wanted); !errors.Is(err, ErrRefused) {
+		t.Errorf("got %v", err)
 	}
 }

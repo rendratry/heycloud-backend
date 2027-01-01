@@ -68,11 +68,15 @@ type SoldDomain struct {
 	RenewTo      *int64     `db:"renew_to" json:"renew_to"`
 	Attach       bool       `db:"attach" json:"-"`
 	Records      string     `db:"records" json:"-"`
-	Attempts     int        `db:"attempts" json:"-"`
-	NextTryAt    int64      `db:"next_try_at" json:"-"`
-	LastError    string     `db:"last_error" json:"-"`
-	CreatedAt    int64      `db:"created_at" json:"created_at"`
-	UpdatedAt    int64      `db:"updated_at" json:"updated_at"`
+	// Nameservers are the client's own, separated by commas. Empty means that the
+	// DNS is managed here.
+	Nameservers    string `db:"nameservers" json:"-"`
+	OwnNameservers string `db:"own_nameservers" json:"-"`
+	Attempts       int    `db:"attempts" json:"-"`
+	NextTryAt      int64  `db:"next_try_at" json:"-"`
+	LastError      string `db:"last_error" json:"-"`
+	CreatedAt      int64  `db:"created_at" json:"created_at"`
+	UpdatedAt      int64  `db:"updated_at" json:"updated_at"`
 }
 
 // DomainRetry spaces attempts at the registrar: one minute at first, at most
