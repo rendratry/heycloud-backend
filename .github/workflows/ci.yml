@@ -3,16 +3,14 @@ name: CI
 on:
   push:
     branches: [main]
-  pull_request:
 
 permissions:
   contents: read
 
-# A new push to a pull request replaces its older run. Runs on main wait for each
-# other, so that an older version is never deployed after a newer one.
+# Runs wait for each other, so that an older version never finishes after a newer
+# one. Of several waiting runs only the newest starts.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: main
 
 jobs:
   verify:
@@ -80,7 +78,6 @@ jobs:
   # in the README.
   build:
     needs: [verify, full-flow]
-    if: github.event_name == 'push'
     environment: main
     runs-on: ubuntu-latest
     timeout-minutes: 20
