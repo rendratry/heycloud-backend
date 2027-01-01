@@ -102,6 +102,10 @@ func (p *Passwords) Reset(ctx context.Context, in ResetPasswordInput) error {
 		if !replaced {
 			return expired
 		}
+		// The link came to this address.
+		if err := tx.MarkEmailVerified(ctx, u.ID, u.Email); err != nil {
+			return err
+		}
 		return p.Mail.passwordChanged(ctx, tx, u, time.Now())
 	})
 }

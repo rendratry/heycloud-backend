@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,7 +13,13 @@ import (
 func (e *env) newcomer(name string) *session {
 	s := e.anonymous()
 	s.want(201, "POST", "/auth/register", object{"name": name, "email": name + "@example.com", "phone": fmt.Sprintf("0812%08d", phones.Add(1)), "password": "rahasia-123"})
+	e.verify(name + "@example.com")
 	return s
+}
+
+func (e *env) verify(email string) {
+	e.t.Helper()
+	e.backdate(`UPDATE users SET email_verified_at = 1 WHERE email = ?`, email)
 }
 
 var phones atomic.Int32
@@ -128,6 +135,7 @@ func TestFirstMonthFreeOncePerPerson(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 4 { // e.client always has the same phone number.
 		s := e.client(fmt.Sprintf("akun%d@example.com", i))
+		e.verify(fmt.Sprintf("akun%d@example.com", i))
 		wg.Go(func() {
 			if order(s, fmt.Sprintf("toko-%d", i)) == nil {
 				won.Add(1)
@@ -171,5 +179,73 @@ func TestFirstMonthFreeOncePerPerson(t *testing.T) {
 	admin.want(200, "PUT", path, voucher("GRATIS1BULAN", object{"new_user_days": 7, "is_active": false}))
 	if budi.claimUntil() != 0 {
 		t.Error("a stopped voucher is offered")
+	}
+}
+
+func TestFirstMonthFreeNeedsConfirmedEmail(t *testing.T) {
+	e, box := newMailEnv(t)
+	budi := e.client("budi@example.com")
+	confirmed := func(s *session) bool {
+		t.Helper()
+		return s.want(200, "GET", "/vouchers/welcome", nil)["email_verified"].(bool)
+	}
+	order := free(object{"package_id": 1, "site": site("toko-budi", 1)})
+	if confirmed(budi) {
+		t.Fatal("a new address counts as confirmed")
+	}
+	if got := budi.want(409, "POST", "/orders", order); got["code"] != "voucher_needs_email" {
+		t.Fatalf("got %v", got)
+	}
+	if got := budi.want(409, "POST", "/vouchers/check", object{"code": "GRATIS1BULAN", "package_id": 1, "billing_cycle": "monthly"}); got["code"] != "voucher_needs_email" {
+		t.Fatalf("got %v", got)
+	}
+
+	e.anonymous().want(401, "POST", "/account/email/verification", nil)
+	budi.want(204, "POST", "/account/email/verification", nil)
+	link := e.one(box, "Konfirmasi alamat email")
+	_, token, found := strings.Cut(link.Button.URL, "/verify-email#token=")
+	if !found || link.to != "budi@example.com" {
+		t.Fatalf("unexpected email to %s: %v", link.to, link.Button)
+	}
+	e.anonymous().want(401, "POST", "/auth/email/verify", object{"token": token + "x"})
+	// A link for one purpose does not work for the other.
+	e.anonymous().want(401, "POST", "/auth/email/confirm", object{"token": token})
+	e.anonymous().want(204, "POST", "/auth/email/verify", object{"token": token})
+	e.anonymous().want(204, "POST", "/auth/email/verify", object{"token": token})
+	if !confirmed(budi) {
+		t.Fatal("the address is not confirmed")
+	}
+	if got := budi.want(409, "POST", "/account/email/verification", nil); got["code"] != "email_already_verified" {
+		t.Fatalf("got %v", got)
+	}
+	if got := budi.want(201, "POST", "/orders", order); got["invoice"].(object)["status"] != "paid" {
+		t.Fatalf("got %v", got)
+	}
+
+	// The link is for one address.
+	sari := e.client("sari@example.com")
+	e.backdate(`UPDATE users SET phone = '62899' WHERE email = 'sari@example.com'`)
+	sari.want(204, "POST", "/account/email/verification", nil)
+	_, token, _ = strings.Cut(e.mails(box, "Konfirmasi alamat email")[1].Button.URL, "#token=")
+	e.backdate(`UPDATE users SET email = 'lain@example.com' WHERE email = 'sari@example.com'`)
+	e.anonymous().want(401, "POST", "/auth/email/verify", object{"token": token})
+	if confirmed(sari) {
+		t.Fatal("an old link confirmed another address")
+	}
+
+	// A password reset proves the address too.
+	e.anonymous().want(204, "POST", "/auth/password/forgot", object{"email": "lain@example.com"})
+	_, token, _ = strings.Cut(e.one(box, "sandi").Button.URL, "#token=")
+	e.anonymous().want(204, "POST", "/auth/password/reset", object{"token": token, "password": "rahasia-456"})
+	if s := e.signIn("lain@example.com", "rahasia-456"); !confirmed(s) {
+		t.Error("the reset did not confirm the address")
+	}
+
+	// So does Google, which only gives confirmed addresses.
+	g, rara := withGoogle(e), e.anonymous()
+	rara.google(g, "g-1", "rara@gmail.com")
+	rara.want(201, "POST", "/auth/google/register", object{"name": "Rara", "phone": "081211112222"})
+	if !confirmed(rara) {
+		t.Error("Google did not confirm the address")
 	}
 }

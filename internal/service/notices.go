@@ -301,6 +301,19 @@ func (m *Mail) emailChange(ctx context.Context, tx *repository.Store, u domain.U
 	}})
 }
 
+// emailVerify goes to the address that the account already has.
+func (m *Mail) emailVerify(ctx context.Context, tx *repository.Store, u domain.User, token, key string) error {
+	l := format.Language(u.Language)
+	return m.Queue(ctx, tx, Email{To: u.Email, Key: key, ValidFor: emailVerifyTTL, Message: mail.Message{Language: l,
+		Subject: l.Pick("Konfirmasi alamat email Anda", "Confirm your email address"), Greeting: u.Name,
+		Lines: []string{l.Pick("Tekan tombol di bawah untuk mengonfirmasi bahwa alamat ini milik Anda. Setelah itu voucher pengguna baru bisa Anda pakai.",
+			"Press the button below to confirm that this address is yours. After that you can use the voucher for new users.")},
+		Button: &mail.Button{Label: l.Pick("Konfirmasi email", "Confirm email"), URL: m.Link("/verify-email#token=" + token)},
+		Notes: []string{l.Pick("Tautan ini berlaku 24 jam.", "This link is valid for 24 hours."),
+			l.Pick("Tidak merasa mendaftar di Hey Cloud? Abaikan email ini.", "Did you not sign up for Hey Cloud? Ignore this email.")},
+	}})
+}
+
 // emailChanged goes to the old address, whose owner may not have asked for it.
 func (m *Mail) emailChanged(ctx context.Context, tx *repository.Store, u domain.User, to string, at time.Time) error {
 	l := format.Language(u.Language)

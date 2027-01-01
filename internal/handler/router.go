@@ -107,6 +107,7 @@ func (a *API) Routes() (http.Handler, error) {
 			post(r, "/auth/password/forgot", a.forgotPassword)
 			post(r, "/auth/password/reset", a.resetPassword)
 			post(r, "/auth/email/confirm", a.confirmEmail)
+			post(r, "/auth/email/verify", a.verifyEmail)
 		})
 		r.Group(func(r chi.Router) {
 			// TwoStep limits the wrong codes of an account by itself.
@@ -158,6 +159,7 @@ func (a *API) Routes() (http.Handler, error) {
 					r.Method(http.MethodPut, "/avatar", endpoint(a.saveAvatar))
 					r.Method(http.MethodPut, "/password", endpoint(a.changePassword))
 					post(r, "/email", a.requestEmail)
+					post(r, "/email/verification", a.requestVerification)
 					post(r, "/sessions/end-others", a.endOtherSessions)
 					post(r, "/google", a.connectGoogle)
 					post(r, "/google/disconnect", accountChange(a, func(r *http.Request, u domain.User, in service.PasswordInput) error {

@@ -13,8 +13,8 @@ func (s *Store) CreateUser(ctx context.Context, u *domain.User) (err error) {
 	if u.Language == "" {
 		u.Language = "id"
 	}
-	u.ID, err = s.insert(ctx, `INSERT INTO users (name, email, phone, password_hash, role, language, permissions, is_active, created_at, updated_at)
-		VALUES (:name, :email, :phone, :password_hash, :role, :language, :permissions, :is_active, :created_at, :updated_at)`, u)
+	u.ID, err = s.insert(ctx, `INSERT INTO users (name, email, email_verified_at, phone, password_hash, role, language, permissions, is_active, created_at, updated_at)
+		VALUES (:name, :email, :email_verified_at, :phone, :password_hash, :role, :language, :permissions, :is_active, :created_at, :updated_at)`, u)
 	return err
 }
 
@@ -42,6 +42,13 @@ func (s *Store) LinkGoogle(ctx context.Context, userID int64, subject string) er
 	}
 	_, err := s.exec(ctx, `INSERT INTO user_identities (provider, subject, user_id, created_at) VALUES ('google', ?, ?, ?)`,
 		subject, userID, Now())
+	return err
+}
+
+// MarkEmailVerified does nothing when the user has another address by now.
+func (s *Store) MarkEmailVerified(ctx context.Context, userID int64, email string) error {
+	now := Now()
+	_, err := s.exec(ctx, `UPDATE users SET email_verified_at = ?, updated_at = ? WHERE id = ? AND email = ? AND email_verified_at IS NULL`, now, now, userID, email)
 	return err
 }
 
