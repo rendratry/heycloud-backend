@@ -39,7 +39,7 @@ services:
     volumes:
       - uploads:/data/uploads
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${PORT:-3029}:${PORT:-3029}"
     depends_on:
       mysql:
         condition: service_healthy
