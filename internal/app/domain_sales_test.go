@@ -413,3 +413,73 @@ func TestDomainRecords(t *testing.T) {
 		t.Errorf("unexpected zone after the move %v", zone)
 	}
 }
+
+func TestDomainNameservers(t *testing.T) {
+	e := newEnv(t)
+	admin, budi := e.admin(), e.client("budi@example.com")
+	ids, inv := budi.place(object{"package_id": 1, "new_domain": purchase("tokobudi.com"), "site": object{"site_name": "Toko Budi", "subdomain": "toko-8", "template_id": 1}})
+	budi.pay(inv)
+	admin.awaitStatus(ids[0], "active")
+	budi.awaitDomain("tokobudi.com", inStatus("active"))
+	e.sync()
+	id := num(budi.awaitDomain("tokobudi.com", func(d object) bool { return d["service_id"] != nil })["id"])
+	e.sync()
+	path, records := fmt.Sprintf("/domains/%d/nameservers", id), fmt.Sprintf("/domains/%d/records", id)
+	text := object{"host": "@", "type": "TXT", "value": "one", "priority": 0}
+	budi.want(200, "POST", records, text)
+
+	current := func() string {
+		r, err := e.registrar().Find(t.Context(), "tokobudi.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(r.Nameservers, " ")
+	}
+	home := current()
+	cloudflare := object{"nameservers": []string{"ada.ns.cloudflare.com", "bob.ns.cloudflare.com"}}
+	e.client("sari@example.com").want(404, "PUT", path, cloudflare)
+	if got := budi.want(422, "PUT", path, object{"nameservers": []string{"ns1.x.net"}}); got["code"] != "nameserver_count" {
+		t.Errorf("got %v", got)
+	}
+	// A refusal changes nothing, and neither does a missing answer.
+	for problem, status := range map[error]int{registrar.ErrRefused: 422, errors.New("no answer"): 502} {
+		e.registrar().Fail = func(string, string) error { return problem }
+		budi.want(status, "PUT", path, cloudflare)
+	}
+	e.registrar().Fail = nil
+	if current() != home {
+		t.Fatalf("nameservers became %s", current())
+	}
+
+	for range 2 {
+		zone := budi.want(200, "PUT", path, cloudflare)
+		website := zone["website"].([]any)
+		if len(zone["nameservers"].([]any)) != 2 || len(zone["records"].([]any)) != 0 || len(website) != 2 ||
+			website[0].(object)["host"] != "@" || website[0].(object)["cname"] != "toko-8.heysite.cloud" || website[1].(object)["host"] != "www" || website[1].(object)["cname"] != "toko-8.heysite.cloud" {
+			t.Fatalf("unexpected zone %v", zone)
+		}
+	}
+	if current() != "ada.ns.cloudflare.com bob.ns.cloudflare.com" {
+		t.Fatalf("nameservers are %s", current())
+	}
+	if got := budi.want(409, "POST", records, text); got["code"] != "dns_elsewhere" {
+		t.Errorf("got %v", got)
+	}
+	// The service keeps the domain, and shows its records like for any other.
+	site := budi.want(200, "GET", fmt.Sprintf("/deployments/%d", ids[0]), nil)
+	if site["domain"].(object)["bought"] != false || len(site["dns_records"].([]any)) != 2 || site["custom_domain"] != "tokobudi.com" {
+		t.Errorf("unexpected service %v %v", site["domain"], site["dns_records"])
+	}
+	// Nothing is written at the registrar, until the DNS is back.
+	e.backdate(`UPDATE vps_nodes SET ip_address = '203.0.113.98' WHERE id = (SELECT vps_node_id FROM deployments WHERE id = ?)`, ids[0])
+	e.sync()
+	if e.registrar().Record("tokobudi.com", "@") == "203.0.113.98" {
+		t.Error("wrote records while the DNS is elsewhere")
+	}
+	budi.want(200, "PUT", path, object{"nameservers": []string{}})
+	e.sync()
+	zone := budi.want(200, "GET", records, nil)
+	if current() != home || len(zone["nameservers"].([]any)) != 0 || len(zone["records"].([]any)) != 3 || e.registrar().Record("tokobudi.com", "@") != "203.0.113.98" {
+		t.Errorf("unexpected way back: %s, %v", current(), zone)
+	}
+}

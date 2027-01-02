@@ -23,7 +23,8 @@ type DeploymentRow struct {
 	UserEmail    string  `db:"user_email"`
 	NodeName     *string `db:"node_name"`
 	NodeIP       *string `db:"node_ip"`
-	// DomainBought means that CustomDomain was bought here, or is below one that was.
+	// DomainBought means that CustomDomain was bought here, or is below one that
+	// was, and that its DNS is managed here too.
 	DomainBought bool `db:"domain_bought"`
 	// ComingDomain is a domain that was ordered and does not lead here yet.
 	ComingDomain *string `db:"coming_domain"`
@@ -35,7 +36,7 @@ const comingDomain = `FROM domains o WHERE o.deployment_id = d.id AND (o.status 
 const deploymentRows = `SELECT d.*, p.name AS package_name, p.name_en AS package_name_en, p.features, t.name AS template_name, u.name AS user_name, u.email AS user_email,
 	n.name AS node_name, n.ip_address AS node_ip,
 	(SELECT CAST(COALESCE(SUM(f.size_bytes), 0) AS SIGNED) FROM site_photos f WHERE f.deployment_id = d.id) AS photo_bytes,
-	EXISTS (SELECT 1 FROM domains o WHERE o.user_id = d.user_id AND o.status = 'active' AND (d.custom_domain = o.live_name OR d.custom_domain LIKE CONCAT('%.', o.live_name))) AS domain_bought,
+	EXISTS (SELECT 1 FROM domains o WHERE o.user_id = d.user_id AND o.status = 'active' AND o.nameservers = '' AND (d.custom_domain = o.live_name OR d.custom_domain LIKE CONCAT('%.', o.live_name))) AS domain_bought,
 	(SELECT o.name ` + comingDomain + `) AS coming_domain, (SELECT o.status ` + comingDomain + `) AS coming_status
 	FROM deployments d
 	JOIN packages p ON p.id = d.package_id

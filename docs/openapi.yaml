@@ -3673,6 +3673,59 @@ paths:
           $ref: '#/components/responses/Error'
         '502':
           $ref: '#/components/responses/Error'
+  /api/v1/domains/{id}/nameservers:
+    put:
+      tags:
+      - Client
+      summary: Change the nameservers of a bought domain
+      operationId: putApiV1DomainsByidNameservers
+      description: >-
+        2 to 4 names. An empty list goes back to the registrar's own, where records are managed here. Returns the zone.
+        Errors: invalid_nameserver, nameserver_below_domain, nameserver_count, nameservers_refused, domain_not_active.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nameservers:
+                  type: array
+                  items:
+                    type: string
+              required:
+              - nameservers
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DomainZone'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+        '422':
+          $ref: '#/components/responses/Error'
+        '429':
+          $ref: '#/components/responses/Error'
+        '502':
+          $ref: '#/components/responses/Error'
   /api/v1/invoices:
     get:
       tags:
@@ -8553,8 +8606,28 @@ components:
                 type: boolean
                 description: Leads to the client's service. Set automatically, so it cannot be changed.
             required: [id, host, type, value, priority, ttl, managed]
+        nameservers:
+          type: array
+          description: The client's own nameservers. Empty while the DNS is managed here. Otherwise records is empty.
+          items:
+            type: string
+        website:
+          type: array
+          description: What connects the client's services at other nameservers. Either cname or ip is enough.
+          items:
+            type: object
+            properties:
+              host:
+                type: string
+              cname:
+                type: string
+              ip:
+                type: string
+            required: [host, cname, ip]
       required:
       - domain
+      - nameservers
+      - website
       - simulated
       - records
     AdminDomain:
