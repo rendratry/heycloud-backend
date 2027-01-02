@@ -206,6 +206,10 @@ func (s *Deployments) limitFiles(ctx context.Context, target orchestrator.Target
 	if err != nil || d.Status != domain.StatusActive || d.FilesNodeID == nil || *d.FilesNodeID != target.NodeID {
 		return err
 	}
+	// Another check that started at the same time may have set it already.
+	if d.FilesLimitMB == limitMB && usedMB <= limitMB {
+		return nil
+	}
 	if err := s.Executor.LimitFiles(ctx, target, r.ID, limitMB); err != nil {
 		return err
 	}
