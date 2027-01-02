@@ -21,7 +21,7 @@ func TestLoad(t *testing.T) {
 	}
 	t.Setenv("APP_ENV", "production")
 	_, err := Load()
-	if err == nil || !strings.Contains(err.Error(), "IPAYMU_VA") || !strings.Contains(err.Error(), "ORCHESTRATOR_MODE=mock") {
+	if err == nil || !strings.Contains(err.Error(), "ORCHESTRATOR_MODE=mock") {
 		t.Fatalf("production must refuse mocks, got %v", err)
 	}
 }
@@ -87,6 +87,35 @@ func TestLoadGoogle(t *testing.T) {
 	t.Setenv("APP_ENV", "staging")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "https://") {
 		t.Errorf("plain http must be refused outside development, got %v", err)
+	}
+}
+
+func TestLoadPayments(t *testing.T) {
+	setValid(t)
+	for _, c := range []struct {
+		env, va, key string
+		ipaymu, mock bool
+	}{
+		{"development", "", "", false, true},
+		{"development", "1", "key", true, false},
+		{"staging", "", "", false, false},
+		{"staging", "1", "", false, false},
+		{"staging", "", "key", false, false},
+		{"staging", "1", "key", true, false},
+	} {
+		t.Setenv("APP_ENV", c.env)
+		t.Setenv("IPAYMU_VA", c.va)
+		t.Setenv("IPAYMU_API_KEY", c.key)
+		t.Setenv("IPAYMU_CALLBACK_URL", "https://api.heycloud.id/api/v1/webhooks/ipaymu")
+		if c.env == "staging" {
+			t.Setenv("WEB_URL", "https://heycloud.id")
+			t.Setenv("API_URL", "https://api.heycloud.id")
+			t.Setenv("CORS_ALLOWED_ORIGINS", "https://heycloud.id")
+		}
+		got, err := Load()
+		if err != nil || got.HasIPaymu() != c.ipaymu || got.UseMockPayments() != c.mock {
+			t.Errorf("%+v: %v", c, err)
+		}
 	}
 }
 

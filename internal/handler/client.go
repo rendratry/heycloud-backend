@@ -764,6 +764,11 @@ func (a *API) simulatePayment(w http.ResponseWriter, r *http.Request) error {
 	return a.getInvoice(w, r)
 }
 
+// paymentOptions tells the website whether clients can pay online.
+func (a *API) paymentOptions(w http.ResponseWriter, _ *http.Request) error {
+	return ok(w, http.StatusOK, map[string]bool{"online": a.Billing.PaysOnline()})
+}
+
 // ipaymuWebhook accepts both content types iPaymu can be configured to send.
 func (a *API) ipaymuWebhook(w http.ResponseWriter, r *http.Request) error {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))

@@ -53,6 +53,20 @@ type PaymentGateway interface {
 	Transaction(ctx context.Context, id string) (Transaction, error)
 }
 
+// Manual takes the place of a gateway while there is none. Staff confirms the
+// payments, so nothing that arrives from outside can.
+type Manual struct{}
+
+func (Manual) Name() string { return "manual" }
+
+func (Manual) CreateCheckout(context.Context, CheckoutRequest) (Session, error) {
+	return Session{}, errors.New("payment: no gateway is configured")
+}
+
+func (Manual) Transaction(context.Context, string) (Transaction, error) {
+	return Transaction{}, ErrUnknownTransaction
+}
+
 // MockGateway stands in for iPaymu during development. It only recognizes
 // transactions it issued through Pay, so a forged webhook still fails.
 type MockGateway struct {

@@ -88,6 +88,7 @@ func (a *API) Routes() (http.Handler, error) {
 	r.Route("/api/v1", func(r chi.Router) {
 		get(r, "/packages", a.listPackages)
 		get(r, "/backup-policy", a.backupPolicy)
+		get(r, "/payment-options", a.paymentOptions)
 		get(r, "/avatars/{key}", a.getAvatar)
 		get(r, "/photos/{name}", a.getPhoto)
 		get(r, "/addons", a.listAddons)

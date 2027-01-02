@@ -532,6 +532,12 @@ func (b *Billing) AddDatabase(ctx context.Context, d domain.Deployment, in Datab
 	return *inv, nil
 }
 
+// PaysOnline is false while staff confirms every payment by hand.
+func (b *Billing) PaysOnline() bool {
+	_, manual := b.Gateway.(payment.Manual)
+	return !manual
+}
+
 // Pay returns the invoice with a payment URL, reusing an open session.
 func (b *Billing) Pay(ctx context.Context, user domain.User, inv domain.Invoice) (domain.Invoice, error) {
 	expires := time.UnixMilli(inv.DueAt)
@@ -542,6 +548,13 @@ func (b *Billing) Pay(ctx context.Context, user domain.User, inv domain.Invoice)
 	remaining := time.Until(expires)
 	if inv.Status != domain.InvoiceUnpaid || remaining <= 0 {
 		return inv, domain.E(domain.KindConflict, "invoice_not_payable", "this invoice can no longer be paid")
+	}
+	if !b.PaysOnline() {
+		// Our own page tells how to pay. It is not saved, so the next try goes to
+		// the gateway once there is one.
+		page := b.WebURL + "/dashboard/billing?manual_payment=1&invoice=" + inv.InvoiceNumber
+		inv.PaymentURL, inv.PaymentExpiresAt = &page, nil
+		return inv, nil
 	}
 	if inv.PaymentURL != nil && (inv.PaymentExpiresAt == nil || *inv.PaymentExpiresAt > repository.Now()) {
 		return inv, nil

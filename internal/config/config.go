@@ -104,9 +104,13 @@ func (c *Config) AcceptsUploads() bool { return c.ClamAVAddr != "" || c.Env == "
 
 func (c *Config) IsProduction() bool { return c.Env == "production" }
 
-// UseMockPayments is true when no iPaymu credentials are set. Load rejects
-// that combination outside development.
-func (c *Config) UseMockPayments() bool { return c.IPaymuVA == "" && c.IPaymuAPIKey == "" }
+// HasIPaymu is false while one of the iPaymu credentials is missing.
+func (c *Config) HasIPaymu() bool { return c.IPaymuVA != "" && c.IPaymuAPIKey != "" }
+
+// UseMockPayments is only true in development, because mock payments let any
+// client confirm their own invoice. Elsewhere, staff confirms every payment by
+// hand while iPaymu is missing.
+func (c *Config) UseMockPayments() bool { return !c.HasIPaymu() && c.Env == "development" }
 
 // Load reads the process environment and reports every problem at once.
 func Load() (*Config, error) {
@@ -281,10 +285,7 @@ func Load() (*Config, error) {
 	if c.IPaymuEnv != "sandbox" && c.IPaymuEnv != "production" {
 		fail("IPAYMU_ENV must be sandbox or production")
 	}
-	if (c.IPaymuVA == "") != (c.IPaymuAPIKey == "") {
-		fail("IPAYMU_VA and IPAYMU_API_KEY must be set together")
-	}
-	if !c.UseMockPayments() && c.IPaymuCallbackURL == "" {
+	if c.HasIPaymu() && c.IPaymuCallbackURL == "" {
 		fail("IPAYMU_CALLBACK_URL is required with iPaymu credentials")
 	}
 	if (c.GoogleClientID == "") != (c.GoogleClientSecret == "") {
@@ -312,10 +313,6 @@ func Load() (*Config, error) {
 	}
 	if _, err := mail.ParseAddress(c.MailReplyTo); err != nil && c.MailReplyTo != "" {
 		fail("MAIL_REPLY_TO must be an address")
-	}
-	// Mock payments let any client confirm their own invoice.
-	if c.Env != "development" && c.UseMockPayments() {
-		fail("IPAYMU_VA and IPAYMU_API_KEY are required outside development")
 	}
 	if c.IsProduction() {
 		if c.OrchestratorMode == ModeMock {
