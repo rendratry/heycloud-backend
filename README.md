@@ -18,7 +18,7 @@ Fill in the empty values in `.env`:
 
 | Variable | Value |
 | --- | --- |
-| `MYSQL_PASSWORD` | Any password without shell or URL symbols. Repeat it inside `DB_DSN`. |
+| `DB_PASSWORD` | Any password without a `$` or quotes. |
 | `JWT_SECRET` | `openssl rand -base64 48` |
 | `ENCRYPTION_MASTER_KEY` | `openssl rand -base64 32` |
 | `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD` | Your first admin login, 12 characters or more |
@@ -566,7 +566,7 @@ Without a key, domains are simulated in development and not sold elsewhere.
 
 1. Have a MySQL 8 database and an empty server for the API. Do not run client sites on the same server: their Caddy needs ports 80 and 443.
 2. Add `heysite.cloud` to Cloudflare and wait until the zone is active. Create its API token (see *Automatic DNS*).
-3. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `API_URL=https://api.heycloud.id`, `CORS_ALLOWED_ORIGINS=https://heycloud.id,https://www.heycloud.id`, `SITES_DOMAIN=heysite.cloud` with the Cloudflare token and zone ID, `DB_DSN`, the two secrets, the first superadmin, `IPAYMU_ENV=production` with the iPaymu credentials, the mail service, the backup storage, `UPLOAD_DIR=/data/uploads` and `CLAMAV_ADDR=clamav:3310`. `deploy/docker-compose.yml` is for local use.
+3. Copy `.env.example` to `.env` on the server and set at least `APP_ENV=production`, `ORCHESTRATOR_MODE=live`, `TRUST_PROXY_HEADERS=true`, `WEB_URL=https://heycloud.id`, `API_URL=https://api.heycloud.id`, `CORS_ALLOWED_ORIGINS=https://heycloud.id,https://www.heycloud.id`, `SITES_DOMAIN=heysite.cloud` with the Cloudflare token and zone ID, the database (`DB_*`), the two secrets, the first superadmin, `IPAYMU_ENV=production` with the iPaymu credentials, the mail service, the backup storage, `UPLOAD_DIR=/data/uploads` and `CLAMAV_ADDR=clamav:3310`. `deploy/docker-compose.yml` is for local use.
 4. Build and start the API. It migrates and seeds the database by itself:
 
    ```sh
@@ -578,7 +578,7 @@ Without a key, domains are simulated in development and not sold elsewhere.
    curl http://127.0.0.1:3039/healthz
    ```
 
-   The `heycloud-uploads` volume holds the projects that clients sent as a ZIP. Without it they are lost when the container is replaced. A `DB_DSN` on `127.0.0.1` would mean the container itself, so use an address that it can reach. ClamAV needs a few minutes for its first start.
+   The `heycloud-uploads` volume holds the projects that clients sent as a ZIP. Without it they are lost when the container is replaced. A `DB_HOST` of `127.0.0.1` would mean the container itself, so use an address that it can reach. ClamAV needs a few minutes for its first start.
 
    Docker reads `--env-file` literally, so write values without quotes there, also those with spaces.
 5. Put a reverse proxy with HTTPS in front as `api.heycloud.id`. With Caddy: `api.heycloud.id { reverse_proxy 127.0.0.1:3039 }`.
@@ -594,16 +594,16 @@ To update, back up the database and the uploads volume, build again and replace 
 Add them under *Settings > Environments > main > Environment secrets*, and limit that environment to the branch `main`. Nothing else is read from a `.env` on the server. `.env.example` explains each setting; write values without quotes.
 
 - **Docker Hub and VPS:** `DOCKER_USERNAME`, `DOCKER_TOKEN` (with write access), `SERVER`, `SERVER_USERNAME`, `SERVER_PASSWORD`, `SERVER_PORT` (22 when empty). The user must be allowed to run Docker.
-- **Required:** `DB_DSN`, `JWT_SECRET`, `ENCRYPTION_MASTER_KEY`, `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD` (12 to 72 characters).
+- **Required:** `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `JWT_SECRET`, `ENCRYPTION_MASTER_KEY`, `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD` (12 to 72 characters).
 - **Needed for online payments:** `IPAYMU_VA`, `IPAYMU_API_KEY`. Without them you confirm payments by hand.
 - **Needed for emails, client addresses and ZIP uploads:** `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`, `CLAMAV_ADDR`.
-- **Optional:** `PORT` (3039 when empty; the proxy on the server must point to the same one), `SMTP_PORT`, `MAIL_REPLY_TO`, `GOOGLE_*`, `RNA_*`, `BACKUP_S3_*`, `ACME_EMAIL`, `ALERT_EMAILS`, `INVOICE_SELLER_*`. To try the iPaymu sandbox first, set `APP_ENV` to `staging` and `IPAYMU_ENV` to `sandbox`.
+- **Optional:** `DB_PORT` (3306 when empty), `PORT` (3039 when empty; the proxy on the server must point to the same one), `SMTP_PORT`, `MAIL_REPLY_TO`, `GOOGLE_*`, `RNA_*`, `BACKUP_S3_*`, `ACME_EMAIL`, `ALERT_EMAILS`, `INVOICE_SELLER_*`. To try the iPaymu sandbox first, set `APP_ENV` to `staging` and `IPAYMU_ENV` to `sandbox`.
 
 The addresses, such as `https://api.heycloud.id`, are in the workflow itself. A new setting of the API must be added there too, or it never reaches the server.
 
-On the server you still do once: install Docker and curl, set up MySQL and the HTTPS proxy of step 5, and start ClamAV as in step 4 (create the network first) if you set `CLAMAV_ADDR` to `clamav:3310`. For a MySQL on the same server, use `host.docker.internal` as its address in `DB_DSN` and let it accept connections from Docker's networks, not from the internet.
+On the server you still do once: install Docker and curl, set up MySQL and the HTTPS proxy of step 5, and start ClamAV as in step 4 (create the network first) if you set `CLAMAV_ADDR` to `clamav:3310`. For a MySQL on the same server, set `DB_HOST` to `host.docker.internal` (the workflow also turns `localhost` and `127.0.0.1` into that) and let it accept connections from Docker's networks, not from the internet.
 
-Each deployment stops the API for a few seconds, because only one may use the database. If the new version does not answer within two minutes, the previous one is started again and the run fails; `docker logs heycloud-api-failed` on the server tells why. The previous version cannot start when the new one already changed the database, so fix such a problem with a new push. Back up the database before a release with a new migration.
+Each deployment stops the API for a few seconds, because only one may use the database. If the new version does not answer within two minutes, the previous one is started again and the run fails; the run names the usual causes, and `docker logs heycloud-api-failed` on the server tells the rest. The previous version cannot start when the new one already changed the database, so fix such a problem with a new push. Back up the database before a release with a new migration.
 
 Keep in mind:
 

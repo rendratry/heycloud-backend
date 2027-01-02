@@ -3,10 +3,12 @@ package config
 import (
 	"strings"
 	"testing"
+
+	"github.com/go-sql-driver/mysql"
 )
 
 func setValid(t *testing.T) {
-	for k, v := range map[string]string{"DB_DSN": "x", "JWT_SECRET": strings.Repeat("a", 32), "ENCRYPTION_MASTER_KEY": strings.Repeat("ab", 32),
+	for k, v := range map[string]string{"DB_DSN": "x", "DB_HOST": "", "DB_PORT": "", "DB_NAME": "", "DB_USER": "", "DB_PASSWORD": "", "JWT_SECRET": strings.Repeat("a", 32), "ENCRYPTION_MASTER_KEY": strings.Repeat("ab", 32),
 		"PORT": "", "API_URL": "", "APP_ENV": "development", "ORCHESTRATOR_MODE": "mock", "IPAYMU_VA": "", "IPAYMU_API_KEY": "", "CLOUDFLARE_API_TOKEN": "", "CLOUDFLARE_ZONE_ID": "", "RNA_RESELLER_ID": "", "RNA_API_KEY": "", "SUPERADMIN_EMAIL": "", "SUPERADMIN_PASSWORD": "",
 		"GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "GOOGLE_REDIRECT_URL": "", "BACKUP_S3_ENDPOINT": "", "BACKUP_S3_REGION": "",
 		"BACKUP_S3_BUCKET": "", "BACKUP_S3_ACCESS_KEY_ID": "", "BACKUP_S3_SECRET_ACCESS_KEY": "", "BACKUP_RETENTION_DAYS": ""} {
@@ -218,5 +220,41 @@ func TestLoadBackup(t *testing.T) {
 	t.Setenv("ORCHESTRATOR_MODE", "mock")
 	if _, err := Load(); err == nil {
 		t.Error("simulated databases must not reach real storage")
+	}
+}
+
+func TestLoadDatabase(t *testing.T) {
+	setValid(t)
+	if c, err := Load(); err != nil || c.DBDSN != "x" {
+		t.Fatalf("DB_DSN alone must still work, got %v", err)
+	}
+	t.Setenv("DB_HOST", "db.example.com")
+	_, err := Load()
+	for _, want := range []string{"DB_NAME", "DB_USER", "DB_PASSWORD"} {
+		if err == nil || !strings.Contains(err.Error(), want+" is required") {
+			t.Errorf("expected a problem with %s, got %v", want, err)
+		}
+	}
+	password := `p@ss:w/rd?#%41&(x)=" '`
+	for k, v := range map[string]string{"DB_NAME": "hey_cloud", "DB_USER": "hey_cloud", "DB_PASSWORD": password} {
+		t.Setenv(k, v)
+	}
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := mysql.ParseDSN(c.DBDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Addr != "db.example.com:3306" || got.DBName != "hey_cloud" || got.User != "hey_cloud" || got.Passwd != password {
+		t.Errorf("the separate settings must win over DB_DSN and arrive unchanged, got %+v", got)
+	}
+	if !strings.Contains(c.DBDSN, "charset=utf8mb4") {
+		t.Error("the connection must use utf8mb4")
+	}
+	t.Setenv("DB_PORT", "abc")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DB_PORT") {
+		t.Errorf("a wrong port must be refused, got %v", err)
 	}
 }

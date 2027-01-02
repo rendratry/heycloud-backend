@@ -25,7 +25,7 @@ type Store struct {
 func Open(ctx context.Context, dsn string) (*Store, error) {
 	db, err := sqlx.Open("mysql", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("parse DB_DSN: %w", err)
+		return nil, fmt.Errorf("parse the database address: %w", err)
 	}
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(10)
