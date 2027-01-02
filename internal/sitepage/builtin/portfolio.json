@@ -1,0 +1,255 @@
+{
+  "name": "Portofolio Kreatif",
+  "description": "Galeri karya dengan kategori untuk fotografer, desainer, arsitek, atau videografer, lengkap dengan profil, jasa, dan kontak.",
+  "fields": [
+    {
+      "key": "logo_url",
+      "label": "Logo",
+      "hint": "Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "role",
+      "label": "Profesi",
+      "hint": "Misalnya Fotografer.",
+      "type": "text"
+    },
+    {
+      "key": "tagline",
+      "label": "Kalimat pembuka",
+      "hint": "Apa yang Anda kerjakan, dan untuk siapa.",
+      "type": "text"
+    },
+    {
+      "key": "location",
+      "label": "Lokasi",
+      "hint": "Misalnya Bali, Indonesia.",
+      "type": "text"
+    },
+    {
+      "key": "photo_url",
+      "label": "Foto utama",
+      "hint": "Foto mendatar yang lebar tampil paling baik. Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "projects",
+      "label": "Karya",
+      "hint": "Karya tanpa foto tidak tampil. Yang pertama tampil paling besar.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "photo_url",
+          "label": "Foto",
+          "hint": "",
+          "type": "image"
+        },
+        {
+          "key": "title",
+          "label": "Judul",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "category",
+          "label": "Kategori",
+          "hint": "Misalnya Arsitektur atau Produk.",
+          "type": "text"
+        },
+        {
+          "key": "year",
+          "label": "Tahun",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "description",
+          "label": "Keterangan",
+          "hint": "Boleh dikosongkan.",
+          "type": "textarea"
+        }
+      ]
+    },
+    {
+      "key": "about",
+      "label": "Tentang Anda",
+      "hint": "Pengalaman, cara kerja, atau hal yang Anda sukai.",
+      "type": "textarea"
+    },
+    {
+      "key": "about_photo_url",
+      "label": "Foto Anda",
+      "hint": "Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "clients",
+      "label": "Klien",
+      "hint": "Pisahkan dengan koma. Boleh dikosongkan.",
+      "type": "text"
+    },
+    {
+      "key": "services",
+      "label": "Jasa",
+      "hint": "",
+      "type": "list",
+      "columns": [
+        {
+          "key": "title",
+          "label": "Nama jasa",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "description",
+          "label": "Penjelasan",
+          "hint": "",
+          "type": "textarea"
+        },
+        {
+          "key": "price",
+          "label": "Harga",
+          "hint": "Misalnya Mulai Rp 2.500.000. Boleh dikosongkan.",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "testimonials",
+      "label": "Ulasan pelanggan",
+      "hint": "Pakai ulasan asli, dengan izin orangnya.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "quote",
+          "label": "Ulasan",
+          "hint": "",
+          "type": "textarea"
+        },
+        {
+          "key": "name",
+          "label": "Nama",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "role",
+          "label": "Keterangan",
+          "hint": "Misalnya kota atau pekerjaannya.",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "email",
+      "label": "Email",
+      "hint": "",
+      "type": "text"
+    },
+    {
+      "key": "website_url",
+      "label": "Tautan portofolio lain",
+      "hint": "Misalnya Behance, Dribbble, atau LinkedIn.",
+      "type": "url"
+    },
+    {
+      "key": "instagram_url",
+      "label": "Tautan Instagram",
+      "hint": "Misalnya https://instagram.com/namausaha.",
+      "type": "url"
+    },
+    {
+      "key": "tiktok_url",
+      "label": "Tautan TikTok",
+      "hint": "Misalnya https://tiktok.com/@namausaha.",
+      "type": "url"
+    }
+  ],
+  "sample_name": "Raka Mahendra",
+  "sample": {
+    "role": "Fotografer",
+    "tagline": "Memotret tempat, bangunan, dan makanan dengan cahaya yang ada.",
+    "location": "Denpasar, Bali",
+    "photo_url": "https://heycloud.id/templates/photos/karya-utama.webp",
+    "projects": [
+      {
+        "photo_url": "https://heycloud.id/templates/photos/karya-1.webp",
+        "title": "Tanah Lot, pukul enam",
+        "category": "Lanskap",
+        "year": "2026",
+        "description": ""
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/karya-2.webp",
+        "title": "Rumah Pohon Ek",
+        "category": "Arsitektur",
+        "year": "2026",
+        "description": "Untuk studio arsitek di Denpasar"
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/karya-3.webp",
+        "title": "Meja panjang",
+        "category": "Makanan",
+        "year": "2025",
+        "description": "Menu baru sebuah restoran di Seminyak"
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/karya-4.webp",
+        "title": "Pantai Diamond",
+        "category": "Lanskap",
+        "year": "2025",
+        "description": ""
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/karya-5.webp",
+        "title": "Vila di Canggu",
+        "category": "Arsitektur",
+        "year": "2025",
+        "description": "Foto untuk halaman pemesanan"
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/karya-6.webp",
+        "title": "Sarapan jam sepuluh",
+        "category": "Makanan",
+        "year": "2024",
+        "description": "Seri untuk sebuah kafe"
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/karya-7.webp",
+        "title": "Perahu dan danau",
+        "category": "Lanskap",
+        "year": "2024",
+        "description": ""
+      }
+    ],
+    "about": "Saya mulai memotret bangunan karena disuruh menunggu ayah di proyek. Sampai sekarang cara kerjanya sama: datang lebih awal, menunggu cahaya, lalu memotret sedikit.\n\nSehari-hari saya bekerja untuk arsitek, hotel, dan restoran di Bali dan Jawa.",
+    "about_photo_url": "https://heycloud.id/templates/photos/karya-tentang.webp",
+    "services": [
+      {
+        "title": "Arsitektur dan interior",
+        "description": "Setengah hari, 20 foto akhir dengan hak pakai untuk promosi.",
+        "price": "Mulai Rp 3.500.000"
+      },
+      {
+        "title": "Makanan dan menu",
+        "description": "Sampai 15 menu, termasuk penataan sederhana.",
+        "price": "Mulai Rp 2.500.000"
+      },
+      {
+        "title": "Cetak foto",
+        "description": "Ukuran A3 sampai A1, bertanda tangan.",
+        "price": "Mulai Rp 750.000"
+      }
+    ],
+    "testimonials": [
+      {
+        "quote": "Raka datang dua kali hanya untuk menunggu matahari masuk ke ruang tamu. Foto itu sekarang jadi sampul situs kami.",
+        "name": "Laras",
+        "role": "Arsitek"
+      }
+    ],
+    "email": "halo@rakamahendra.example",
+    "instagram_url": "https://instagram.com/",
+    "website_url": "https://behance.net/"
+  }
+}

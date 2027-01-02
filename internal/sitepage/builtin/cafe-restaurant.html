@@ -1,125 +1,237 @@
+{{define "list"}}<ul>{{range .}}<li><div class="item"><span>{{.name}}</span>{{if .price}}<i></i><span class="price">{{.price}}</span>{{end}}</div>{{if .description}}<p>{{.description}}</p>{{end}}</li>
+{{end}}</ul>{{end}}
 <!doctype html>
 <html lang="id">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.site_name}}</title>
+<title>{{.site_name}}{{if .tagline}} | {{.tagline}}{{end}}</title>
 <meta name="description" content="{{if .tagline}}{{.tagline}}{{else}}Menu, jam buka, dan lokasi {{.site_name}}{{end}}">
+<meta property="og:title" content="{{.site_name}}">
+<meta property="og:description" content="{{if .tagline}}{{.tagline}}{{else}}Menu, jam buka, dan lokasi {{.site_name}}{{end}}">
+<meta name="theme-color" content="#5c1826">
+{{if .logo_url}}<link rel="icon" href="{{.logo_url}}">{{end}}
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Young+Serif&display=swap">
 <style>
-:root{--ink:#35161b;--muted:#755a5e;--wine:#7a2433;--blush:#f8e9e7;--line:#e6d3d1}
+:root{--ink:#35161b;--muted:#755a5e;--wine:#6d1d2d;--blush:#f9ecea;--line:#e6d3d1}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
+html{scroll-behavior:smooth;scroll-padding-top:5rem}
 body{margin:0;font:400 1.0625rem/1.6 "Instrument Sans",system-ui,sans-serif;color:var(--ink);background:#fff}
-h1,h2,.brand{font-family:"Young Serif",Georgia,serif;font-weight:400;line-height:1.08;margin:0;overflow-wrap:anywhere;text-wrap:balance}
-h3,p,ul{margin:0}
-.wrap{max-width:74rem;margin:0 auto;padding:0 1.5rem}
-.text{white-space:pre-line;overflow-wrap:anywhere}
-.top{display:flex;align-items:center;justify-content:space-between;gap:1.5rem;padding-top:1.25rem;padding-bottom:1.25rem}
-.brand{font-size:1.35rem}
-nav{display:flex;gap:1.75rem;font-weight:500;flex-shrink:0}
-nav a{color:inherit;text-decoration:none;padding:.35rem 0}
-nav a:hover{text-decoration:underline;text-underline-offset:.3em}
-.hero{display:grid;gap:2.5rem;padding-top:1.5rem;padding-bottom:4rem}
-h1{font-size:clamp(2.75rem,7vw,5rem);letter-spacing:-.02em}
-.tagline{margin-top:1.25rem;font-size:1.25rem;line-height:1.5;color:var(--muted);max-width:28rem;overflow-wrap:anywhere}
-.links{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:2rem}
-.button{display:inline-block;padding:.85rem 1.5rem;border:1px solid var(--wine);border-radius:99px;background:var(--wine);color:#fff;font-weight:600;text-decoration:none}
-.button:hover{background:#5f1925}
-.button.plain{background:none;color:var(--wine)}
-.button.plain:hover{background:var(--blush)}
-.picture{display:block;width:100%;aspect-ratio:1;object-fit:cover;border-radius:1.5rem;background:var(--blush)}
-.menu{border-top:1px solid var(--line);padding-top:4rem;padding-bottom:5rem}
-h2{font-size:clamp(2rem,4vw,2.75rem);letter-spacing:-.01em}
+h1,h2,h3,p,ul,dl,dd,figure,blockquote{margin:0;padding:0;overflow-wrap:anywhere}
+ul{list-style:none}
+img{display:block;width:100%;object-fit:cover;background:var(--blush)}
+a{color:inherit}
+h1,h2,.brand{font-family:"Young Serif",Georgia,serif;font-weight:400;line-height:1.05;text-wrap:balance}
+h1{font-size:clamp(3.25rem,10vw,7.5rem);letter-spacing:-.025em}
+h2{font-size:clamp(2.1rem,4.5vw,3.5rem);letter-spacing:-.015em}
+h3{font-size:1.2rem;font-weight:600;line-height:1.3}
+.wrap{max-width:80rem;margin:0 auto;padding:0 clamp(1.25rem,4vw,3rem)}
+.text{white-space:pre-line}
+.wa{width:1.25em;height:1.25em;fill:currentColor;flex-shrink:0}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:.6rem;min-height:3.25rem;padding:.7rem 1.6rem;border:0;border-radius:99px;background:var(--wine);color:#fff;font:600 1.0625rem/1.3 "Instrument Sans",system-ui,sans-serif;text-decoration:none;cursor:pointer;transition:background .15s}
+.button:hover{background:#4f1420}
+.button.light{background:#fff;color:var(--wine)}
+.button.light:hover{background:var(--blush)}
+.button.ghost{background:none;box-shadow:inset 0 0 0 1px currentColor;color:inherit}
+.button.ghost:hover{background:#ffffff24}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #2f7d55;outline-offset:3px}
+.top{position:sticky;top:0;z-index:10;background:#fff;border-bottom:1px solid var(--line)}
+.top .wrap{display:flex;align-items:center;gap:1.75rem;min-height:4.5rem}
+.brand{display:flex;align-items:center;gap:.75rem;margin-right:auto;font-size:1.4rem;text-decoration:none;min-width:0;overflow-wrap:anywhere}
+.brand img{width:auto;height:2.75rem;max-width:8rem;object-fit:contain;background:none}
+nav{display:flex;gap:1.75rem;font-weight:500}
+nav a{text-decoration:none;padding:.5rem 0}
+nav a:hover{text-decoration:underline;text-underline-offset:.35em}
+.top .button{min-height:2.75rem;padding:.5rem 1.25rem;font-size:1rem;white-space:nowrap}
+.hero{position:relative;display:flex;align-items:flex-end;background:var(--wine);color:#fff;overflow:hidden}
+.hero.photo{min-height:min(50rem,calc(100svh - 4.5rem))}
+.hero>img{position:absolute;inset:0;height:100%}
+.hero.photo::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,#260a10e6,#260a1080 42%,#260a1014 80%)}
+.hero .wrap{position:relative;z-index:1;width:100%;padding-top:clamp(5rem,11vw,9rem);padding-bottom:clamp(2.5rem,5vw,4.5rem)}
+.under{display:grid;gap:1.75rem 3rem;margin-top:1.5rem;align-items:end}
+.under p{font-size:1.3rem;line-height:1.45;max-width:32rem}
+.actions{display:flex;flex-wrap:wrap;gap:.75rem}
+.now{display:grid;background:var(--wine);color:#fff}
+.now .wrap{width:100%;display:grid;gap:1.5rem 3rem;padding-top:1.75rem;padding-bottom:1.75rem}
+.hero.photo+.now{background:#4f1420}
+.hero:not(.photo)+.now{border-top:1px solid #ffffff2e}
+.now b{display:block;font-weight:600}
+.now .text,.now li{color:#f0d6d5}
+.now ul{display:flex;flex-wrap:wrap;gap:0 1.25rem}
+section{padding:clamp(4rem,8vw,7rem) 0}
+.picks{display:grid;gap:2.5rem 1.5rem;margin-top:clamp(2rem,4vw,3rem);grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr))}
+.picks img,.picks .blank{aspect-ratio:1;border-radius:1rem;margin-bottom:1.1rem}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:1rem}
+.row h3{min-width:0}
+.price{flex-shrink:0;font-weight:600;color:var(--wine);font-variant-numeric:tabular-nums}
+.picks p,.lists li p,.note{color:var(--muted)}
+.picks p{margin-top:.3rem}
+.menu{background:var(--blush)}
 .lists{display:grid;gap:3.5rem}
-.lists ul{list-style:none;padding:0;margin-top:1.75rem}
-.lists li{padding:.7rem 0}
+.lists ul{margin-top:1.75rem}
+.lists li{padding:.8rem 0}
 .item{display:flex;align-items:baseline;gap:.6rem;font-weight:600;font-size:1.125rem}
 .item span{min-width:0;overflow-wrap:anywhere}
-.item i{flex:1 1 1.5rem;min-width:1.5rem;border-bottom:2px dotted #cfb3b1}
-.item .price{flex-shrink:0;font-weight:500;color:var(--wine);font-variant-numeric:tabular-nums}
-.lists li p,.note{color:var(--muted)}
-.lists li p{padding-right:5rem;overflow-wrap:anywhere}
+.item i{flex:1 1 1.5rem;min-width:1.5rem;border-bottom:2px dotted #cfa9a7}
+.lists li p{padding-right:5rem}
 .note{margin-top:2.5rem}
-footer{background:var(--blush);padding:4rem 0}
-.info{display:grid;gap:2rem;margin-top:2rem}
-footer h3{font-size:1rem;font-weight:600}
-footer .text{color:var(--muted)}
-footer a:not(.button){color:var(--wine);font-weight:600;display:inline-block;padding:.25rem 0;text-underline-offset:.2em}
-a:focus-visible{outline:3px solid #2f6f4f;outline-offset:3px}
-@media(max-width:29.99rem){nav{display:none}}
-@media(min-width:52rem){
-.hero{grid-template-columns:1fr 1fr;gap:4rem;align-items:center;padding-bottom:5rem}
-.lists.two{grid-template-columns:1fr 1fr;gap:5rem}
-.lists:not(.two){max-width:40rem}
-.info{grid-template-columns:repeat(auto-fit,minmax(14rem,1fr))}
+.about .wrap{display:grid;gap:clamp(2rem,6vw,6rem);align-items:center}
+.about img{aspect-ratio:4/5;max-height:42rem;border-radius:1rem}
+.about .text{margin-top:1.5rem;font-size:1.15rem;line-height:1.7;max-width:34rem}
+.gallery{display:grid;gap:.6rem;grid-template-columns:repeat(2,1fr)}
+.gallery button{display:block;width:100%;height:100%;padding:0;border:0;border-radius:1rem;overflow:hidden;background:none;cursor:zoom-in}
+.gallery img{height:100%;aspect-ratio:1;transition:transform .5s cubic-bezier(.2,.7,.2,1)}
+.gallery button:hover img{transform:scale(1.03)}
+.quotes ul{display:grid;gap:3rem clamp(2rem,5vw,4.5rem);margin-top:clamp(2rem,4vw,3rem);grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))}
+.quotes blockquote{font:400 1.35rem/1.45 "Young Serif",Georgia,serif}
+.quotes figcaption{margin-top:1rem;font-weight:600}
+.quotes figcaption span{font-weight:400;color:var(--muted)}
+.visit{background:var(--wine);color:#fff}
+.visit .wrap{display:grid;gap:3.5rem clamp(3rem,7vw,7rem)}
+.info{display:grid;gap:1.75rem;margin-top:2rem}
+.info dt{font-weight:600}
+.info dd{color:#f0d6d5}
+.info a{display:inline-block;margin:.35rem 1.25rem 0 0;color:#fff;font-weight:600;text-underline-offset:.25em}
+.book{background:#fff;color:var(--ink);border-radius:1.25rem;padding:clamp(1.5rem,3vw,2.5rem);align-self:start}
+.book h3{font:400 1.75rem/1.15 "Young Serif",Georgia,serif;margin-bottom:1.5rem}
+.fields{display:grid;gap:1rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+.fields label{font-weight:600;font-size:.95rem}
+.fields .wide{grid-column:1/-1}
+.fields input{display:block;width:100%;min-width:0;min-height:3rem;margin-top:.35rem;padding:.6rem .85rem;border:1px solid #b99a98;border-radius:.6rem;background:#fff;color:inherit;font:400 1rem/1.3 "Instrument Sans",system-ui,sans-serif}
+.book .button{width:100%;margin-top:1.5rem}
+.book p{margin-top:.85rem;font-size:.95rem;color:var(--muted);text-align:center}
+footer{background:#4f1420;color:#f0d6d5;padding:2rem 0 2rem;font-size:.95rem}
+dialog{border:0;padding:0;background:none;max-width:min(94vw,76rem);color:#fff}
+dialog::backdrop{background:#260a10eb}
+dialog img{width:auto;max-width:100%;max-height:82svh;margin:auto;object-fit:contain;background:none}
+dialog p{padding:.9rem 0;text-align:center}
+.close{position:fixed;top:1rem;right:1rem;width:3rem;height:3rem;border:0;border-radius:50%;background:#fff;color:var(--ink);font-size:1.6rem;line-height:1;cursor:pointer}
+.bar{display:none}
+@media(max-width:47.99rem){
+.top nav{display:none}
+.top .button{display:none}
+.hero.photo{min-height:min(40rem,calc(100svh - 7.75rem))}
+.hero .button{flex:1 1 auto}
+.bar{position:sticky;bottom:0;z-index:9;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:#fff;border-top:1px solid var(--line);text-align:center}
+.gallery li:first-child:nth-last-child(odd){grid-column:1/-1}
+.gallery li:first-child:nth-last-child(odd) img{aspect-ratio:3/2}
+.bar a{padding:.95rem .25rem;font-weight:600;text-decoration:none;color:var(--wine)}
 }
+@media(max-width:29.99rem){.picks{grid-template-columns:repeat(2,minmax(0,1fr));gap:1.75rem .9rem}.picks .row{display:block}.picks h3{font-size:1.05rem}.picks p{font-size:.95rem;line-height:1.45}.picks li:first-child:nth-last-child(odd){grid-column:1/-1}.picks li:first-child:nth-last-child(odd) img{aspect-ratio:4/3}}
+@media(min-width:48rem){
+.under{grid-template-columns:1fr auto}
+.now .wrap{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+.lists.two{grid-template-columns:1fr 1fr;gap:clamp(3rem,7vw,6rem)}
+.lists:not(.two){max-width:44rem}
+.about .wrap.photo{grid-template-columns:1fr 1fr}
+.about .wrap.photo img{order:2}
+.gallery{grid-template-columns:repeat(4,1fr)}
+.gallery li:first-child:not(:nth-last-child(4)){grid-column:span 2;grid-row:span 2}
+.visit .wrap{grid-template-columns:1fr 1fr}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
 <body>
-<header class="wrap top">
-<span class="brand">{{.site_name}}</span>
+<header class="top"><div class="wrap">
+<a class="brand" href="#">{{if .logo_url}}<img src="{{.logo_url}}" alt="">{{end}}{{.site_name}}</a>
 <nav aria-label="Utama">
 {{if or .food .drinks}}<a href="#menu">Menu</a>{{end}}
-{{if or .address .hours .instagram_url}}<a href="#lokasi">Lokasi</a>{{end}}
+{{if .about}}<a href="#tentang">Tentang</a>{{end}}
+<a href="#lokasi">Lokasi</a>
 </nav>
-</header>
+{{if .whatsapp}}<a class="button" href="#lokasi">Reservasi</a>{{end}}
+</div></header>
 <main>
-<div class="wrap hero">
-<div>
+<div class="hero{{if .photo_url}} photo{{end}}">
+{{if .photo_url}}<img src="{{.photo_url}}" alt="" fetchpriority="high">{{end}}
+<div class="wrap">
 <h1>{{.site_name}}</h1>
-{{if .tagline}}<p class="tagline">{{.tagline}}</p>{{end}}
-<div class="links">
-{{if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}?text=Halo%20{{.site_name}}%2C%20saya%20mau%20reservasi%20meja.">Reservasi lewat WhatsApp</a>{{end}}
-{{if .delivery_url}}<a class="button plain" href="{{.delivery_url}}" target="_blank" rel="noopener">Pesan antar</a>{{end}}
+<div class="under">
+{{if .tagline}}<p>{{.tagline}}</p>{{end}}
+<div class="actions">
+{{if or .food .drinks}}<a class="button light" href="#menu">Lihat menu</a>{{end}}
+{{if .delivery_url}}<a class="button ghost" href="{{.delivery_url}}" target="_blank" rel="noopener">Pesan antar</a>{{end}}
 </div>
 </div>
-{{if .photo_url}}<img class="picture" src="{{.photo_url}}" alt="Suasana {{.site_name}}">
-{{else}}<svg class="picture" viewBox="0 0 640 640" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-<defs>
-<pattern id="cloth" width="80" height="80" patternUnits="userSpaceOnUse"><path fill="#8d2f3f" d="M0 0h80v80H0z"/><path fill="#fff" fill-opacity=".07" d="M0 0h40v80H0zM0 0h80v40H0z"/></pattern>
-</defs>
-<path fill="url(#cloth)" d="M0 0h640v640H0z"/>
-<g fill="#4a101b" fill-opacity=".28"><circle cx="262" cy="372" r="206"/><circle cx="508" cy="152" r="112"/><circle cx="548" cy="520" r="88"/></g>
-<circle cx="254" cy="360" r="204" fill="#fffaf6"/><circle cx="254" cy="360" r="158" fill="#f3e5dc"/>
-<path fill="#3f7a50" d="M116 300C170 214 300 190 398 262c-6 116-96 220-214 232-52-46-80-118-68-194z"/>
-<path d="M126 306c96 18 186 70 262-38M150 420c60-30 120-60 158-172M186 484c40-50 100-90 190-120" fill="none" stroke="#5c9669" stroke-width="4"/>
-<path fill="#fffdf8" d="M176 330c4-52 60-84 108-68 52 16 72 72 44 114-26 40-86 50-122 24-22-16-32-42-30-70z"/>
-<path d="M214 318l14-8m22 30l16 4m-46 24l12 8m40-74l14 6m10 40l12-8m-52 44l16-2m-52-58l10 10" stroke="#e6d9c8" stroke-width="5" stroke-linecap="round"/>
-<path fill="#fff" d="M268 366c18-28 62-34 86-10 26 24 20 66-8 82-26 16-52 2-74-8-26-12-20-40-4-64z"/><circle cx="314" cy="396" r="25" fill="#f3a72e"/><path d="M301 387c4-7 11-10 18-9" fill="none" stroke="#fbd58b" stroke-width="5" stroke-linecap="round"/>
-<g fill="#d3e6b8" stroke="#5c9a4f" stroke-width="6"><circle cx="168" cy="412" r="25"/><circle cx="200" cy="440" r="25"/><circle cx="238" cy="456" r="25"/></g>
-<path fill="#c43a2b" d="M326 264c22-14 54-2 58 22 4 26-22 44-46 36-26-8-34-42-12-58z"/><path d="M340 284l10 4m12-10l6 8m-22 16l10-2" stroke="#f0a08a" stroke-width="5" stroke-linecap="round"/>
-<circle cx="500" cy="142" r="110" fill="#fffaf6"/><circle cx="500" cy="142" r="84" fill="#f3e5dc"/>
-<path d="M558 188l38 34" stroke="#fff" stroke-width="22" stroke-linecap="round"/>
-<circle cx="500" cy="142" r="70" fill="#fff"/><circle cx="500" cy="142" r="58" fill="#6f4129"/>
-<path fill="#e9c9a2" d="M500 180c-30-18-42-36-34-54 7-15 26-14 34 2 8-16 27-17 34-2 8 18-4 36-34 54z"/>
-<circle cx="542" cy="512" r="86" fill="#2f5f73"/><circle cx="542" cy="512" r="68" fill="#e9b25a"/>
-<g fill="#fff6e2"><rect x="506" y="478" width="34" height="30" rx="7" transform="rotate(-16 523 493)"/><rect x="548" y="514" width="34" height="30" rx="7" transform="rotate(20 565 529)"/><rect x="506" y="530" width="28" height="26" rx="6" transform="rotate(8 520 543)"/></g>
-<path d="M560 474c10 2 18 8 22 16M486 520c2 8 6 14 12 18" stroke="#3f7a50" stroke-width="7" stroke-linecap="round" fill="none"/>
-<path d="M60 90l116 60" stroke="#e4d6cf" stroke-width="10" stroke-linecap="round"/><ellipse cx="44" cy="82" rx="38" ry="24" fill="#efe4de" transform="rotate(27 44 82)"/>
-</svg>{{end}}
 </div>
+</div>
+{{if or .hours .address .facilities}}<div class="now"><div class="wrap">
+{{if .hours}}<div><b>Jam buka</b><p class="text">{{.hours}}</p></div>{{end}}
+{{if .address}}<div><b>Alamat</b><p class="text">{{.address}}</p></div>{{end}}
+{{if .facilities}}<div><b>Fasilitas</b><ul>{{range .facilities}}<li>{{.name}}</li>{{end}}</ul></div>{{end}}
+</div></div>{{end}}
+{{if .highlights}}<section><div class="wrap">
+<h2>Yang paling sering dipesan</h2>
+<ul class="picks">
+{{range .highlights}}<li>{{if .photo_url}}<img src="{{.photo_url}}" alt="" loading="lazy">{{end}}<div class="row"><h3>{{.name}}</h3>{{if .price}}<span class="price">{{.price}}</span>{{end}}</div>{{if .description}}<p>{{.description}}</p>{{end}}</li>
+{{end}}</ul>
+</div></section>{{end}}
 {{if or .food .drinks}}<section id="menu" class="menu"><div class="wrap">
 <div class="lists{{if and .food .drinks}} two{{end}}">
-{{if .food}}<div><h2>Makanan</h2><ul>
-{{range .food}}<li><div class="item"><span>{{.name}}</span>{{if .price}}<i></i><span class="price">{{.price}}</span>{{end}}</div>{{if .description}}<p>{{.description}}</p>{{end}}</li>
-{{end}}</ul></div>{{end}}
-{{if .drinks}}<div><h2>Minuman</h2><ul>
-{{range .drinks}}<li><div class="item"><span>{{.name}}</span>{{if .price}}<i></i><span class="price">{{.price}}</span>{{end}}</div>{{if .description}}<p>{{.description}}</p>{{end}}</li>
-{{end}}</ul></div>{{end}}
+{{if .food}}<div><h2>Makanan</h2>{{template "list" .food}}</div>{{end}}
+{{if .drinks}}<div><h2>Minuman</h2>{{template "list" .drinks}}</div>{{end}}
 </div>
 {{if .menu_note}}<p class="note">{{.menu_note}}</p>{{end}}
 </div></section>
-{{else}}<section class="menu"><p class="wrap">Daftar menu sedang disiapkan.</p></section>{{end}}
-</main>
-{{if or .address .hours .instagram_url}}<footer id="lokasi"><div class="wrap">
-<h2>Kunjungi kami</h2>
-<div class="info">
-{{if .address}}<div><h3>Alamat</h3><p class="text">{{.address}}</p>{{if .maps_url}}<a href="{{.maps_url}}" target="_blank" rel="noopener">Buka di Google Maps</a>{{end}}</div>{{end}}
-{{if .hours}}<div><h3>Jam buka</h3><p class="text">{{.hours}}</p></div>{{end}}
-{{if .instagram_url}}<div><h3>Media sosial</h3><a href="{{.instagram_url}}" target="_blank" rel="noopener">Instagram</a></div>{{end}}
+{{else if not .highlights}}<section class="menu"><div class="wrap"><h2>Menu segera hadir</h2><p class="note">Daftar menu sedang kami siapkan.</p></div></section>{{end}}
+{{if .about}}<section id="tentang" class="about"><div class="wrap{{if .about_photo_url}} photo{{end}}">
+{{if .about_photo_url}}<img src="{{.about_photo_url}}" alt="" loading="lazy">{{end}}
+<div><h2>Tentang {{.site_name}}</h2>
+<p class="text">{{.about}}</p></div>
+</div></section>{{end}}
+{{if .gallery}}<div class="wrap"{{if not .about}} style="padding-top:5rem"{{end}}><ul class="gallery">
+{{range .gallery}}{{if .photo_url}}<li><button type="button" data-zoom><img src="{{.photo_url}}" alt="{{if .caption}}{{.caption}}{{else}}Foto {{$.site_name}}{{end}}" loading="lazy"></button></li>
+{{end}}{{end}}</ul></div>{{end}}
+{{if .testimonials}}<section class="quotes"><div class="wrap">
+<h2>Kata tamu kami</h2>
+<ul>{{range .testimonials}}<li><figure><blockquote class="text">{{.quote}}</blockquote>{{if .name}}<figcaption>{{.name}}{{if .role}} <span>{{.role}}</span>{{end}}</figcaption>{{end}}</figure></li>
+{{end}}</ul>
+</div></section>{{else if .gallery}}<section style="padding:0 0 5rem"></section>{{end}}
+<section id="lokasi" class="visit"><div class="wrap">
+<div><h2>Mampir ke {{.site_name}}</h2>
+<dl class="info">
+{{if .address}}<div><dt>Alamat</dt><dd><p class="text">{{.address}}</p><a href="{{if .maps_url}}{{.maps_url}}{{else}}https://www.google.com/maps/search/?api=1&amp;query={{.address}}{{end}}" target="_blank" rel="noopener">Petunjuk arah</a></dd></div>{{end}}
+{{if .hours}}<div><dt>Jam buka</dt><dd class="text">{{.hours}}</dd></div>{{end}}
+{{if .whatsapp}}<div><dt>WhatsApp</dt><dd><a href="https://wa.me/{{.whatsapp}}">+{{.whatsapp}}</a></dd></div>{{end}}
+{{if or .instagram_url .tiktok_url .delivery_url}}<div><dt>Temukan kami juga di</dt><dd>{{if .instagram_url}}<a href="{{.instagram_url}}" target="_blank" rel="noopener">Instagram</a>{{end}}{{if .tiktok_url}}<a href="{{.tiktok_url}}" target="_blank" rel="noopener">TikTok</a>{{end}}{{if .delivery_url}}<a href="{{.delivery_url}}" target="_blank" rel="noopener">Pesan antar</a>{{end}}</dd></div>{{end}}
+</dl></div>
+{{if .whatsapp}}<div class="book" id="reservasi" data-phone="{{.whatsapp}}" data-site="{{.site_name}}">
+<h3>Reservasi meja</h3>
+<div class="fields">
+<label class="wide">Nama<input id="r-name" autocomplete="name" maxlength="60" required></label>
+<label>Tanggal<input id="r-date" type="date" required></label>
+<label>Jam<input id="r-time" type="time" required></label>
+<label class="wide">Jumlah orang<input id="r-people" type="number" min="1" max="200" value="2" inputmode="numeric" required></label>
 </div>
-</div></footer>{{end}}
+<button class="button" type="button"><svg class="wa" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg> Kirim lewat WhatsApp</button>
+<p>Meja terpesan setelah kami membalas pesan Anda.</p>
+</div>{{end}}
+</div></section>
+</main>
+<footer><div class="wrap">&copy; {{.site_name}}</div></footer>
+<div class="bar">{{if or .food .drinks}}<a href="#menu">Menu</a>{{end}}{{if .delivery_url}}<a href="{{.delivery_url}}" target="_blank" rel="noopener">Pesan antar</a>{{end}}{{if .whatsapp}}<a href="#reservasi">Reservasi</a>{{else}}<a href="#lokasi">Lokasi</a>{{end}}</div>
+<dialog id="zoom" aria-label="Foto"><img alt=""><p></p><button class="close" type="button" aria-label="Tutup">&times;</button></dialog>
+<script>
+(function(){
+var zoom=document.getElementById('zoom'),book=document.getElementById('reservasi');
+document.querySelectorAll('[data-zoom]').forEach(function(b){b.addEventListener('click',function(){
+var from=b.querySelector('img'),to=zoom.querySelector('img');
+to.src=from.src;to.alt=from.alt;zoom.querySelector('p').textContent=from.alt;zoom.showModal();
+})});
+zoom.addEventListener('click',function(e){if(e.target.tagName!=='IMG')zoom.close()});
+if(!book)return;
+var date=document.getElementById('r-date'),now=new Date();
+date.min=new Date(now-now.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+book.querySelector('button').addEventListener('click',function(){
+var inputs=Array.from(book.querySelectorAll('input'));
+if(!inputs.every(function(i){return i.reportValidity()}))return;
+var day=new Date(date.value+'T00:00').toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+var text='Halo '+book.dataset.site+', saya mau reservasi meja.\n\nNama: '+inputs[0].value+'\nTanggal: '+day+'\nJam: '+inputs[2].value+'\nJumlah: '+inputs[3].value+' orang';
+window.open('https://wa.me/'+book.dataset.phone+'?text='+encodeURIComponent(text),'_blank','noopener');
+});
+})();
+</script>
 </body>
 </html>

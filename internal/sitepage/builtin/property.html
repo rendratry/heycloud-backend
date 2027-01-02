@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.site_name}}{{if .tagline}} | {{.tagline}}{{end}}</title>
+<meta name="description" content="{{if .tagline}}{{.tagline}}{{else}}Tipe rumah, harga, dan lokasi {{.site_name}}{{end}}">
+<meta property="og:title" content="{{.site_name}}">
+<meta property="og:description" content="{{if .tagline}}{{.tagline}}{{else}}Tipe rumah, harga, dan lokasi {{.site_name}}{{end}}">
+<meta name="theme-color" content="#2a2422">
+{{if .logo_url}}<link rel="icon" href="{{.logo_url}}">{{end}}
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;600;700&family=Red+Hat+Text:wght@400;500;600&display=swap">
+<style>
+:root{--ink:#2a2422;--muted:#6a605c;--brick:#9c3f1f;--pale:#f1f3f4;--line:#dadedf;--sky:#dbe8ef}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:5.5rem}
+h1,h2,h3,p,ul,ol,dl,dd,figure,blockquote{margin:0;padding:0;overflow-wrap:anywhere}
+ul,ol{list-style:none}
+img{display:block;width:100%;object-fit:cover}
+a{color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+h1,h2{text-wrap:balance}
+[hidden]{display:none!important}
+.text{white-space:pre-line}
+.wa{width:1.25em;height:1.25em;fill:currentColor;flex-shrink:0}
+body{margin:0;font:400 1.0625rem/1.6 "Red Hat Text",system-ui,sans-serif;color:var(--ink);background:#fff}
+h1,h2,h3,.brand{font-family:"Red Hat Display",system-ui,sans-serif;font-weight:700;letter-spacing:-.03em;line-height:1.08}
+h1{font-size:clamp(2.5rem,5.6vw,4.75rem)}
+h2{font-size:clamp(1.9rem,3.8vw,3.1rem)}
+h3{font-size:1.5rem}
+.wrap{max-width:84rem;margin:0 auto;padding:0 clamp(1.1rem,4vw,3rem)}
+section{padding:clamp(4rem,8vw,7rem) 0}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:.6rem;min-height:3.25rem;padding:.7rem 1.5rem;border:0;border-radius:.4rem;background:var(--brick);color:#fff;font-weight:600;text-decoration:none;transition:background .15s}
+.button:hover{background:#7c2f15}
+.button.line{background:none;color:inherit;box-shadow:inset 0 0 0 1.5px currentColor}
+.button.line:hover{background:#2a24220f}
+a:focus-visible,button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #2774a5;outline-offset:3px}
+.top{position:sticky;top:0;z-index:10;background:#fff;border-bottom:1px solid var(--line)}
+.top .wrap{display:flex;align-items:center;gap:1.75rem;min-height:4.75rem}
+.brand{display:flex;align-items:center;gap:.75rem;margin-right:auto;font-size:1.3rem;text-decoration:none;min-width:0;overflow-wrap:anywhere}
+.brand img{width:auto;height:2.75rem;max-width:9rem;object-fit:contain}
+nav{display:flex;gap:1.75rem;font-weight:500}
+nav a{text-decoration:none}
+nav a:hover{color:var(--brick)}
+.top .button{gap:.35rem;min-height:2.75rem;padding:.4rem 1.15rem}
+.hero{background:var(--sky)}
+.hero .wrap{display:grid;gap:2rem 4rem;padding-top:clamp(2.5rem,6vw,5rem);padding-bottom:clamp(2rem,4vw,3.5rem);align-items:end}
+.hero p{font-size:1.2rem;max-width:34rem}
+.hero .actions{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:1.5rem}
+.hero>img{aspect-ratio:4/3;max-height:46rem}
+.key{display:grid;grid-template-columns:repeat(2,1fr);gap:1.75rem 1.5rem;padding-top:2.25rem;padding-bottom:0}
+.key div{display:flex;flex-direction:column-reverse;justify-content:flex-end}
+.key dd{font:700 clamp(1.5rem,2.6vw,2.1rem)/1.15 "Red Hat Display",system-ui,sans-serif;letter-spacing:-.03em}
+.key dt{color:var(--muted)}
+.types{display:grid;gap:3rem 1.75rem;margin-top:3rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,22rem),1fr))}
+.type{display:flex;flex-direction:column}
+.type .shot{position:relative;margin-bottom:1.25rem}
+.type img{aspect-ratio:3/2;border-radius:.4rem}
+.type .tag{position:absolute;left:.75rem;top:.75rem;padding:.25rem .75rem;border-radius:.25rem;background:#fff;font-size:.9rem;font-weight:600;pointer-events:none}
+.type .row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:.25rem 1rem}
+.type .price{font:700 1.25rem/1.2 "Red Hat Display",system-ui,sans-serif;color:var(--brick)}
+.specs{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;gap:.5rem 1rem;margin:1rem 0;padding:.9rem 0;border:solid var(--line);border-width:1px 0}
+.specs div{display:flex;flex-direction:column-reverse}
+.specs dd{font-weight:600}
+.specs dt{font-size:.9rem;color:var(--muted)}
+.type .text{color:var(--muted)}
+.type .button{margin-top:auto;width:100%}
+.type .gap{height:1.25rem}
+.loan{background:var(--ink);color:#fff}
+.loan .wrap{display:grid;gap:3rem clamp(3rem,7vw,7rem);align-items:center}
+.loan p{margin-top:1.25rem;color:#cfc8c5;max-width:32rem}
+.calc{background:#fff;color:var(--ink);border-radius:.6rem;padding:clamp(1.5rem,3vw,2.5rem)}
+.calc label{display:block;font-weight:600}
+.calc label+label{margin-top:1.4rem}
+.calc label span{float:right;font-weight:700;font-variant-numeric:tabular-nums}
+.calc input[type=range]{display:block;width:100%;height:2rem;margin:.25rem 0 0;accent-color:var(--brick)}
+.calc input[type=text]{display:block;width:100%;min-height:3.1rem;margin-top:.35rem;padding:.55rem .85rem;border:1px solid #9a908c;border-radius:.4rem;font-weight:400}
+.calc .sum{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:.25rem 1rem;margin:1.75rem 0 0;padding-top:1.25rem;border-top:1px solid var(--line);color:var(--ink)}
+.calc .sum b{font:700 2rem/1.1 "Red Hat Display",system-ui,sans-serif;letter-spacing:-.03em;color:var(--brick)}
+.calc small{display:block;margin-top:.9rem;font-size:.925rem;color:var(--muted)}
+.perks{display:grid;gap:1.25rem;margin-top:3rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr))}
+.perks img{aspect-ratio:4/3;border-radius:.4rem;margin-bottom:1rem}
+.perks h3{font-size:1.2rem}
+.perks p{color:var(--muted);margin-top:.25rem}
+.place{background:var(--pale)}
+.place .wrap{display:grid;gap:2rem 5rem}
+.place ul{margin-top:2rem}
+.place li{display:flex;justify-content:space-between;gap:1rem;padding:.9rem 0;border-bottom:1px solid #c9cfd1}
+.place li b{white-space:nowrap}
+.place img{border-radius:.4rem}
+.place .text{margin-top:1.25rem;color:var(--muted)}
+.place .button{margin-top:1.5rem}
+.faq .wrap{display:grid;gap:2rem 5rem}
+.faq details{border-bottom:1px solid var(--line)}
+.faq summary{display:flex;justify-content:space-between;gap:1.5rem;padding:1.25rem 0;font-size:1.1rem;font-weight:600;cursor:pointer;list-style:none}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"";flex:none;width:.6rem;height:.6rem;margin-top:.4rem;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .2s}
+.faq [open] summary::after{transform:translateY(.3rem) rotate(225deg)}
+.faq details p{padding:0 2.5rem 1.4rem 0;color:var(--muted)}
+.visit{background:var(--brick);color:#fff}
+.visit .wrap{display:grid;gap:2.5rem 5rem}
+.visit h2{max-width:14ch}
+.visit .button{background:#fff;color:var(--brick);margin-top:1.75rem}
+.visit .button:hover{background:#f7e9e3}
+.visit dl{display:grid;gap:1.5rem;align-content:start}
+.visit dt{font-weight:600}
+.visit dd{color:#f4ddd4}
+.visit dd a{display:inline-block;margin-right:1.25rem;color:#fff;font-weight:600;text-underline-offset:.25em}
+footer{padding:1.75rem 0;font-size:.95rem;color:var(--muted)}
+dialog{border:0;padding:0;background:none;max-width:min(94vw,80rem);color:#fff}
+dialog::backdrop{background:#0b0d0ef0}
+dialog img{width:auto;max-width:100%;max-height:84svh;margin:auto;object-fit:contain}
+dialog p{padding:.9rem 0;text-align:center}
+.close{position:fixed;top:1rem;right:1rem;width:3rem;height:3rem;border:0;border-radius:50%;background:#fff;color:#111;font-size:1.6rem;line-height:1}
+[data-zoom]{display:block;width:100%;padding:0;border:0;background:none;text-align:left;cursor:zoom-in}
+@media(max-width:59.99rem){nav{display:none}}
+@media(max-width:29.99rem){.top .wrap{gap:.75rem}.top .button{padding:.4rem .9rem}.top .button span{display:none}.hero .button{width:100%}}
+@media(min-width:60rem){
+.hero .wrap{grid-template-columns:1.5fr 1fr}
+.hero>img{aspect-ratio:auto;height:min(70svh,46rem)}
+.key{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+.loan .wrap,.place .wrap.photo,.visit .wrap{grid-template-columns:1fr 1fr}
+.faq .wrap{grid-template-columns:2fr 3fr}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="#">{{if .logo_url}}<img src="{{.logo_url}}" alt="">{{end}}{{.site_name}}</a>
+<nav aria-label="Utama">{{if .units}}<a href="#tipe">Tipe rumah</a><a href="#kpr" id="nav-kpr" hidden>Simulasi KPR</a>{{end}}{{if or .access .address}}<a href="#akses">Lokasi</a>{{end}}<a href="#kunjungan">Kontak</a></nav>
+{{if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}?text=Halo%20{{.site_name}}%2C%20saya%20mau%20menjadwalkan%20kunjungan.">Jadwalkan <span>kunjungan</span></a>{{end}}
+</div></header>
+<main>
+<div class="hero"><div class="wrap">
+<h1>{{if .tagline}}{{.tagline}}{{else}}{{.site_name}}{{end}}</h1>
+<div>{{if .intro}}<p class="text">{{.intro}}</p>{{end}}
+<div class="actions">{{if .units}}<a class="button" href="#tipe">Lihat tipe rumah</a>{{else if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}"><svg class="wa" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg> Tanya lewat WhatsApp</a>{{end}}{{if .brochure_url}}<a class="button line" href="{{.brochure_url}}" target="_blank" rel="noopener">Unduh brosur</a>{{end}}</div></div>
+</div>{{if .photo_url}}<img src="{{.photo_url}}" alt="" fetchpriority="high">{{end}}</div>
+{{if .highlights}}<dl class="wrap key">{{range .highlights}}<div><dt>{{.label}}</dt><dd>{{.value}}</dd></div>{{end}}</dl>{{end}}
+{{if .units}}<section id="tipe"><div class="wrap">
+<h2>Tipe rumah</h2>
+<ul class="types">{{range .units}}<li class="type">{{if .photo_url}}<div class="shot"><button type="button" data-zoom><img src="{{.photo_url}}" alt="{{.name}}" loading="lazy"></button>{{if .label}}<span class="tag">{{.label}}</span>{{end}}</div>{{end}}
+<div class="row"><h3>{{.name}}</h3>{{if .price}}<span class="price" data-price="{{.price}}">{{.price}}</span>{{end}}</div>
+{{if or .land .building .bedrooms .bathrooms}}<dl class="specs">{{if .land}}<div><dt>Tanah</dt><dd>{{.land}}</dd></div>{{end}}{{if .building}}<div><dt>Bangunan</dt><dd>{{.building}}</dd></div>{{end}}{{if .bedrooms}}<div><dt>K. tidur</dt><dd>{{.bedrooms}}</dd></div>{{end}}{{if .bathrooms}}<div><dt>K. mandi</dt><dd>{{.bathrooms}}</dd></div>{{end}}</dl>{{end}}
+{{if .description}}<p class="text">{{.description}}</p>{{end}}<div class="gap"></div>
+{{if $.whatsapp}}<a class="button line" href="https://wa.me/{{$.whatsapp}}?text=Halo%20{{$.site_name}}%2C%20saya%20tertarik%20dengan%20{{.name}}.%20Apakah%20masih%20tersedia%3F">Tanya tipe ini</a>{{end}}</li>
+{{end}}</ul>
+</div></section>
+<section id="kpr" class="loan" data-rate="{{.kpr_rate}}" hidden><div class="wrap">
+<div><h2>Hitung cicilan KPR</h2><p>Geser uang muka dan jangka waktu untuk melihat perkiraan cicilan per bulan.</p></div>
+<div class="calc">
+<label>Harga rumah<input id="k-price" type="text" inputmode="numeric" autocomplete="off"></label>
+<label>Uang muka <span></span><input id="k-down" type="range" min="0" max="50" step="5" value="20"></label>
+<label>Jangka waktu <span></span><input id="k-years" type="range" min="5" max="30" step="1" value="15"></label>
+<label>Bunga per tahun <span></span><input id="k-rate" type="range" min="2" max="15" step="0.25" value="8"></label>
+<p class="sum">Cicilan per bulan<b aria-live="polite"></b></p>
+<small>Hanya perkiraan dengan bunga tetap. Cicilan sebenarnya ditentukan oleh bank.</small>
+</div>
+</div></section>{{end}}
+{{if .facilities}}<section><div class="wrap">
+<h2>Fasilitas</h2>
+<ul class="perks">{{range .facilities}}<li>{{if .photo_url}}<img src="{{.photo_url}}" alt="" loading="lazy">{{end}}<h3>{{.title}}</h3>{{if .description}}<p class="text">{{.description}}</p>{{end}}</li>
+{{end}}</ul>
+</div></section>{{end}}
+{{if or .access .address}}<section id="akses" class="place"><div class="wrap{{if or .location_photo_url .access}} photo{{end}}">
+<div><h2>Lokasi</h2>{{if .address}}<p class="text">{{.address}}</p><a class="button line" href="{{if .maps_url}}{{.maps_url}}{{else}}https://www.google.com/maps/search/?api=1&amp;query={{.address}}{{end}}" target="_blank" rel="noopener">Petunjuk arah</a>{{end}}
+{{if .location_photo_url}}{{if .access}}<ul>{{range .access}}<li>{{.place}}<b>{{.time}}</b></li>{{end}}</ul>{{end}}{{end}}</div>
+{{if .location_photo_url}}<button type="button" data-zoom><img src="{{.location_photo_url}}" alt="Lokasi {{.site_name}}" loading="lazy"></button>{{else if .access}}<ul style="margin:0">{{range .access}}<li>{{.place}}<b>{{.time}}</b></li>{{end}}</ul>{{end}}
+</div></section>{{end}}
+{{if .faq}}<section class="faq"><div class="wrap"><h2>Yang sering ditanyakan</h2>
+<div>{{range .faq}}<details><summary>{{.question}}</summary><p class="text">{{.answer}}</p></details>
+{{end}}</div></div></section>{{end}}
+<section id="kunjungan" class="visit"><div class="wrap">
+<div><h2>Lihat langsung rumah contohnya</h2>{{if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}?text=Halo%20{{.site_name}}%2C%20saya%20mau%20menjadwalkan%20kunjungan."><svg class="wa" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg> Jadwalkan kunjungan</a>{{end}}</div>
+<dl>
+{{if .whatsapp}}<div><dt>WhatsApp</dt><dd><a href="https://wa.me/{{.whatsapp}}">+{{.whatsapp}}</a></dd></div>{{end}}
+{{if .hours}}<div><dt>Jam kantor pemasaran</dt><dd class="text">{{.hours}}</dd></div>{{end}}
+{{if .developer}}<div><dt>Pengembang</dt><dd class="text">{{.developer}}</dd></div>{{end}}
+{{if or .instagram_url .tiktok_url}}<div><dt>Media sosial</dt><dd>{{if .instagram_url}}<a href="{{.instagram_url}}" target="_blank" rel="noopener">Instagram</a>{{end}}{{if .tiktok_url}}<a href="{{.tiktok_url}}" target="_blank" rel="noopener">TikTok</a>{{end}}</dd></div>{{end}}
+</dl>
+</div></section>
+</main>
+<footer><div class="wrap">&copy; {{.site_name}}</div></footer>
+<dialog id="zoom" aria-label="Foto"><img alt=""><p></p><button class="close" type="button" aria-label="Tutup">&times;</button></dialog>
+<script>
+(function(){
+var zoom=document.getElementById('zoom');
+document.querySelectorAll('[data-zoom]').forEach(function(b){b.addEventListener('click',function(){
+var from=b.querySelector('img'),to=zoom.querySelector('img');
+to.src=from.src;to.alt=from.alt;zoom.querySelector('p').textContent=from.alt;zoom.showModal();
+})});
+zoom.addEventListener('click',function(e){if(e.target.tagName!=='IMG')zoom.close()});
+function rupiah(text){
+  var m=/^\s*(?:rp\.?\s*)?(\d{1,3}(?:\.\d{3})+|\d{3,})(?:,00|,-)?\s*(?:\/.*)?$/i.exec(text);
+  return m?Number(m[1].replace(/\./g,'')):null;
+}
+function money(n){return 'Rp '+Math.round(n).toLocaleString('id-ID')}
+function today(){var now=new Date();return new Date(now-now.getTimezoneOffset()*6e4).toISOString().slice(0,10)}
+function longDate(value){return new Date(value+'T00:00').toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function valid(box){return Array.from(box.querySelectorAll('input,select,textarea')).every(function(i){return i.reportValidity()})}
+function send(phone,text){window.open('https://wa.me/'+phone+'?text='+encodeURIComponent(text),'_blank','noopener')}
+
+var loan=document.getElementById('kpr');
+if(!loan)return;
+// "Rp 685 juta" and "Rp 1,2 miliar" are how house prices are written.
+function price(text){
+  var m=/(\d+(?:[.,]\d+)?)\s*(juta|jt|miliar|milyar|m)\b/i.exec(text);
+  if(m)return Number(m[1].replace(',','.'))*(/^j/i.test(m[2])?1e6:1e9);
+  return rupiah(text.replace(/^\s*mulai\s+/i,''));
+}
+var first=Array.from(document.querySelectorAll('[data-price]')).map(function(e){return price(e.dataset.price)}).filter(function(p){return p>=1e7})[0];
+if(!first)return;
+var box=document.getElementById('k-price'),down=document.getElementById('k-down'),years=document.getElementById('k-years'),rate=document.getElementById('k-rate');
+var given=parseFloat((loan.dataset.rate||'').replace(',','.'));
+if(given>=2&&given<=15)rate.value=given;
+function show(input,text){input.closest('label').querySelector('span').textContent=text}
+function draw(){
+  var total=Number(box.value.replace(/\D/g,'')),loaned=total*(1-down.value/100),r=rate.value/1200,n=years.value*12;
+  show(down,down.value+'% ('+money(total*down.value/100)+')');
+  show(years,years.value+' tahun');
+  show(rate,rate.value.replace('.',',')+'%');
+  loan.querySelector('.sum b').textContent=money(loaned*r/(1-Math.pow(1+r,-n)));
+}
+box.value=money(first);
+box.addEventListener('blur',function(){box.value=money(Number(box.value.replace(/\D/g,'')))});
+[box,down,years,rate].forEach(function(i){i.addEventListener('input',draw)});
+loan.hidden=false;
+document.getElementById('nav-kpr').hidden=false;
+draw();
+})();
+</script>
+</body>
+</html>

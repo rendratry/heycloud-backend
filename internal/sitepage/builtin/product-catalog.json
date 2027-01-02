@@ -1,37 +1,111 @@
 {
   "name": "Katalog Produk + WhatsApp",
-  "description": "Daftar produk lengkap dengan harga. Tombol pesan membuka WhatsApp dengan nama produk yang sudah terisi.",
+  "description": "Toko online dengan kategori, pencarian, dan keranjang. Pembeli memilih beberapa produk, lalu pesanan terkirim lewat WhatsApp.",
   "fields": [
-    { "key": "tagline", "label": "Kalimat pembuka", "hint": "Apa yang Anda jual.", "type": "text" },
+    { "key": "logo_url", "label": "Logo", "hint": "Tampil di samping nama usaha. Boleh dikosongkan.", "type": "image" },
     { "key": "announcement", "label": "Pengumuman", "hint": "Tampil di bagian paling atas, misalnya info pengiriman atau libur.", "type": "text" },
+    { "key": "tagline", "label": "Kalimat pembuka", "hint": "Apa yang Anda jual.", "type": "text" },
+    { "key": "intro", "label": "Penjelasan singkat", "hint": "Satu atau dua kalimat di bawah kalimat pembuka.", "type": "textarea" },
+    { "key": "photo_url", "label": "Foto utama", "hint": "Boleh dikosongkan.", "type": "image" },
     {
-      "key": "products", "label": "Produk", "hint": "Produk tampil sesuai urutan di sini.", "type": "list",
+      "key": "benefits",
+      "label": "Keunggulan toko",
+      "hint": "Dua sampai empat hal, misalnya pengiriman atau garansi.",
+      "type": "list",
+      "columns": [
+        { "key": "title", "label": "Judul", "hint": "", "type": "text" },
+        { "key": "description", "label": "Keterangan", "hint": "", "type": "text" }
+      ]
+    },
+    {
+      "key": "products",
+      "label": "Produk",
+      "hint": "Produk tampil sesuai urutan di sini.",
+      "type": "list",
       "columns": [
         { "key": "name", "label": "Nama produk", "hint": "", "type": "text" },
+        { "key": "category", "label": "Kategori", "hint": "Tulis sama persis untuk produk sejenis, supaya pembeli bisa menyaring.", "type": "text" },
         { "key": "price", "label": "Harga", "hint": "Misalnya Rp 85.000.", "type": "text" },
+        { "key": "old_price", "label": "Harga sebelum diskon", "hint": "Tampil dicoret. Boleh dikosongkan.", "type": "text" },
+        { "key": "label", "label": "Label", "hint": "Misalnya Baru atau Terlaris. Tulis Habis jika stok kosong.", "type": "text" },
         { "key": "description", "label": "Keterangan", "hint": "Ukuran, bahan, atau pilihan warna.", "type": "textarea" },
         { "key": "photo_url", "label": "Foto", "hint": "Boleh dikosongkan.", "type": "image" }
       ]
     },
+    { "key": "about", "label": "Tentang usaha", "hint": "Siapa yang membuat produknya, dan apa yang membedakannya.", "type": "textarea" },
+    { "key": "about_photo_url", "label": "Foto tentang usaha", "hint": "Foto tempat, tim, atau proses kerja. Boleh dikosongkan.", "type": "image" },
+    {
+      "key": "testimonials",
+      "label": "Ulasan pembeli",
+      "hint": "Pakai ulasan asli, dengan izin orangnya.",
+      "type": "list",
+      "columns": [
+        { "key": "quote", "label": "Ulasan", "hint": "", "type": "textarea" },
+        { "key": "name", "label": "Nama", "hint": "", "type": "text" },
+        { "key": "role", "label": "Keterangan", "hint": "Misalnya kota atau pekerjaannya.", "type": "text" }
+      ]
+    },
     { "key": "how_to_order", "label": "Cara pesan dan pengiriman", "hint": "", "type": "textarea" },
+    {
+      "key": "faq",
+      "label": "Tanya jawab",
+      "hint": "Pertanyaan yang sering Anda terima.",
+      "type": "list",
+      "columns": [
+        { "key": "question", "label": "Pertanyaan", "hint": "", "type": "text" },
+        { "key": "answer", "label": "Jawaban", "hint": "", "type": "textarea" }
+      ]
+    },
     { "key": "address", "label": "Alamat toko", "hint": "", "type": "textarea" },
+    { "key": "maps_url", "label": "Tautan Google Maps", "hint": "Salin dari tombol Bagikan di Google Maps.", "type": "url" },
+    { "key": "hours", "label": "Jam buka", "hint": "Satu baris untuk satu jadwal.", "type": "textarea" },
     { "key": "marketplace_url", "label": "Tautan toko marketplace", "hint": "Tokopedia, Shopee, atau lainnya.", "type": "url" },
-    { "key": "instagram_url", "label": "Tautan Instagram", "hint": "Misalnya https://instagram.com/namausaha.", "type": "url" }
+    { "key": "instagram_url", "label": "Tautan Instagram", "hint": "Misalnya https://instagram.com/namausaha.", "type": "url" },
+    { "key": "tiktok_url", "label": "Tautan TikTok", "hint": "Misalnya https://tiktok.com/@namausaha.", "type": "url" }
   ],
-  "sample_name": "Tenun Lestari",
+  "sample_name": "Griya Lestari",
   "sample": {
-    "tagline": "Kain dan tas tenun, langsung dari penenunnya",
     "announcement": "Pesanan sebelum pukul 14.00 dikirim di hari yang sama",
-    "products": [
-      { "name": "Kain tenun ikat", "price": "Rp 385.000", "description": "Katun, 110 x 240 cm. Pewarna alami, tersedia warna indigo dan soga." },
-      { "name": "Tote bag tenun", "price": "Rp 145.000", "description": "38 x 40 cm, lapisan dalam kanvas, muat laptop 14 inci." },
-      { "name": "Pouch kecil", "price": "Rp 55.000", "description": "20 x 14 cm dengan ritsleting. Motif dikirim acak." },
-      { "name": "Selendang", "price": "Rp 175.000", "description": "Katun halus, 60 x 180 cm." },
-      { "name": "Taplak meja", "price": "Rp 260.000", "description": "Untuk meja enam kursi, 140 x 200 cm." },
-      { "name": "Sarung bantal", "price": "Rp 80.000", "description": "45 x 45 cm, tidak termasuk isi." }
+    "tagline": "Keramik dan tekstil buatan tangan untuk rumah Anda",
+    "intro": "Dibuat oleh perajin di Kasongan dan Pekalongan. Dikemas aman dan dikirim ke seluruh Indonesia.",
+    "photo_url": "https://heycloud.id/templates/photos/griya-utama.webp",
+    "benefits": [
+      { "title": "Kirim ke seluruh Indonesia", "description": "JNE dan J&T, dari Yogyakarta" },
+      { "title": "Pecah di jalan, kami ganti", "description": "Cukup kirim video saat membuka paket" },
+      { "title": "Boleh tukar dalam 7 hari", "description": "Selama belum dipakai" }
     ],
-    "how_to_order": "Pilih produk, lalu tekan tombol pesan. Kami cek stok dan ongkos kirim, kemudian mengirim nomor rekening lewat WhatsApp.\n\nPengiriman ke seluruh Indonesia dengan JNE atau J&T.",
-    "address": "Jl. Contoh No. 8\nYogyakarta",
-    "instagram_url": "https://instagram.com/"
+    "products": [
+      { "name": "Set gelas keramik", "category": "Meja makan", "price": "Rp 185.000", "description": "Isi lima, glasir krem dengan dasar tanah liat. Aman untuk microwave.", "photo_url": "https://heycloud.id/templates/photos/griya-gelas.webp", "label": "Terlaris" },
+      { "name": "Bantal rumbai", "category": "Tekstil", "price": "Rp 145.000", "description": "Katun tenun 45 x 45 cm, sudah termasuk isi.", "photo_url": "https://heycloud.id/templates/photos/griya-bantal-rumbai.webp", "old_price": "Rp 175.000" },
+      { "name": "Vas keramik kelabu", "category": "Dekorasi", "price": "Rp 165.000", "description": "Tinggi 24 cm, lapisan doff. Kedap air, cocok untuk bunga segar atau kering.", "photo_url": "https://heycloud.id/templates/photos/griya-vas-keramik.webp" },
+      { "name": "Taplak tenun", "category": "Tekstil", "price": "Rp 320.000", "description": "60 x 200 cm dengan rumbai di kedua ujung.", "photo_url": "https://heycloud.id/templates/photos/griya-taplak.webp", "label": "Baru" },
+      { "name": "Pot hijau mint", "category": "Pot tanaman", "price": "Rp 65.000", "description": "Diameter 12 cm, ada lubang air. Tanaman tidak termasuk.", "photo_url": "https://heycloud.id/templates/photos/griya-pot-hijau.webp" },
+      { "name": "Sarung bantal garis", "category": "Tekstil", "price": "Rp 95.000", "description": "Linen 50 x 70 cm, ritsleting tersembunyi. Tidak termasuk isi.", "photo_url": "https://heycloud.id/templates/photos/griya-bantal-garis.webp" },
+      { "name": "Vas kayu mahoni", "category": "Dekorasi", "price": "Rp 135.000", "description": "Tinggi 18 cm, dibubut dari satu balok kayu. Ada tabung kaca di dalamnya.", "photo_url": "https://heycloud.id/templates/photos/griya-vas-kayu.webp" },
+      { "name": "Lilin sereh dan kayu manis", "category": "Dekorasi", "price": "Rp 85.000", "description": "Lilin kedelai dalam gelas kaca, menyala sekitar 40 jam.", "photo_url": "https://heycloud.id/templates/photos/griya-lilin.webp" },
+      { "name": "Cangkir putih", "category": "Meja makan", "price": "Rp 55.000", "description": "Isi 300 ml, glasir doff. Aman untuk mesin pencuci piring.", "photo_url": "https://heycloud.id/templates/photos/griya-cangkir.webp" },
+      { "name": "Bangku kayu", "category": "Perabot", "price": "Rp 390.000", "description": "Kayu pinus, tinggi 60 cm. Dikirim sudah terpasang.", "photo_url": "https://heycloud.id/templates/photos/griya-bangku.webp" },
+      { "name": "Jam dinding kayu", "category": "Perabot", "price": "Rp 210.000", "description": "Diameter 28 cm, mesin jam tanpa bunyi detak.", "photo_url": "https://heycloud.id/templates/photos/griya-jam.webp", "label": "Habis" },
+      { "name": "Pot terakota", "category": "Pot tanaman", "price": "Rp 35.000", "description": "Diameter 10 cm, dibakar tanpa glasir supaya akar bisa bernapas.", "photo_url": "https://heycloud.id/templates/photos/griya-pot-terakota.webp" }
+    ],
+    "about": "Griya Lestari dimulai pada 2016 dari satu tungku di Kasongan. Sekarang kami bekerja dengan 23 perajin keramik, tekstil, dan kayu, dan membeli langsung dari mereka.\n\nKarena dibuat dengan tangan, bentuk dan warna setiap barang sedikit berbeda satu sama lain.",
+    "about_photo_url": "https://heycloud.id/templates/photos/griya-perajin.webp",
+    "testimonials": [
+      { "quote": "Gelasnya lebih bagus dari fotonya. Dibungkus tiga lapis, jadi sampai di Medan tanpa retak.", "name": "Sekar", "role": "Medan" },
+      { "quote": "Pesan dua belas vas untuk meja tamu pernikahan. Dibantu pilih warna lewat WhatsApp dan datang sebelum hari H.", "name": "Anindya", "role": "Jakarta" },
+      { "quote": "Satu cangkir pecah di jalan, saya kirim videonya, besoknya langsung dikirim gantinya.", "name": "Yohanes", "role": "Surabaya" }
+    ],
+    "how_to_order": "Masukkan produk ke keranjang, lalu kirim pesanan lewat WhatsApp. Kami cek stok dan ongkos kirim, kemudian mengirim nomor rekening.\n\nPesanan dikirim setelah pembayaran masuk, dan nomor resi dikirim di chat yang sama.",
+    "faq": [
+      { "question": "Apakah keramiknya aman untuk makanan?", "answer": "Aman. Semua gelas dan cangkir memakai glasir bebas timbal." },
+      { "question": "Bisa pesan dalam jumlah banyak?", "answer": "Bisa. Untuk lebih dari 20 barang, hubungi kami tiga minggu sebelumnya." },
+      { "question": "Apakah ada toko yang bisa dikunjungi?", "answer": "Ada, di Kasongan. Anda juga bisa melihat proses membuat keramik di belakang toko." }
+    ],
+    "address": "Jl. Contoh No. 8, Kasongan\nBantul, Yogyakarta",
+    "maps_url": "https://maps.google.com/",
+    "hours": "Senin - Sabtu, 09.00 - 17.00",
+    "marketplace_url": "https://www.tokopedia.com/",
+    "instagram_url": "https://instagram.com/",
+    "tiktok_url": "https://tiktok.com/"
   }
 }

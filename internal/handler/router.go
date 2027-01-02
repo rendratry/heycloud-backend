@@ -202,6 +202,7 @@ func (a *API) Routes() (http.Handler, error) {
 			r.With(limit(60, time.Minute)).Method(http.MethodGet, "/deployments/{id}/usage", endpoint(a.deploymentUsage))
 			get(r, "/deployments/{id}/content", a.getContent)
 			r.Method(http.MethodPut, "/deployments/{id}/content", endpoint(a.updateContent))
+			r.With(limit(60, time.Minute)).Method(http.MethodPost, "/deployments/{id}/content/preview", endpoint(a.previewContent))
 			r.With(limit(60, time.Minute)).Method(http.MethodPost, "/deployments/{id}/photos", endpoint(a.savePhoto))
 			get(r, "/deployments/{id}/storage", a.getStorage)
 			get(r, "/deployments/{id}/app", a.getApp)

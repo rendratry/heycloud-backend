@@ -1,7 +1,9 @@
 package sitepage
 
 import (
+	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,17 +12,17 @@ import (
 
 func TestBuiltinTemplates(t *testing.T) {
 	list, err := Builtin()
-	if err != nil || len(list) != 3 {
+	if err != nil || len(list) != 9 {
 		t.Fatalf("%d templates, %v", len(list), err)
 	}
 	for i, tpl := range list {
-		page, err := Preview(tpl)
+		page, err := Preview(tpl.SiteTemplate)
 		if err != nil || strings.Contains(page, "ZgotmplZ") || strings.Contains(page, "<no value>") {
 			t.Fatalf("%s: %v", tpl.Name, err)
 		}
 		// PREVIEW_DIR=/tmp/x go test ./internal/sitepage writes the pages out.
 		if dir := os.Getenv("PREVIEW_DIR"); dir != "" {
-			empty, _ := Render(tpl, "Toko Baru", "628123456789", nil)
+			empty, _ := Render(tpl.SiteTemplate, "Toko Baru", "628123456789", nil)
 			for name, html := range map[string]string{"full": page, "empty": empty} {
 				if err := os.WriteFile(dir+"/"+string(rune('1'+i))+"-"+name+".html", []byte(html), 0o644); err != nil {
 					t.Fatal(err)
@@ -50,7 +52,7 @@ func TestClean(t *testing.T) {
 	}
 	for _, bad := range []domain.Content{
 		{"title": 5}, {"title": strings.Repeat("a", 201)}, {"link": "http://a.id"}, {"link": "javascript:alert(1)"}, {"rows": "x"}, {"rows": []any{"x"}},
-		{"rows": make([]any, 101)}, {"rows": []any{map[string]any{"name": []any{}}}},
+		{"rows": make([]any, 501)}, {"rows": []any{map[string]any{"name": []any{}}}},
 	} {
 		if _, err := Clean(fields, bad); err == nil {
 			t.Errorf("%v must be refused", bad)
@@ -77,5 +79,55 @@ func TestValidate(t *testing.T) {
 	}
 	if err := Validate(&domain.SiteTemplate{HTML: "<h1>{{.site_name}} {{.title}}</h1>", Fields: domain.TemplateFields{text}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// testdata holds the templates as they were before their redesign.
+func TestUpgradeKeepsClientContent(t *testing.T) {
+	builtin, err := Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"company-profile", "product-catalog", "cafe-restaurant"} {
+		html, _ := os.ReadFile("testdata/" + name + ".html")
+		meta, _ := os.ReadFile("testdata/" + name + ".json")
+		old := domain.SiteTemplate{HTML: string(html)}
+		if err := json.Unmarshal(meta, &old); err != nil {
+			t.Fatal(err)
+		}
+		if old.Fields[0].Label = "Slogan"; old.Fields[0].Key != "tagline" {
+			t.Fatal("the first field was the tagline")
+		}
+		got := old
+		if !Upgrade(&got, builtin) || got.HTML != builtin[i].HTML || got.SampleName != builtin[i].SampleName || got.Description != builtin[i].Description {
+			t.Fatalf("%s must get the new design", name)
+		}
+		if got.Fields[slices.IndexFunc(got.Fields, func(f domain.TemplateField) bool { return f.Key == "tagline" })].Label != "Slogan" || builtin[i].Fields[1].Label == "Slogan" {
+			t.Errorf("%s must keep its own label", name)
+		}
+		// What clients filled in under the old fields is all still there.
+		content, err := Clean(got.Fields, old.Sample)
+		for key, value := range old.Sample {
+			was, _ := json.Marshal(value)
+			if text, ok := value.(string); ok && content[key] != text {
+				t.Errorf("%s: %s was %s", name, key, was)
+			} else if rows, ok := value.([]any); ok && len(content[key].([]any)) != len(rows) {
+				t.Errorf("%s: %s was %s", name, key, was)
+			}
+		}
+		if _, renderErr := Render(got, "Toko", "", old.Sample); err != nil || renderErr != nil {
+			t.Fatal(err, renderErr)
+		}
+
+		renamed, edited, extended := old, old, old
+		renamed.SampleName, renamed.Description = "Contoh kami", "Milik kami"
+		if !Upgrade(&renamed, builtin) || renamed.SampleName != "Contoh kami" || renamed.Description != "Milik kami" {
+			t.Errorf("%s must keep its own sample and description", name)
+		}
+		edited.HTML += " "
+		extended.Fields = append(slices.Clone(old.Fields), domain.TemplateField{Key: "ours", Type: "text"})
+		if Upgrade(&edited, builtin) || Upgrade(&extended, builtin) || Upgrade(&builtin[i].SiteTemplate, builtin) {
+			t.Errorf("%s must stay as staff made it", name)
+		}
 	}
 }

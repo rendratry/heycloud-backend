@@ -1,0 +1,293 @@
+{
+  "name": "Salon & Barbershop",
+  "description": "Daftar layanan dan harga yang bisa dicentang, total otomatis, pilihan kapster, galeri, dan booking jadwal lewat WhatsApp.",
+  "fields": [
+    {
+      "key": "logo_url",
+      "label": "Logo",
+      "hint": "Tampil di samping nama usaha. Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "tagline",
+      "label": "Kalimat pembuka",
+      "hint": "Gaya atau janji tempat Anda.",
+      "type": "text"
+    },
+    {
+      "key": "intro",
+      "label": "Penjelasan singkat",
+      "hint": "Satu atau dua kalimat di bawah kalimat pembuka.",
+      "type": "textarea"
+    },
+    {
+      "key": "photo_url",
+      "label": "Foto utama",
+      "hint": "Foto mendatar yang lebar tampil paling baik. Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "services",
+      "label": "Layanan",
+      "hint": "Pelanggan mencentang layanan saat booking.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "name",
+          "label": "Nama layanan",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "category",
+          "label": "Kategori",
+          "hint": "Misalnya Rambut, Wajah, atau Paket.",
+          "type": "text"
+        },
+        {
+          "key": "price",
+          "label": "Harga",
+          "hint": "Misalnya Rp 85.000.",
+          "type": "text"
+        },
+        {
+          "key": "duration",
+          "label": "Lama pengerjaan",
+          "hint": "Misalnya 45 menit.",
+          "type": "text"
+        },
+        {
+          "key": "description",
+          "label": "Penjelasan",
+          "hint": "",
+          "type": "textarea"
+        }
+      ]
+    },
+    {
+      "key": "staff",
+      "label": "Tim",
+      "hint": "Pelanggan bisa memilih orangnya saat booking.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "name",
+          "label": "Nama",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "role",
+          "label": "Keahlian",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "photo_url",
+          "label": "Foto",
+          "hint": "Boleh dikosongkan.",
+          "type": "image"
+        }
+      ]
+    },
+    {
+      "key": "gallery",
+      "label": "Galeri foto",
+      "hint": "Foto tampil sesuai urutan di sini.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "photo_url",
+          "label": "Foto",
+          "hint": "",
+          "type": "image"
+        },
+        {
+          "key": "caption",
+          "label": "Keterangan",
+          "hint": "Boleh dikosongkan.",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "about",
+      "label": "Tentang usaha",
+      "hint": "Ceritakan awal usaha, pengalaman, atau cara kerja Anda.",
+      "type": "textarea"
+    },
+    {
+      "key": "about_photo_url",
+      "label": "Foto tentang usaha",
+      "hint": "Foto tempat, tim, atau proses kerja. Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "testimonials",
+      "label": "Ulasan pelanggan",
+      "hint": "Pakai ulasan asli, dengan izin orangnya.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "quote",
+          "label": "Ulasan",
+          "hint": "",
+          "type": "textarea"
+        },
+        {
+          "key": "name",
+          "label": "Nama",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "role",
+          "label": "Keterangan",
+          "hint": "Misalnya kota atau pekerjaannya.",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "address",
+      "label": "Alamat",
+      "hint": "",
+      "type": "textarea"
+    },
+    {
+      "key": "maps_url",
+      "label": "Tautan Google Maps",
+      "hint": "Salin dari tombol Bagikan di Google Maps.",
+      "type": "url"
+    },
+    {
+      "key": "hours",
+      "label": "Jam buka",
+      "hint": "Satu baris untuk satu jadwal.",
+      "type": "textarea"
+    },
+    {
+      "key": "instagram_url",
+      "label": "Tautan Instagram",
+      "hint": "Misalnya https://instagram.com/namausaha.",
+      "type": "url"
+    },
+    {
+      "key": "tiktok_url",
+      "label": "Tautan TikTok",
+      "hint": "Misalnya https://tiktok.com/@namausaha.",
+      "type": "url"
+    }
+  ],
+  "sample_name": "Potong Rapi Barbershop",
+  "sample": {
+    "tagline": "Potongan rapi, tanpa antre lama",
+    "intro": "Pilih layanan dan jamnya dari sini. Kursi Anda sudah siap waktu Anda datang.",
+    "photo_url": "https://heycloud.id/templates/photos/salon-utama.webp",
+    "services": [
+      {
+        "name": "Potong rambut",
+        "category": "Rambut",
+        "price": "Rp 60.000",
+        "duration": "45 menit",
+        "description": "Termasuk keramas dan styling"
+      },
+      {
+        "name": "Potong rambut anak",
+        "category": "Rambut",
+        "price": "Rp 45.000",
+        "duration": "30 menit",
+        "description": "Sampai usia 10 tahun"
+      },
+      {
+        "name": "Fade",
+        "category": "Rambut",
+        "price": "Rp 75.000",
+        "duration": "60 menit",
+        "description": "Low, mid, atau high fade"
+      },
+      {
+        "name": "Semir hitam",
+        "category": "Rambut",
+        "price": "Rp 90.000",
+        "duration": "45 menit",
+        "description": ""
+      },
+      {
+        "name": "Cukur jenggot",
+        "category": "Wajah",
+        "price": "Rp 35.000",
+        "duration": "20 menit",
+        "description": "Dengan handuk hangat"
+      },
+      {
+        "name": "Facial pria",
+        "category": "Wajah",
+        "price": "Rp 85.000",
+        "duration": "40 menit",
+        "description": "Scrub, masker, dan pijat wajah"
+      },
+      {
+        "name": "Paket lengkap",
+        "category": "Paket",
+        "price": "Rp 150.000",
+        "duration": "100 menit",
+        "description": "Potong rambut, cukur jenggot, dan facial"
+      }
+    ],
+    "staff": [
+      {
+        "name": "Dimas",
+        "role": "Fade dan undercut"
+      },
+      {
+        "name": "Yoga",
+        "role": "Potongan klasik"
+      },
+      {
+        "name": "Arif",
+        "role": "Cukur jenggot"
+      },
+      {
+        "name": "Bayu",
+        "role": "Pewarnaan"
+      }
+    ],
+    "gallery": [
+      {
+        "photo_url": "https://heycloud.id/templates/photos/salon-hasil-1.webp",
+        "caption": ""
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/salon-hasil-2.webp",
+        "caption": ""
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/salon-hasil-3.webp",
+        "caption": ""
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/salon-hasil-4.webp",
+        "caption": ""
+      }
+    ],
+    "about": "Kami buka sejak 2018 dengan dua kursi di garasi rumah. Sekarang ada enam kursi, tetapi caranya sama: tanya dulu maunya seperti apa, baru gunting jalan.\n\nSetiap alat disterilkan sebelum dipakai untuk pelanggan berikutnya.",
+    "about_photo_url": "https://heycloud.id/templates/photos/salon-tentang.webp",
+    "testimonials": [
+      {
+        "quote": "Booking jam tujuh, jam tujuh lewat lima sudah duduk di kursi. Hasil fade-nya konsisten tiap bulan.",
+        "name": "Galih",
+        "role": "Tebet"
+      },
+      {
+        "quote": "Anak saya biasanya takut dicukur. Di sini dia malah minta balik lagi.",
+        "name": "Ratna",
+        "role": "Pancoran"
+      }
+    ],
+    "address": "Jl. Tebet Barat Raya No. 17, Jakarta Selatan",
+    "hours": "Senin sampai Jumat, 10.00 - 21.00\nSabtu dan Minggu, 09.00 - 22.00",
+    "instagram_url": "https://instagram.com/",
+    "tiktok_url": "https://tiktok.com/"
+  }
+}

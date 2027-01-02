@@ -1,0 +1,349 @@
+{
+  "name": "Perumahan & Properti",
+  "description": "Tipe rumah dengan harga dan spesifikasi, simulasi cicilan KPR, fasilitas, akses lokasi, brosur, dan jadwal kunjungan lewat WhatsApp.",
+  "fields": [
+    {
+      "key": "logo_url",
+      "label": "Logo",
+      "hint": "Tampil di samping nama usaha. Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "tagline",
+      "label": "Kalimat pembuka",
+      "hint": "Keunggulan utama, misalnya lokasi atau harga.",
+      "type": "text"
+    },
+    {
+      "key": "intro",
+      "label": "Penjelasan singkat",
+      "hint": "Satu atau dua kalimat di bawah kalimat pembuka.",
+      "type": "textarea"
+    },
+    {
+      "key": "photo_url",
+      "label": "Foto utama",
+      "hint": "Foto mendatar yang lebar tampil paling baik. Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "brochure_url",
+      "label": "Tautan brosur",
+      "hint": "Misalnya tautan PDF di Google Drive.",
+      "type": "url"
+    },
+    {
+      "key": "highlights",
+      "label": "Info penting",
+      "hint": "Dua sampai empat info, misalnya uang muka atau jadwal serah terima.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "value",
+          "label": "Isi",
+          "hint": "Misalnya Mulai 5%.",
+          "type": "text"
+        },
+        {
+          "key": "label",
+          "label": "Keterangan",
+          "hint": "Misalnya Uang muka.",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "units",
+      "label": "Tipe rumah",
+      "hint": "",
+      "type": "list",
+      "columns": [
+        {
+          "key": "name",
+          "label": "Nama tipe",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "price",
+          "label": "Harga",
+          "hint": "Misalnya Rp 685.000.000 atau Rp 1,2 miliar.",
+          "type": "text"
+        },
+        {
+          "key": "land",
+          "label": "Luas tanah",
+          "hint": "Misalnya 72 m².",
+          "type": "text"
+        },
+        {
+          "key": "building",
+          "label": "Luas bangunan",
+          "hint": "Misalnya 45 m².",
+          "type": "text"
+        },
+        {
+          "key": "bedrooms",
+          "label": "Kamar tidur",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "bathrooms",
+          "label": "Kamar mandi",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "description",
+          "label": "Penjelasan",
+          "hint": "",
+          "type": "textarea"
+        },
+        {
+          "key": "photo_url",
+          "label": "Foto",
+          "hint": "Boleh dikosongkan.",
+          "type": "image"
+        },
+        {
+          "key": "label",
+          "label": "Label",
+          "hint": "Misalnya Sisa 3 unit. Boleh dikosongkan.",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "kpr_rate",
+      "label": "Bunga KPR per tahun",
+      "hint": "Angka awal di simulasi cicilan, misalnya 8 atau 7,5.",
+      "type": "text"
+    },
+    {
+      "key": "facilities",
+      "label": "Fasilitas",
+      "hint": "",
+      "type": "list",
+      "columns": [
+        {
+          "key": "title",
+          "label": "Nama fasilitas",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "description",
+          "label": "Penjelasan",
+          "hint": "",
+          "type": "textarea"
+        },
+        {
+          "key": "photo_url",
+          "label": "Foto",
+          "hint": "Boleh dikosongkan.",
+          "type": "image"
+        }
+      ]
+    },
+    {
+      "key": "address",
+      "label": "Alamat",
+      "hint": "",
+      "type": "textarea"
+    },
+    {
+      "key": "access",
+      "label": "Akses terdekat",
+      "hint": "",
+      "type": "list",
+      "columns": [
+        {
+          "key": "place",
+          "label": "Tempat",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "time",
+          "label": "Jarak",
+          "hint": "Misalnya 5 menit.",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "maps_url",
+      "label": "Tautan Google Maps",
+      "hint": "Salin dari tombol Bagikan di Google Maps.",
+      "type": "url"
+    },
+    {
+      "key": "location_photo_url",
+      "label": "Foto lokasi atau denah",
+      "hint": "Denah kawasan atau foto sekitar. Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "faq",
+      "label": "Tanya jawab",
+      "hint": "Pertanyaan yang sering Anda terima.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "question",
+          "label": "Pertanyaan",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "answer",
+          "label": "Jawaban",
+          "hint": "",
+          "type": "textarea"
+        }
+      ]
+    },
+    {
+      "key": "hours",
+      "label": "Jam kantor pemasaran",
+      "hint": "",
+      "type": "textarea"
+    },
+    {
+      "key": "developer",
+      "label": "Nama pengembang",
+      "hint": "",
+      "type": "text"
+    },
+    {
+      "key": "instagram_url",
+      "label": "Tautan Instagram",
+      "hint": "Misalnya https://instagram.com/namausaha.",
+      "type": "url"
+    },
+    {
+      "key": "tiktok_url",
+      "label": "Tautan TikTok",
+      "hint": "Misalnya https://tiktok.com/@namausaha.",
+      "type": "url"
+    }
+  ],
+  "sample_name": "Taman Bumi Residence",
+  "sample": {
+    "tagline": "Rumah pertama Anda, lima menit dari stasiun",
+    "intro": "Kawasan 84 rumah di Cibubur dengan taman di tengahnya. Rumah contoh bisa dilihat setiap hari.",
+    "photo_url": "https://heycloud.id/templates/photos/rumah-utama.webp",
+    "highlights": [
+      {
+        "value": "Rp 685 juta",
+        "label": "Harga mulai"
+      },
+      {
+        "value": "5%",
+        "label": "Uang muka mulai"
+      },
+      {
+        "value": "SHM",
+        "label": "Sertifikat"
+      },
+      {
+        "value": "Maret 2028",
+        "label": "Serah terima"
+      }
+    ],
+    "units": [
+      {
+        "name": "Tipe Akasia",
+        "price": "Rp 685.000.000",
+        "land": "72 m²",
+        "building": "45 m²",
+        "bedrooms": "2",
+        "bathrooms": "1",
+        "description": "Fondasi sudah disiapkan untuk menambah lantai.",
+        "photo_url": "https://heycloud.id/templates/photos/rumah-tipe-1.webp",
+        "label": ""
+      },
+      {
+        "name": "Tipe Bungur",
+        "price": "Rp 940.000.000",
+        "land": "90 m²",
+        "building": "78 m²",
+        "bedrooms": "3",
+        "bathrooms": "2",
+        "description": "Dua lantai, balkon, dan ruang kerja di bawah tangga.",
+        "photo_url": "https://heycloud.id/templates/photos/rumah-tipe-2.webp",
+        "label": "Sisa 3 unit"
+      },
+      {
+        "name": "Tipe Cendana",
+        "price": "Rp 1.450.000.000",
+        "land": "135 m²",
+        "building": "120 m²",
+        "bedrooms": "4",
+        "bathrooms": "3",
+        "description": "Posisi sudut dengan halaman samping dan garasi dua mobil.",
+        "photo_url": "https://heycloud.id/templates/photos/rumah-tipe-3.webp",
+        "label": ""
+      }
+    ],
+    "kpr_rate": "8",
+    "facilities": [
+      {
+        "title": "Taman dan jalur lari",
+        "description": "Pohon besar dipertahankan, jalurnya 600 meter.",
+        "photo_url": "https://heycloud.id/templates/photos/rumah-taman.webp"
+      },
+      {
+        "title": "Kolam renang warga",
+        "description": "Kolam dewasa dan kolam anak yang dangkal.",
+        "photo_url": "https://heycloud.id/templates/photos/rumah-kolam.webp"
+      },
+      {
+        "title": "Ruang serbaguna",
+        "description": "Untuk arisan, rapat warga, atau ulang tahun.",
+        "photo_url": "https://heycloud.id/templates/photos/rumah-ruang.webp"
+      }
+    ],
+    "address": "Jl. Alternatif Cibubur KM 4, Bekasi",
+    "access": [
+      {
+        "place": "Stasiun LRT",
+        "time": "5 menit"
+      },
+      {
+        "place": "Gerbang Tol Jatikarya",
+        "time": "7 menit"
+      },
+      {
+        "place": "Rumah sakit",
+        "time": "8 menit"
+      },
+      {
+        "place": "SD dan SMP terdekat",
+        "time": "4 menit"
+      },
+      {
+        "place": "Pusat belanja",
+        "time": "10 menit"
+      }
+    ],
+    "faq": [
+      {
+        "question": "Apakah bisa KPR?",
+        "answer": "Bisa. Kami bekerja sama dengan beberapa bank dan membantu menyiapkan berkasnya."
+      },
+      {
+        "question": "Biaya apa saja di luar harga rumah?",
+        "answer": "BPHTB, biaya notaris, dan biaya KPR dari bank. Rinciannya kami berikan tertulis sebelum Anda membayar tanda jadi."
+      },
+      {
+        "question": "Apakah tanda jadi bisa kembali?",
+        "answer": "Ya, kembali penuh jika pengajuan KPR Anda ditolak bank."
+      }
+    ],
+    "hours": "Setiap hari, 09.00 - 17.00",
+    "developer": "PT Taman Bumi Sejahtera",
+    "instagram_url": "https://instagram.com/"
+  }
+}
