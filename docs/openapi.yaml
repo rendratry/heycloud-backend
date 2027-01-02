@@ -8035,8 +8035,8 @@ components:
       type: object
       properties:
         storage_gb:
-          type: integer
-          description: The hard limit of a database, of the files that a backend keeps, or of the photos on a landing page. At least 1, and 0 for bundles. Raising it applies to existing services at once, lowering it only to new orders.
+          type: number
+          description: The hard limit of a database, of the files that a backend keeps, or of the photos on a landing page. At least 0.1, which is 100 MB, and 0 for bundles. Raising it applies to existing services at once, lowering it only to new orders.
         ram_mb:
           type: integer
         cpu:
@@ -9472,7 +9472,7 @@ components:
       type: object
       properties:
         included_gb:
-          type: integer
+          type: number
           description: What comes with the package. A client keeps it when the package is lowered.
         extra_gb:
           type: integer

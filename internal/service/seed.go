@@ -58,8 +58,8 @@ func seedSuperadmin(ctx context.Context, cfg *config.Config, store *repository.S
 	return nil
 }
 
-// seedPackages creates the default catalogue. The prices are placeholders
-// until the owner sets them at /admin/packages.
+// seedPackages creates the default catalogue. Migration 000037 brings older
+// databases to the same prices. Later changes are made at /admin/packages.
 func seedPackages(ctx context.Context, store *repository.Store) error {
 	existing, err := store.Packages(ctx, false)
 	if err != nil {
@@ -94,73 +94,73 @@ func seedPackages(ctx context.Context, store *repository.Store) error {
 
 var defaultPackages = []domain.Package{
 	{
-		Product: domain.ProductLandingPage, Slug: "landing-kecil", Name: "Landing Page Kecil", NameEN: "Small Landing Page", PriceMonthlyIDR: 49_000, TargetNodeTag: "umkm-shared",
-		Description:   "Untuk website pertama Anda, langsung online tanpa urusan server.",
-		DescriptionEN: "For your first website, online right away with no server work.",
-		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 128, CPU: 0.25, Items: []string{"Dari Git, Docker, ZIP, atau template", "Subdomain heysite.cloud atau domain sendiri", "SSL gratis", "Dukungan WhatsApp"}, ItemsEN: []string{"From Git, Docker, ZIP or a template", "heysite.cloud subdomain or your own domain", "Free SSL", "WhatsApp support"}},
+		Product: domain.ProductLandingPage, Slug: "landing-kecil", Name: "Landing Page Kecil", NameEN: "Small Landing Page", PriceMonthlyIDR: 10_000, TargetNodeTag: "umkm-shared",
+		Description:   "Untuk website pertama Anda atau yang masih dikembangkan.",
+		DescriptionEN: "For your first website, or one still in development.",
+		Features:      domain.PackageFeatures{StorageGB: 0.1, RAMMB: 128, CPU: 0.25, Items: []string{"Dari Git, Docker, ZIP, atau template", "Subdomain heysite.cloud atau domain sendiri", "SSL gratis", "Dukungan WhatsApp"}, ItemsEN: []string{"From Git, Docker, ZIP or a template", "heysite.cloud subdomain or your own domain", "Free SSL", "WhatsApp support"}},
 	},
 	{
-		Product: domain.ProductLandingPage, Slug: "landing-sedang", Name: "Landing Page Sedang", NameEN: "Medium Landing Page", PriceMonthlyIDR: 99_000, TargetNodeTag: "umkm-shared",
+		Product: domain.ProductLandingPage, Slug: "landing-sedang", Name: "Landing Page Sedang", NameEN: "Medium Landing Page", PriceMonthlyIDR: 50_000, TargetNodeTag: "umkm-shared",
 		Description:   "Untuk usaha yang rutin beriklan dan menerima pengunjung setiap hari.",
 		DescriptionEN: "For businesses that advertise regularly and get visitors every day.",
 		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 256, CPU: 0.5, Items: []string{"Dari Git, Docker, ZIP, atau template", "Subdomain heysite.cloud atau domain sendiri", "SSL gratis", "Dukungan WhatsApp", "Kapasitas 2 kali ukuran Kecil"}, ItemsEN: []string{"From Git, Docker, ZIP or a template", "heysite.cloud subdomain or your own domain", "Free SSL", "WhatsApp support", "2 times the capacity of Small"}},
 	},
 	{
-		Product: domain.ProductLandingPage, Slug: "landing-besar", Name: "Landing Page Besar", NameEN: "Large Landing Page", PriceMonthlyIDR: 199_000, TargetNodeTag: "umkm-shared",
+		Product: domain.ProductLandingPage, Slug: "landing-besar", Name: "Landing Page Besar", NameEN: "Large Landing Page", PriceMonthlyIDR: 100_000, TargetNodeTag: "umkm-shared",
 		Description:   "Untuk promo dan katalog dengan lonjakan pengunjung.",
 		DescriptionEN: "For promotions and catalogues with peaks in visitors.",
 		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 512, CPU: 1, Items: []string{"Dari Git, Docker, ZIP, atau template", "Subdomain heysite.cloud atau domain sendiri", "SSL gratis", "Dukungan WhatsApp", "Kapasitas 4 kali ukuran Kecil"}, ItemsEN: []string{"From Git, Docker, ZIP or a template", "heysite.cloud subdomain or your own domain", "Free SSL", "WhatsApp support", "4 times the capacity of Small"}},
 	},
 	{
-		Product: domain.ProductBackend, Slug: "backend-kecil", Name: "Backend Kecil", NameEN: "Small Backend", PriceMonthlyIDR: 79_000, TargetNodeTag: "high-cpu",
-		Description:   "Untuk API sederhana, bot, atau aplikasi internal.",
-		DescriptionEN: "For simple APIs, bots or internal apps.",
-		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 512, CPU: 0.5, Items: []string{"RAM 512 MB dan 0,5 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp"}, ItemsEN: []string{"512 MB RAM and 0.5 vCPU", "From a Docker image or Git repository", "Free SSL", "WhatsApp support"}},
+		Product: domain.ProductBackend, Slug: "backend-kecil", Name: "Backend Kecil", NameEN: "Small Backend", PriceMonthlyIDR: 10_000, TargetNodeTag: "high-cpu",
+		Description:   "Untuk deploy pertama dan tahap pengembangan.",
+		DescriptionEN: "For a first deployment and for development.",
+		Features:      domain.PackageFeatures{StorageGB: 0.1, RAMMB: 256, CPU: 0.25, Items: []string{"RAM 256 MB dan 0,25 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp"}, ItemsEN: []string{"256 MB RAM and 0.25 vCPU", "From a Docker image or Git repository", "Free SSL", "WhatsApp support"}},
 	},
 	{
-		Product: domain.ProductBackend, Slug: "backend-sedang", Name: "Backend Sedang", NameEN: "Medium Backend", PriceMonthlyIDR: 149_000, TargetNodeTag: "high-cpu",
+		Product: domain.ProductBackend, Slug: "backend-sedang", Name: "Backend Sedang", NameEN: "Medium Backend", PriceMonthlyIDR: 50_000, TargetNodeTag: "high-cpu",
 		Description:   "Untuk aplikasi yang dipakai pelanggan setiap hari.",
 		DescriptionEN: "For apps your customers use every day.",
 		Features:      domain.PackageFeatures{StorageGB: 5, RAMMB: 1024, CPU: 1, Items: []string{"RAM 1 GB dan 1 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp"}, ItemsEN: []string{"1 GB RAM and 1 vCPU", "From a Docker image or Git repository", "Free SSL", "WhatsApp support"}},
 	},
 	{
-		Product: domain.ProductBackend, Slug: "backend-besar", Name: "Backend Besar", NameEN: "Large Backend", PriceMonthlyIDR: 299_000, TargetNodeTag: "high-cpu",
+		Product: domain.ProductBackend, Slug: "backend-besar", Name: "Backend Besar", NameEN: "Large Backend", PriceMonthlyIDR: 100_000, TargetNodeTag: "high-cpu",
 		Description:   "Untuk aplikasi dengan banyak pengguna atau proses berat.",
 		DescriptionEN: "For apps with many users or heavy processing.",
 		Features:      domain.PackageFeatures{StorageGB: 20, RAMMB: 2048, CPU: 2, Items: []string{"RAM 2 GB dan 2 vCPU", "Dari image Docker atau repositori Git", "SSL gratis", "Dukungan WhatsApp"}, ItemsEN: []string{"2 GB RAM and 2 vCPU", "From a Docker image or Git repository", "Free SSL", "WhatsApp support"}},
 	},
 	{
-		Product: domain.ProductDatabase, Slug: "database-kecil", Name: "Database Kecil", NameEN: "Small Database", PriceMonthlyIDR: 49_000,
-		Description:   "Cukup untuk data pelanggan dan pesanan usaha kecil.",
-		DescriptionEN: "Enough for the customer and order data of a small business.",
-		Features:      domain.PackageFeatures{StorageGB: 1, RAMMB: 512, CPU: 0.5, Items: []string{"MySQL, MariaDB, PostgreSQL, atau Valkey (Redis)"}, ItemsEN: []string{"MySQL, MariaDB, PostgreSQL or Valkey (Redis)"}},
+		Product: domain.ProductDatabase, Slug: "database-kecil", Name: "Database Kecil", NameEN: "Small Database", PriceMonthlyIDR: 10_000,
+		Description:   "Untuk mencoba dan tahap pengembangan.",
+		DescriptionEN: "For trying things out and for development.",
+		Features:      domain.PackageFeatures{StorageGB: 0.1, RAMMB: 512, CPU: 0.5, Items: []string{"MySQL, MariaDB, PostgreSQL, atau Valkey (Redis)"}, ItemsEN: []string{"MySQL, MariaDB, PostgreSQL or Valkey (Redis)"}},
 	},
 	{
-		Product: domain.ProductDatabase, Slug: "database-sedang", Name: "Database Sedang", NameEN: "Medium Database", PriceMonthlyIDR: 99_000,
+		Product: domain.ProductDatabase, Slug: "database-sedang", Name: "Database Sedang", NameEN: "Medium Database", PriceMonthlyIDR: 50_000,
 		Description:   "Untuk toko online atau aplikasi dengan data yang terus bertambah.",
 		DescriptionEN: "For online shops or apps whose data keeps growing.",
 		Features:      domain.PackageFeatures{StorageGB: 5, RAMMB: 1024, CPU: 1, Items: []string{"MySQL, MariaDB, PostgreSQL, atau Valkey (Redis)"}, ItemsEN: []string{"MySQL, MariaDB, PostgreSQL or Valkey (Redis)"}},
 	},
 	{
-		Product: domain.ProductDatabase, Slug: "database-besar", Name: "Database Besar", NameEN: "Large Database", PriceMonthlyIDR: 199_000,
+		Product: domain.ProductDatabase, Slug: "database-besar", Name: "Database Besar", NameEN: "Large Database", PriceMonthlyIDR: 100_000,
 		Description:   "Untuk data besar dan laporan yang berat.",
 		DescriptionEN: "For large data and heavy reports.",
 		Features:      domain.PackageFeatures{StorageGB: 20, RAMMB: 2048, CPU: 2, Items: []string{"MySQL, MariaDB, PostgreSQL, atau Valkey (Redis)"}, ItemsEN: []string{"MySQL, MariaDB, PostgreSQL or Valkey (Redis)"}},
 	},
 	{
-		Product: domain.ProductBundle, Slug: "lengkap-kecil", Name: "Paket Lengkap Kecil", NameEN: "Small Complete Package", PriceMonthlyIDR: 149_000,
-		Description:   "Landing page, backend, dan database untuk memulai.",
-		DescriptionEN: "Landing page, backend and database to get started.",
+		Product: domain.ProductBundle, Slug: "lengkap-kecil", Name: "Paket Lengkap Kecil", NameEN: "Small Complete Package", PriceMonthlyIDR: 25_000,
+		Description:   "Landing page, backend, dan database untuk deploy pertama.",
+		DescriptionEN: "Landing page, backend and database for a first deployment.",
 		Features:      domain.PackageFeatures{Items: []string{}},
 	},
 	{
-		Product: domain.ProductBundle, Slug: "lengkap-sedang", Name: "Paket Lengkap Sedang", NameEN: "Medium Complete Package", PriceMonthlyIDR: 299_000,
+		Product: domain.ProductBundle, Slug: "lengkap-sedang", Name: "Paket Lengkap Sedang", NameEN: "Medium Complete Package", PriceMonthlyIDR: 125_000,
 		Description:   "Ketiganya dengan ukuran untuk bisnis yang sudah berjalan.",
 		DescriptionEN: "All three, sized for a business that is up and running.",
 		Features:      domain.PackageFeatures{Items: []string{}},
 	},
 	{
-		Product: domain.ProductBundle, Slug: "lengkap-besar", Name: "Paket Lengkap Besar", NameEN: "Large Complete Package", PriceMonthlyIDR: 599_000,
+		Product: domain.ProductBundle, Slug: "lengkap-besar", Name: "Paket Lengkap Besar", NameEN: "Large Complete Package", PriceMonthlyIDR: 250_000,
 		Description:   "Ketiganya dengan ukuran terbesar.",
 		DescriptionEN: "All three in the largest size.",
 		Features:      domain.PackageFeatures{Items: []string{}},

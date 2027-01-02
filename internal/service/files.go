@@ -125,9 +125,12 @@ func (s *Deployments) attachFiles(ctx context.Context, d domain.Deployment, pkg 
 	return nil
 }
 
-// filesLimitMB is at least 1 GB, for files from before a package lost its storage.
+// filesLimitMB is 1 GB for files from before a package lost its storage.
 func filesLimitMB(d domain.Deployment, f domain.PackageFeatures) int {
-	return max(d.StorageMB(f), 1024)
+	if limit := d.StorageMB(f); limit > 0 {
+		return limit
+	}
+	return 1024
 }
 
 // RecheckFiles asks for CheckFiles now, because limits may have changed.

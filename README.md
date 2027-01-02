@@ -64,7 +64,7 @@ To add an engine, extend the `engine` column, `engines` in `render.go`, `NewData
 
 ### Files of backends
 
-Every deployment starts a fresh container, but the files that an app saves stay. They have a hard limit, the `storage_gb` of the package (1, 5 and 20 GB by default) plus what the client bought on top, see [Storage add-ons](#storage-add-ons). When it is reached the app cannot write more, but can still delete.
+Every deployment starts a fresh container, but the files that an app saves stay. They have a hard limit, the `storage_gb` of the package (100 MB, 5 GB and 20 GB by default) plus what the client bought on top, see [Storage add-ons](#storage-add-ons). When it is reached the app cannot write more, but can still delete.
 
 **What is kept**
 
@@ -139,7 +139,7 @@ Clients move a service to a bigger package of the same product on the service pa
 
 ## Storage add-ons
 
-The storage in a package is the `storage_gb` that a superadmin sets at `/admin/packages`. Raising it applies to every existing service at once. Lowering it only applies to new orders, because `deployments.storage_gb` remembers what the client was sold.
+The storage in a package is the `storage_gb` that a superadmin sets at `/admin/packages`. It may be a fraction: 0.1 is 100 MB, the least that can be sold (`domain.StorageMB`). Raising it applies to every existing service at once. Lowering it only applies to new orders, because `deployments.storage_gb` remembers what the client was sold.
 
 Clients buy more for a landing page or a backend without a bigger package (`GET` and `POST /api/v1/deployments/{id}/storage`). The sizes and prices are rows in `addons`, managed on the same admin page. The rules are in `internal/service/storage.go`:
 

@@ -39,12 +39,12 @@ func (s *Store) UpdatePackage(ctx context.Context, p *domain.Package) error {
 func (s *Store) updatePackage(ctx context.Context, p *domain.Package) error {
 	bundleColumns(p)
 	if _, err := s.exec(ctx, `UPDATE deployments d JOIN packages p ON p.id = d.package_id
-		SET d.storage_gb = GREATEST(d.storage_gb, CAST(p.features->>'$.storage_gb' AS UNSIGNED))
-		WHERE p.id = ? AND CAST(p.features->>'$.storage_gb' AS UNSIGNED) > ?`, p.ID, p.Features.StorageGB); err != nil {
+		SET d.storage_gb = GREATEST(d.storage_gb, CAST(p.features->>'$.storage_gb' AS DECIMAL(9,3)))
+		WHERE p.id = ? AND CAST(p.features->>'$.storage_gb' AS DECIMAL(9,3)) > ?`, p.ID, p.Features.StorageGB); err != nil {
 		return err
 	}
 	if _, err := s.exec(ctx, `UPDATE client_databases b JOIN packages p ON p.id = b.package_id
-		SET b.storage_gb = GREATEST(b.storage_gb, COALESCE(p.features->'$.storage_gb', 0)) WHERE p.id = ?`, p.ID); err != nil {
+		SET b.storage_gb = GREATEST(b.storage_gb, COALESCE(CAST(p.features->>'$.storage_gb' AS DECIMAL(9,3)), 0)) WHERE p.id = ?`, p.ID); err != nil {
 		return err
 	}
 	_, err := s.exec(ctx, `UPDATE packages SET slug = ?, name = ?, name_en = ?, description = ?, description_en = ?, price_monthly_idr = ?,

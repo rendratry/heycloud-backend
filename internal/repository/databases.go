@@ -17,7 +17,7 @@ type DatabaseRow struct {
 // LimitMB is the storage of the package now, and never less than it was when the
 // client paid for it.
 func (d DatabaseRow) LimitMB() int {
-	limit := max(d.StorageGB, d.Features.StorageGB) * 1024
+	limit := domain.StorageMB(max(d.StorageGB, d.Features.StorageGB))
 	if d.Engine == domain.EngineValkey {
 		limit = min(limit, domain.ValkeyMaxMemoryMB(d.Features.RAMMB))
 	}
@@ -32,7 +32,7 @@ func (s *Store) CreateDatabase(ctx context.Context, d *domain.ClientDatabase) (e
 	d.ID, err = s.insert(ctx, `INSERT INTO client_databases
 		(deployment_id, package_id, invoice_id, engine, storage_gb, status, encrypted_password, encrypted_root_password, backup_days,
 		 public_port, tls_ca, tls_certificate, encrypted_tls_key, created_at, updated_at)
-		VALUES (:deployment_id, :package_id, :invoice_id, :engine, (SELECT COALESCE(features->'$.storage_gb', 0) FROM packages WHERE id = :package_id),
+		VALUES (:deployment_id, :package_id, :invoice_id, :engine, (SELECT COALESCE(CAST(features->>'$.storage_gb' AS DECIMAL(9,3)), 0) FROM packages WHERE id = :package_id),
 		 :status, :encrypted_password, :encrypted_root_password, :backup_days,
 		 :public_port, :tls_ca, :tls_certificate, :encrypted_tls_key, :created_at, :updated_at)`, d)
 	return err

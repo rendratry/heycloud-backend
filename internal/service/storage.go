@@ -28,9 +28,9 @@ type StorageOption struct {
 
 // StoragePlan is the storage of one service and how to get more.
 type StoragePlan struct {
-	IncludedGB int   `json:"included_gb"`
-	ExtraGB    int   `json:"extra_gb"`
-	ExtraIDR   int64 `json:"extra_price_idr"` // per term
+	IncludedGB float64 `json:"included_gb"`
+	ExtraGB    int     `json:"extra_gb"`
+	ExtraIDR   int64   `json:"extra_price_idr"` // per term
 	// ExtraEnds means that the extra storage stops at the end of the term.
 	ExtraEnds bool `json:"extra_ends"`
 	// ExtraEndsAt is set once the next term was paid without the extra storage.
@@ -118,7 +118,7 @@ func (b *Billing) storagePlan(ctx context.Context, store *repository.Store, d do
 	if err != nil {
 		return p, err
 	}
-	diskGB, usedGB := 0, d.StorageMB(pkg.Features)/1024
+	diskGB, usedMB := 0, d.StorageMB(pkg.Features)
 	if d.NodeID != nil {
 		n, err := store.NodeByID(ctx, *d.NodeID)
 		if err != nil {
@@ -127,12 +127,12 @@ func (b *Billing) storagePlan(ctx context.Context, store *repository.Store, d do
 		diskGB = n.DiskGB
 	}
 	if db, err := store.DatabaseOf(ctx, d.ID); err == nil {
-		usedGB += db.Features.StorageGB
+		usedMB += db.LimitMB()
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return p, err
 	}
 	for _, a := range addons {
-		o := StorageOption{AddonID: a.ID, StorageGB: a.Amount, PriceIDR: a.PriceMonthlyIDR, HasRoom: diskGB == 0 || usedGB+a.Amount <= diskGB}
+		o := StorageOption{AddonID: a.ID, StorageGB: a.Amount, PriceIDR: a.PriceMonthlyIDR, HasRoom: diskGB == 0 || usedMB+a.Amount*1024 <= diskGB*1024}
 		if p.BillingCycle == domain.CycleYearly {
 			o.PriceIDR = a.PriceYearlyIDR
 		}

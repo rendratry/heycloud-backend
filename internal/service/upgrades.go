@@ -301,14 +301,14 @@ func resized(pkg domain.Package, d domain.Deployment) int64 {
 // and a service must fit in its memory and disk. A tag only matters when it
 // changes, because an admin may have chosen another node on purpose.
 func placement(nodes []domain.Node, d domain.Deployment, from, to domain.Package, database *domain.PackageFeatures) (stays bool, moves []int64) {
-	ram, cpu, disk := to.Features.RAMMB, to.Features.CPU, d.StorageMB(to.Features)/1024
+	ram, cpu, disk := to.Features.RAMMB, to.Features.CPU, d.StorageMB(to.Features)
 	if database != nil {
-		ram, cpu, disk = ram+database.RAMMB, max(cpu, database.CPU), disk+database.StorageGB
+		ram, cpu, disk = ram+database.RAMMB, max(cpu, database.CPU), disk+domain.StorageMB(database.StorageGB)
 	}
 	load := map[int64]float64{}
 	for _, n := range nodes {
 		// Specs are 0 until the first connection.
-		fits := (n.RAMMB == 0 || ram <= n.RAMMB) && (n.CPUCores == 0 || cpu <= float64(n.CPUCores)) && (n.DiskGB == 0 || disk <= n.DiskGB)
+		fits := (n.RAMMB == 0 || ram <= n.RAMMB) && (n.CPUCores == 0 || cpu <= float64(n.CPUCores)) && (n.DiskGB == 0 || disk <= n.DiskGB*1024)
 		tagged := to.TargetNodeTag == "" || n.Tags.Contains(to.TargetNodeTag)
 		if d.NodeID != nil && n.ID == *d.NodeID {
 			stays = fits && (tagged || to.TargetNodeTag == from.TargetNodeTag)
