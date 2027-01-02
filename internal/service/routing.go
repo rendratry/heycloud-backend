@@ -30,9 +30,10 @@ func autoAssign(ctx context.Context, tx *repository.Store, deploymentID int64, t
 	return 0, domain.E(domain.KindConflict, "no_node_available", "no active node tagged %q has free capacity", tag)
 }
 
-// AssignNode is the superadmin override. Active sites start migrating at once;
-// for the others the choice applies to the next provisioning run.
-func (s *Deployments) AssignNode(ctx context.Context, id, nodeID int64) error {
+// AssignNode is the superadmin override. Services that are installed start a
+// live move, see moves.go; for the others the choice applies to the next
+// provisioning run.
+func (s *Deployments) AssignNode(ctx context.Context, id, nodeID, by int64, allowLongPause bool) error {
 	migrate := false
 	err := s.Store.InTx(ctx, func(tx *repository.Store) error {
 		d, err := tx.LockDeployment(ctx, id)
@@ -40,7 +41,10 @@ func (s *Deployments) AssignNode(ctx context.Context, id, nodeID int64) error {
 			return orNotFound(err, "deployment")
 		}
 		switch d.Status {
-		case domain.StatusPendingPayment, domain.StatusQueued, domain.StatusFailed, domain.StatusActive:
+		case domain.StatusActive, domain.StatusSuspended:
+			migrate, err = planMove(ctx, tx, d, nodeID, by, allowLongPause)
+			return err
+		case domain.StatusPendingPayment, domain.StatusQueued, domain.StatusFailed:
 		default:
 			return domain.E(domain.KindConflict, "invalid_state", "a %s deployment cannot change node", d.Status)
 		}
@@ -48,17 +52,10 @@ func (s *Deployments) AssignNode(ctx context.Context, id, nodeID int64) error {
 		if err != nil || !changed {
 			return err
 		}
-		if err := tx.DropRestore(ctx, id, nodeID); err != nil {
-			return err
-		}
-		if d.Status == domain.StatusActive {
-			migrate = true
-			_, err = tx.Transition(ctx, id, domain.StatusActive, domain.StatusQueued)
-		}
-		return err
+		return tx.DropRestore(ctx, id, nodeID)
 	})
 	if err == nil && migrate {
-		s.wake(id)
+		recheck(s.movesDue)
 	}
 	return err
 }
@@ -71,6 +68,11 @@ func changeNode(ctx context.Context, tx *repository.Store, d domain.Deployment, 
 	}
 	if d.NodeID != nil && *d.NodeID == nodeID {
 		return false, nil
+	}
+	if open, err := tx.HasOpenMove(ctx, d.ID); err != nil {
+		return false, err
+	} else if open {
+		return false, errMoveOpen
 	}
 	previous := d.NodeID
 	switch {

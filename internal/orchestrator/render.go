@@ -204,6 +204,6 @@ func renderCompose(s Site) (string, error) {
 
 func renderSiteCaddy(s Site, suspended bool) (string, error) {
 	return renderConfig("site.caddy.tmpl", map[string]any{
-		"ID": s.DeploymentID, "Hosts": s.Hosts, "Port": s.port(), "Suspended": suspended,
+		"ID": s.DeploymentID, "Hosts": s.Hosts, "Port": s.port(), "Suspended": suspended, "RelayFrom": s.RelayFrom,
 	})
 }

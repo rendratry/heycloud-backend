@@ -696,3 +696,44 @@ func scanJSON(src, dst any) error {
 		return fmt.Errorf("cannot scan %T as JSON", src)
 	}
 }
+
+// Move is a service on its way to another node while it keeps running. The
+// migration that made the table explains the statuses.
+type Move struct {
+	ID              int64  `db:"id"`
+	DeploymentID    int64  `db:"deployment_id"`
+	FromNodeID      *int64 `db:"from_node_id"`
+	ToNodeID        *int64 `db:"to_node_id"`
+	Status          string `db:"status"`
+	OpenDeployment  *int64 `db:"open_deployment_id"`
+	RequestedBy     *int64 `db:"requested_by"`
+	AllowLongPause  bool   `db:"allow_long_pause"`
+	CancelRequested bool   `db:"cancel_requested"`
+	FinishRequested bool   `db:"finish_requested"`
+	// DomainOnOld means that a custom domain still has the address of the old node.
+	DomainOnOld bool   `db:"domain_on_old"`
+	ErrorCode   string `db:"error_code"`
+	Error       string `db:"error"`
+	SizeMB      *int   `db:"size_mb"`
+	// EstimateMS is how long visitors will have to wait, PauseMS how long they did.
+	EstimateMS *int64 `db:"estimate_ms"`
+	PauseMS    *int64 `db:"pause_ms"`
+	StartedAt  *int64 `db:"started_at"`
+	SwitchedAt *int64 `db:"switched_at"`
+	KeepUntil  *int64 `db:"keep_until"`
+	FinishedAt *int64 `db:"finished_at"`
+	CreatedAt  int64  `db:"created_at"`
+	UpdatedAt  int64  `db:"updated_at"`
+}
+
+const (
+	MoveQueued    = "queued"
+	MoveCopying   = "copying"
+	MoveSwitching = "switching"
+	MoveReverting = "reverting"
+	MoveOpening   = "opening"
+	MoveRelaying  = "relaying"
+	MoveDone      = "done"
+	MoveFailed    = "failed"
+	MoveCancelled = "cancelled"
+)

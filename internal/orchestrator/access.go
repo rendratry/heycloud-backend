@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/rendratry/heycloud-backend/internal/domain"
@@ -76,11 +77,19 @@ func serial() *big.Int {
 // gate does it for Valkey.
 var tlsUsers = map[string]string{domain.EngineMySQL: "mysql", domain.EngineMariaDB: "mysql", domain.EnginePostgreSQL: "postgres"}
 
-func renderGate(s Site) (string, error) {
+func renderGate(s Site) (string, error) { return renderGateTo(s, "") }
+
+// renderGateTo makes a gate that forwards to the one on another server, as
+// "address:port". It still refuses the addresses that the client does not allow.
+func renderGateTo(s Site, relayTo string) (string, error) {
 	d := s.Database
 	login := domain.NewDatabaseLogin(d.Engine, d.Password)
-	return renderConfig("gate.conf.tmpl", map[string]any{"Open": d.Public.Open, "Networks": d.Public.Networks,
-		"Host": login.Host, "Port": login.Port, "TerminateTLS": tlsUsers[d.Engine] == ""})
+	networks := d.Public.Networks
+	if s.RelayFrom != "" {
+		networks = append(slices.Clone(networks), s.RelayFrom)
+	}
+	return renderConfig("gate.conf.tmpl", map[string]any{"Open": d.Public.Open, "Networks": networks, "RelayTo": relayTo,
+		"Host": login.Host, "Port": login.Port, "TerminateTLS": relayTo == "" && tlsUsers[d.Engine] == ""})
 }
 
 // provisionDatabase installs a database without a backend. The data was

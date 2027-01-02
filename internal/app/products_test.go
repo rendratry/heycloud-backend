@@ -156,7 +156,10 @@ func TestMigrationMovesDatabaseOnce(t *testing.T) {
 
 	// After a failure the old node still holds the data, so a retry moves it.
 	e.exec.setFail(errors.New("docker is down"))
+	admin.want(202, "POST", provision, nil)
+	admin.awaitStatus(ids[0], "failed")
 	admin.want(200, "PUT", node, object{"node_id": 1})
+	admin.want(202, "POST", provision, nil)
 	admin.awaitStatus(ids[0], "failed")
 	e.exec.setFail(nil)
 	admin.want(202, "POST", provision, nil)

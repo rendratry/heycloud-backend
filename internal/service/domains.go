@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/netip"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/net/publicsuffix"
@@ -187,7 +186,9 @@ func (s *Deployments) followCNAME(ctx context.Context, host string) (string, err
 
 // lookUpDomain tells where a custom domain leads. An error means that DNS did
 // not answer, which says nothing about the domain.
-func (s *Deployments) lookUpDomain(ctx context.Context, host, target, nodeIP string) (string, error) {
+//
+// nodeIPs are the servers that serve it: more than one while the site moves.
+func (s *Deployments) lookUpDomain(ctx context.Context, host, target string, nodeIPs ...string) (string, error) {
 	if s.Resolver == nil {
 		return domain.DomainConnected, nil
 	}
@@ -221,12 +222,16 @@ func (s *Deployments) lookUpDomain(ctx context.Context, host, target, nodeIP str
 	if err != nil {
 		return "", err
 	}
-	node, err := netip.ParseAddr(nodeIP)
-	if err != nil {
-		return "", err
+	serving := map[netip.Addr]bool{}
+	for _, nodeIP := range nodeIPs {
+		ip, err := netip.ParseAddr(nodeIP)
+		if err != nil {
+			return "", err
+		}
+		serving[ip.Unmap()] = true
 	}
 	for _, a := range addresses {
-		if ip, err := netip.ParseAddr(a); err != nil || ip.Unmap() != node.Unmap() {
+		if ip, err := netip.ParseAddr(a); err != nil || !serving[ip.Unmap()] {
 			return domain.DomainElsewhere, nil
 		}
 	}
@@ -236,9 +241,9 @@ func (s *Deployments) lookUpDomain(ctx context.Context, host, target, nodeIP str
 // domainStateOf is lookUpDomain, with more proof for a name below a domain that
 // another client uses here. Their wildcard record, or an old A record, leads to
 // this node as well, so only the CNAME tells the two clients apart.
-func (s *Deployments) domainStateOf(ctx context.Context, d domain.Deployment, nodeIP string) (string, error) {
+func (s *Deployments) domainStateOf(ctx context.Context, d domain.Deployment, nodeIPs ...string) (string, error) {
 	target := *d.Subdomain + "." + s.SitesDomain
-	state, err := s.lookUpDomain(ctx, *d.CustomDomain, target, nodeIP)
+	state, err := s.lookUpDomain(ctx, *d.CustomDomain, target, nodeIPs...)
 	if err != nil || state != domain.DomainConnected || s.Resolver == nil {
 		return state, err
 	}
@@ -281,7 +286,13 @@ func (s *Deployments) checkDomain(ctx context.Context, d domain.Deployment) erro
 	if err != nil {
 		return err
 	}
-	state, lookupErr := s.domainStateOf(ctx, d, node.IPAddress)
+	serving := []string{node.IPAddress}
+	if old, err := s.Store.RelayIP(ctx, d.ID); err != nil {
+		return err
+	} else if old != "" {
+		serving = append(serving, old)
+	}
+	state, lookupErr := s.domainStateOf(ctx, d, serving...)
 	if lookupErr != nil {
 		state = d.DomainState
 	}
@@ -338,11 +349,12 @@ func (s *Deployments) syncDomain(ctx context.Context, id int64) error {
 // publishHosts gives the node the current hostnames. It returns the node only
 // when a certificate has to follow.
 func (s *Deployments) publishHosts(ctx context.Context, id int64) (*domain.Node, orchestrator.Site, error) {
-	value, _ := s.locks.LoadOrStore(id, &sync.Mutex{})
-	mu := value.(*sync.Mutex)
-	mu.Lock()
-	defer mu.Unlock()
 	var site orchestrator.Site
+	// A move takes long, and SyncDomains comes back.
+	if moving, err := s.Store.IsMoving(ctx, id); err != nil || moving {
+		return nil, site, err
+	}
+	defer lock(&s.locks, id)()
 	d, err := s.Store.DeploymentByID(ctx, id)
 	if err != nil || d.NodeID == nil {
 		return nil, site, err
@@ -371,6 +383,9 @@ func (s *Deployments) publishHosts(ctx context.Context, id int64) (*domain.Node,
 	}
 	log := s.logger(ctx, id, d.NodeID, domain.ActionHealthCheck)
 	if err := s.Executor.Configure(ctx, target, site, d.Status == domain.StatusSuspended, log); err != nil {
+		return nil, site, err
+	}
+	if err := s.updateRelay(ctx, d, site, log); err != nil {
 		return nil, site, err
 	}
 	if err := s.Store.HostsPublished(ctx, d); err != nil {

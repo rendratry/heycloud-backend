@@ -565,6 +565,10 @@ func (s *Deployments) makeRoom(ctx context.Context, d domain.Deployment, pkg dom
 	if stays {
 		return d, nil
 	}
+	// The old node of an earlier move may be the one it goes to now.
+	if err := s.endRelayOf(ctx, d.ID); err != nil {
+		return d, err
+	}
 	for _, id := range moves {
 		moved := false
 		err := s.Store.InTx(ctx, func(tx *repository.Store) error {

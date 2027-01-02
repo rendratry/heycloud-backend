@@ -105,8 +105,7 @@ func TestDatabaseWithoutBackend(t *testing.T) {
 	client.want(200, "GET", path+"/backups", nil)
 
 	// A move keeps the port.
-	admin.want(200, "PUT", fmt.Sprintf("/admin/deployments/%d/node", id), object{"node_id": 3 - num(d["vps_node_id"])})
-	admin.awaitStatus(id, "active")
+	admin.moved(id, 3-num(d["vps_node_id"]))
 	if got := client.connection(id); num(got["port"]) != port {
 		t.Fatalf("the port changed: %v", got)
 	}

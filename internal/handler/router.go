@@ -330,6 +330,8 @@ func (a *API) Routes() (http.Handler, error) {
 				get(admin.With(allow(domain.FeatureDeployments, domain.FeatureMonitoring)), "/deployments/{id}", a.adminGetDeployment)
 				get(deployments, "/deployments/{id}/logs", a.adminDeploymentLogs)
 				deployments.Method(http.MethodPut, "/deployments/{id}/node", endpoint(a.adminAssignNode))
+				post(deployments, "/deployments/{id}/move/cancel", a.adminMove(a.Deployments.CancelMove))
+				post(deployments, "/deployments/{id}/move/finish", a.adminMove(a.Deployments.FinishMove))
 				post(deployments, "/deployments/{id}/provision", a.adminProvision)
 				post(deployments, "/deployments/{id}/renewal", a.renew(a.anyDeployment, false))
 				post(deployments, "/deployments/{id}/database/renewal", a.renew(a.anyDeployment, true))

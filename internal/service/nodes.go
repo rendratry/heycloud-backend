@@ -132,6 +132,12 @@ func (s *Nodes) Update(ctx context.Context, id int64, in NodeInput) (domain.Node
 }
 
 func (s *Nodes) Delete(ctx context.Context, id int64) error {
+	// A service that moved away may still be reached through this node.
+	if moving, err := s.Store.NodeHasMoves(ctx, id); err != nil {
+		return err
+	} else if moving {
+		return domain.E(domain.KindConflict, "node_in_use", "finish every move from or to this node before deleting it")
+	}
 	found, err := s.Store.DeleteNode(ctx, id)
 	if repository.IsReferenced(err) {
 		return domain.E(domain.KindConflict, "node_in_use", "move every deployment off this node before deleting it")

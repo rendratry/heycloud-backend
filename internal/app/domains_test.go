@@ -144,8 +144,8 @@ func TestCustomDomainOnALiveSite(t *testing.T) {
 
 	// The site moves, and the CNAME follows without the client.
 	admin := e.admin()
-	admin.want(200, "PUT", fmt.Sprintf("/admin/deployments/%d/node", id), object{"node_id": 2})
-	admin.awaitStatus(id, "active")
+	admin.moved(id, 2)
+	admin.finished(id)
 	client.awaitHosts("www.tokobudi.com", "tokobudi.heysite.cloud")
 	if d = client.want(200, "GET", fmt.Sprintf("/deployments/%d", id), nil); domainOf(d) != "www.tokobudi.com connected" {
 		t.Fatalf("got %s", domainOf(d))
@@ -179,11 +179,39 @@ func TestBareDomain(t *testing.T) {
 	client.want(200, "POST", get+"/domain/check", nil)
 	client.awaitHosts("tokobudi.co.id", "tokobudi-co-id.heysite.cloud")
 
-	// An A record does not follow a migration, so the domain waits again.
-	admin.want(200, "PUT", fmt.Sprintf("/admin/deployments/%d/node", id), object{"node_id": 2})
-	admin.awaitStatus(id, "active")
+	// An A record does not follow a move. The old node forwards visitors for as
+	// long as it takes, and the client is told once.
+	admin.moved(id, 2)
+	check := func() object {
+		t.Helper()
+		e.backdate("UPDATE deployment_moves SET keep_until = 1")
+		if err := e.app.Deployments.CheckRelays(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return admin.want(200, "GET", fmt.Sprintf("/admin/deployments/%d", id), nil)["move"].(object)
+	}
+	for range 2 {
+		if m := check(); m["status"] != "relaying" || m["domain_on_old"] != true {
+			t.Fatalf("unexpected move %v", m)
+		}
+	}
+	if d := client.want(200, "GET", get, nil); domainOf(d) != "tokobudi.co.id connected" || !strings.Contains(recordsOf(d), "A @ 203.0.113.20") {
+		t.Fatalf("unexpected deployment %v", d)
+	}
+	if _, _, logs := client.do("GET", get+"/logs", nil); strings.Count(logs, "perbarui ke alamat IP yang baru") != 1 {
+		t.Fatalf("unexpected logs %s", logs)
+	}
+	dns.set("tokobudi.co.id", "203.0.113.20")
+	if m := check(); m["status"] != "done" || m["domain_on_old"] != false {
+		t.Fatalf("unexpected move %v", m)
+	}
+
+	// Staff can stop the forwarding earlier. Then the domain waits for the client.
+	admin.moved(id, 1)
+	admin.finished(id)
+	dns.set("tokobudi.co.id", "203.0.113.20")
 	client.awaitHosts("tokobudi-co-id.heysite.cloud")
-	if d := client.want(200, "GET", get, nil); domainOf(d) != "tokobudi.co.id elsewhere" || !strings.Contains(recordsOf(d), "A @ 203.0.113.20") {
+	if d := client.want(200, "GET", get, nil); domainOf(d) != "tokobudi.co.id elsewhere" || !strings.Contains(recordsOf(d), "A @ 203.0.113.10") {
 		t.Fatalf("unexpected deployment %v", d)
 	}
 }

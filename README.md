@@ -56,7 +56,7 @@ Each product has any number of sizes, which are rows in `packages` and managed a
 | `postgresql` | `postgres:18` | the same, with a `postgresql://` URL |
 | `valkey` | `valkey/valkey:9`, the open source fork of Redis | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD`, `REDIS_URL` |
 
-Passwords and environment variables are encrypted at rest and never returned to admins. The SQL engines have no storage limit of their own, so the API measures every database each 5 minutes and makes a full one read-only (deleting still works) until there is room. Valkey keeps its data in RAM and refuses new data at half the RAM of the package. A database with an unpaid renewal is read-only too, whatever its engine, and is writable again right after the payment. Moving a backend to another node stops it, copies its database, and only then removes the old one.
+Passwords and environment variables are encrypted at rest and never returned to admins. The SQL engines have no storage limit of their own, so the API measures every database each 5 minutes and makes a full one read-only (deleting still works) until there is room. Valkey keeps its data in RAM and refuses new data at half the RAM of the package. A database with an unpaid renewal is read-only too, whatever its engine, and is writable again right after the payment. A move to another node takes the database along (see *Moving a service to another node*).
 
 **Storage** of every database package is set at `/admin/packages`. More storage reaches existing databases at once. Less storage only applies to new orders: `client_databases.storage_gb` keeps what an existing database had.
 
@@ -77,7 +77,7 @@ Files that a new version ships in a kept folder are added, but a file that is al
 
 A new Laravel project without a database add-on uses SQLite, and its database is kept in `/data`, like the key it generates when `APP_KEY` is not set. The same goes for `db.sqlite3` of Django.
 
-**How it works.** Each backend has a file system of its own in a sparse file, `/opt/heycloud/files/<id>.img`, mounted next to it. It grows while the app runs, within minutes after a payment or a change of the package, and the image never shrinks. A lower limit is kept by a file of root, `hc+reserved`, that takes the rest of the space; files above the limit stay, and what the client deletes is not given back. `heycloud-files.service` mounts all of them before Docker starts. Moving a backend to another node stops it, copies its files and database, and only then removes the old one. Use is measured with every deployment and each 5 minutes.
+**How it works.** Each backend has a file system of its own in a sparse file, `/opt/heycloud/files/<id>.img`, mounted next to it. It grows while the app runs, within minutes after a payment or a change of the package, and the image never shrinks. A lower limit is kept by a file of root, `hc+reserved`, that takes the rest of the space; files above the limit stay, and what the client deletes is not given back. `heycloud-files.service` mounts all of them before Docker starts. A move to another node takes the files along (see *Moving a service to another node*). Use is measured with every deployment and each 5 minutes.
 
 Sparse files only take the space that is used, so the packages on a node can add up to more than its disk. Watch the disk at `/admin/monitoring`.
 
@@ -134,7 +134,7 @@ Clients move a service to a bigger package of the same product on the service pa
 - **Paying.** The invoice is open for 24 hours, and nothing changes until it is paid. Choosing another size replaces it. Then the service is deployed again, which interrupts it briefly. A service that is suspended or busy at that moment gets its new size afterwards (`deployments.resized_from`).
 - **Renewal first.** From the moment a renewal is due to be invoiced, or while one is open, the renewal has to be paid before an upgrade. A new renewal closes an open upgrade. So the two invoices never carry prices that contradict each other.
 - **Parts of an order.** A backend and its database are upgraded separately, also when they were ordered together. A bundle is upgraded as a whole.
-- **Servers.** The service stays on its node when the node has enough CPU, memory and disk for it. If not, or if the bigger package has another node tag, it moves like in a migration, with its database. A size that no node can take cannot be ordered. How many services share a node is still up to `max_deployments`, so watch the load in monitoring.
+- **Servers.** The service stays on its node when the node has enough CPU, memory and disk for it. If not, or if the bigger package has another node tag, it moves to another node with its database and files, and is stopped while they are copied. Staff can move it live beforehand. A size that no node can take cannot be ordered. How many services share a node is still up to `max_deployments`, so watch the load in monitoring.
 - **Late money.** A payment for an upgrade that no longer fits, because it was replaced or the term changed, is logged for staff and has to be refunded.
 
 ## Storage add-ons
@@ -423,6 +423,31 @@ The default catalogue needs nodes tagged `umkm-shared` (landing pages) and `high
 
 The server's SSH host key is pinned on first contact, and a changed key is refused. After a reinstall, update the node with `reset_host_key: true`.
 
+## Moving a service to another node
+
+Staff moves a running or suspended service in the console, or with `PUT /api/v1/admin/deployments/{id}/node`. Its status does not change meanwhile. `deployment_moves` keeps one row per move, and the admin view of a deployment shows the latest one as `move`.
+
+1. **Copying.** The service keeps running. The new node gets the same image, settings, certificates and files, and a first dump of the database. Loading that dump is the rehearsal: it shows that it works and how long the switch will take. Too little disk space, another CPU architecture, a blocked port or a missing certificate end the move here.
+2. **Switching.** The old node sends visitors to the new one, which holds their requests. The service stops, the changes since the first copy follow, and both nodes compare the number of rows in every table and the list of files. Then the service starts on the new node and the database of the API is updated.
+3. **Opening.** The held requests are answered by the new node. They took a few seconds longer than usual, and none was refused.
+4. **Relaying.** The old node forwards visitors who still have its address and keeps its copy for a day, or for as long as a custom domain has its address in an A record. That client gets an email. Then the old copy is removed. Until then the service uses a place on both nodes.
+
+| What moves | What visitors notice |
+| --- | --- |
+| A website without kept files | Nothing |
+| A backend, or a website with files or a database | One request that takes a few seconds longer, more for a big database |
+| A database without a backend | Open connections close, and the address answers again after a few seconds |
+
+- **Failures.** Before the API saves the new node, every failure brings the service back on the old one, which still has everything. After that the move only goes forward, because the new node has newer data. Both are repeated until they work, also after a restart of the API.
+- **Long switches.** Visitors can be held for five minutes at most. If the rehearsal took over two minutes, the move ends with `long_pause`. `allow_long_pause` moves it anyway, and then visitors see a short notice that reloads by itself. Choose a quiet hour.
+- **Cancelling** works until the switch starts: `POST .../move/cancel`. `POST .../move/finish` removes the old copy at once, and visitors with the old address then find nothing.
+- **Open connections**, such as WebSockets and long downloads, end when the service stops, and programs reconnect. An application also loses what it keeps only in memory or outside its kept folders, as in any new deployment.
+- **Firewalls.** The old node must reach ports 80, 443 and 20000 to 29999 of the new one.
+- **Monitoring and visits** start empty on the new node. Run the setup of older nodes again, so that forwarded visitors are counted by their own address.
+- **Order.** Moves run one after another, and the data passes through the server of the API. Updates, deployments and restarts of the same service wait or are refused until the switch is over.
+
+A service that is queued or failed is not running, so it is installed again on the chosen node instead, and takes its data along from the old one if that still has it.
+
 ## Monitoring
 
 Each node measures itself, and the superadmin console at `/admin/monitoring` draws the charts.
@@ -512,7 +537,7 @@ Choose it before the first client site goes live. A later change does not move e
 With `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID` set, the API manages one record per free subdomain:
 
 - **First deployment:** the record is created just before the site is deployed.
-- **Migration, or a changed node address:** the record follows the site. It moves once the new node serves it.
+- **A move, or a changed node address:** the record follows the site. It changes once the new node serves it.
 - **Every 5 minutes:** missing or wrong records of live sites are repaired, which also covers sites from before this was set up. Records of released names are removed.
 
 Create the token at *User settings > API credentials > API tokens* with the *Edit Zone DNS* template, limited to the zone of `SITES_DOMAIN`, which is `heysite.cloud` and not `heycloud.id`. `CLOUDFLARE_ZONE_ID` is the ID of that same zone. Do not use the Global API Key.
@@ -529,11 +554,11 @@ A client can add, replace or remove one custom domain per site, while ordering o
 www.tokobudi.com  CNAME  tokobudi.heysite.cloud  A  <node>
 ```
 
-The API keeps the last record right (see *Automatic DNS*), so a site can move to another node without the client doing anything. An order with only a custom domain gets a subdomain made from it.
+The API keeps the last record right (see *Automatic DNS*), so a site can move to another node without the client doing anything (a bare domain with an A record is the exception, see below). An order with only a custom domain gets a subdomain made from it.
 
 - **Checks.** The API looks the domain up every minute at first, then less often, up to every hour. `POST .../domain/check` does it at once. With the mock orchestrator every domain connects at once.
 - **Only connected domains are served.** Caddy asks for a certificate when it first sees a hostname and waits longer after every failure, so it must not see one before DNS is right.
-- **Bare domains** such as `tokobudi.com` cannot have a CNAME by the DNS standard. Clients can use `www`, a provider that flattens CNAMEs (Cloudflare does), or an A record. An A record does not follow a migration: the domain then stops being served and waits until the client updates it.
+- **Bare domains** such as `tokobudi.com` cannot have a CNAME by the DNS standard. Clients can use `www`, a provider that flattens CNAMEs (Cloudflare does), or an A record. An A record does not follow a move to another node: the old node then forwards visitors until the client has changed it, and the client gets an email.
 - **Ownership.** A domain can be on one site only. A CNAME to a site's own subdomain proves control and takes the domain over from any other site. An A record proves less, because sites on a node share its address. So a name below a domain that another client has connected always needs the CNAME.
 - **Cloudflare proxy.** Clients who use Cloudflare must set the record to *DNS only*. The subdomain records must stay *DNS only* too, because Cloudflare refuses a proxied target that belongs to another account.
 
@@ -629,6 +654,7 @@ Keep in mind:
 - **Packages can only get bigger**, and keep their billing cycle.
 - **Database passwords cannot be changed** by clients, and databases are not reachable over IPv6.
 - **Backups cover the databases and files of clients only**, not the API's own MySQL (see *Backups*).
+- **Live moves were tested between two Docker containers that act as servers**, not yet between two real VPS. Move a service of your own first.
 - **No activity log** of what each admin changed.
 - **No alerts about load.** A full disk or busy server is shown in the console, but only outages send emails.
 - **Outage checks skip DNS.** They ask the node directly, so a wrong DNS record goes unnoticed.
@@ -653,7 +679,9 @@ TEST_CLAMAV_ADDR=127.0.0.1:3310 go test ./internal/projectzip
 
 With Docker, `TEST_DOCKER=1 go test ./internal/orchestrator` also runs every database engine for real: login, dump and restore, storage limit and restart, and the outside access of databases without a backend. It uses ports 29990 to 29993. As root it also tests the kept files: new versions, limits, moves and backups.
 
-GitHub Actions (`.github/workflows/ci.yml`) builds, vets and runs all of this on every push to `main`, except the ClamAV and `TEST_DOCKER` tests. Pull requests are not checked, so run the tests before you merge, and those two by hand after changes to uploads or `deploy/templates`. A push to `main` that passes is also deployed, see [Deploying from GitHub](#deploying-from-github).
+`sh internal/orchestrator/testdata/movenodes/run.sh` moves services between two servers, which are containers, while visitors read pages and place orders. It fails when a request fails or an order is missing. Run it after changes to moves, `node.sh` or the Caddy templates.
+
+GitHub Actions (`.github/workflows/ci.yml`) builds, vets and runs all of this on every push to `main`, except the ClamAV, `TEST_DOCKER` and two-server tests. Pull requests are not checked, so run the tests before you merge, and those three by hand after changes to uploads or `deploy/templates`. A push to `main` that passes is also deployed, see [Deploying from GitHub](#deploying-from-github).
 
 ## Layout
 

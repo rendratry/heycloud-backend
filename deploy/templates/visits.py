@@ -52,7 +52,8 @@ def page_view(entry):
     if not (200 <= status < 300 and kind.startswith("text/html") or status == 304 and "text/html" in first(asked, "Accept")):
         return None
     # Set by Cloudflare when a client put their own domain behind it.
-    address = first(asked, "Cf-Connecting-Ip") or request["remote_ip"]
+    # X-Hc-Visitor comes from the server that a website moved away from.
+    address = first(asked, "Cf-Connecting-Ip") or first(asked, "X-Hc-Visitor") or request["remote_ip"]
     return logger.rpartition("-")[2], entry["ts"], address, browser
 
 

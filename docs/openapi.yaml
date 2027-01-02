@@ -5287,10 +5287,11 @@ paths:
       - deployments
       tags:
       - Admin deployments
-      summary: Choose the node, or migrate
+      summary: Choose the node, or move a running service
       operationId: putApiV1AdminDeploymentsByidNode
-      description: 'An active site starts migrating at once. For pending_payment, queued and failed sites the choice
-        applies to the next provisioning run. Errors: node_unavailable, migration_pending, invalid_state.'
+      description: 'An active or suspended service starts moving while it keeps running; follow it in move. For
+        pending_payment, queued and failed services the choice applies to the next provisioning run. Errors: node_unavailable,
+        migration_pending, invalid_state.'
       parameters:
       - name: id
         in: path
@@ -5308,6 +5309,10 @@ paths:
                 node_id:
                   type: integer
                   format: int64
+                allow_long_pause:
+                  type: boolean
+                  default: false
+                  description: Also move when visitors would have to wait for more than two minutes.
               required:
               - node_id
       responses:
@@ -5331,6 +5336,78 @@ paths:
         '409':
           $ref: '#/components/responses/Error'
         '422':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/deployments/{id}/move/cancel:
+    post:
+      x-features:
+      - deployments
+      tags:
+      - Admin deployments
+      summary: Cancel a move
+      operationId: postApiV1AdminDeploymentsByidMoveCancel
+      description: 'Possible until the switch starts. The service stays where it is. Errors: move_not_cancellable.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminDeployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/deployments/{id}/move/finish:
+    post:
+      x-features:
+      - deployments
+      tags:
+      - Admin deployments
+      summary: Remove the old copy now
+      operationId: postApiV1AdminDeploymentsByidMoveFinish
+      description: 'Ends the forwarding by the old node before keep_until. Visitors who still have its address no longer reach the service. Errors: move_running.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminDeployment'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
           $ref: '#/components/responses/Error'
   /api/v1/admin/deployments/{id}/provision:
     post:
@@ -9816,7 +9893,12 @@ components:
             - integer
             - 'null'
             format: int64
-            description: Set while a migration is unfinished. Assign this node again to revert.
+            description: Set while the installation on another node is unfinished. Assign this node again to revert.
+          move:
+            description: The latest move of the running service, also when it is over.
+            anyOf:
+            - $ref: '#/components/schemas/Move'
+            - type: 'null'
         required:
         - user_id
         - user_name
@@ -9825,6 +9907,141 @@ components:
         - node_name
         - node_ip
         - previous_node_id
+        - move
+    Move:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum:
+          - queued
+          - copying
+          - switching
+          - reverting
+          - opening
+          - relaying
+          - done
+          - failed
+          - cancelled
+          description: The old node serves until switching, and after reverting. The new one serves from relaying on.
+        from_node_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        from_node_name:
+          type:
+          - string
+          - 'null'
+        from_node_ip:
+          type:
+          - string
+          - 'null'
+        to_node_id:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        to_node_name:
+          type:
+          - string
+          - 'null'
+        to_node_ip:
+          type:
+          - string
+          - 'null'
+        allow_long_pause:
+          type: boolean
+        cancel_requested:
+          type: boolean
+        finish_requested:
+          type: boolean
+        domain_on_old:
+          type: boolean
+          description: A custom domain still has the address of the old node in an A record.
+        error_code:
+          type: string
+          enum:
+          - ''
+          - old_unreachable
+          - new_unreachable
+          - nodes_blocked
+          - architecture
+          - no_space
+          - no_certificate
+          - data_differs
+          - long_pause
+          - service_changed
+          - failed
+        error:
+          type: string
+        size_mb:
+          type:
+          - integer
+          - 'null'
+        estimate_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: How long visitors will wait, going by the rehearsal.
+        pause_ms:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: How long they waited. Null when nobody had to.
+        started_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        switched_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: When the new node took over.
+        keep_until:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          description: The old copy stays at least until then. Null until the old node forwards visitors.
+        finished_at:
+          type:
+          - integer
+          - 'null'
+          format: int64
+        created_at:
+          type: integer
+          format: int64
+      required:
+        - id
+        - status
+        - from_node_id
+        - from_node_name
+        - from_node_ip
+        - to_node_id
+        - to_node_name
+        - to_node_ip
+        - allow_long_pause
+        - cancel_requested
+        - finish_requested
+        - domain_on_old
+        - error_code
+        - error
+        - size_mb
+        - estimate_ms
+        - pause_ms
+        - started_at
+        - switched_at
+        - keep_until
+        - finished_at
+        - created_at
     DeploymentLog:
       type: object
       properties:

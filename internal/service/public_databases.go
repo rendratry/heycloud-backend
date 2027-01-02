@@ -229,6 +229,9 @@ func (s *Deployments) applyAccess(ctx context.Context, id int64) error {
 	if err := s.Executor.ApplyAccess(ctx, target, site, log); err != nil {
 		return err
 	}
+	if err := s.updateRelay(ctx, d, site, log); err != nil {
+		return err
+	}
 	if err := s.Store.AccessApplied(ctx, current.ID, current.AccessRevision); err != nil {
 		return err
 	}

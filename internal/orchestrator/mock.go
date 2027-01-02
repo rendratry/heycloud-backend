@@ -189,4 +189,31 @@ func (m MockExecutor) Teardown(ctx context.Context, t Target, s Site, log LogFun
 	return m.play(ctx, log, mockStep{fmt.Sprintf("[mock] container hc-site-%d removed from %s", s.DeploymentID, t.IP), false})
 }
 
+func (m MockExecutor) PrepareMove(ctx context.Context, v Move, log LogFunc) (MovePlan, error) {
+	return MovePlan{Port: fmt.Sprint(v.port()), Status: "200", Pause: 3 * time.Second, SizeMB: 184}, m.play(ctx, log,
+		mockStep{fmt.Sprintf("[mock] image, settings and certificates copied from %s to %s", v.From.IP, v.To.IP), false},
+		mockStep{fmt.Sprintf("[mock] data copied for %s, database %t, files %t", v.Name, v.Database != nil, v.Files != nil), false})
+}
+
+func (m MockExecutor) SwitchMove(ctx context.Context, v Move, _ MovePlan, commit func() error, log LogFunc) error {
+	v.paused(true)
+	if err := m.play(ctx, log, mockStep{"[mock] last changes copied, both nodes have the same data", false}); err != nil {
+		return err
+	}
+	return commit()
+}
+
+func (m MockExecutor) OpenMove(ctx context.Context, v Move, log LogFunc) error {
+	v.paused(false)
+	return m.play(ctx, log, mockStep{fmt.Sprintf("[mock] %s forwards visitors to %s", v.From.IP, v.To.IP), false})
+}
+
+func (m MockExecutor) RevertMove(ctx context.Context, v Move, log LogFunc) error {
+	return m.play(ctx, log, mockStep{"[mock] service started again on " + v.From.IP, false})
+}
+
+func (m MockExecutor) Relay(ctx context.Context, v Move, log LogFunc) error {
+	return m.play(ctx, log, mockStep{fmt.Sprintf("[mock] %s forwards %v to %s", v.From.IP, v.Hosts, v.To.IP), false})
+}
+
 func (MockExecutor) CheckSSL(context.Context, string, string) error { return nil }

@@ -154,14 +154,60 @@ type adminDeploymentView struct {
 	NodeName       *string `json:"node_name"`
 	NodeIP         *string `json:"node_ip"`
 	PreviousNodeID *int64  `json:"previous_node_id"`
+	// Move is the latest one, also when it is over.
+	Move *moveView `json:"move"`
+}
+
+type moveView struct {
+	ID              int64   `json:"id"`
+	Status          string  `json:"status"`
+	FromNodeID      *int64  `json:"from_node_id"`
+	FromNodeName    *string `json:"from_node_name"`
+	FromNodeIP      *string `json:"from_node_ip"`
+	ToNodeID        *int64  `json:"to_node_id"`
+	ToNodeName      *string `json:"to_node_name"`
+	ToNodeIP        *string `json:"to_node_ip"`
+	AllowLongPause  bool    `json:"allow_long_pause"`
+	CancelRequested bool    `json:"cancel_requested"`
+	FinishRequested bool    `json:"finish_requested"`
+	DomainOnOld     bool    `json:"domain_on_old"`
+	ErrorCode       string  `json:"error_code"`
+	Error           string  `json:"error"`
+	SizeMB          *int    `json:"size_mb"`
+	EstimateMS      *int64  `json:"estimate_ms"`
+	PauseMS         *int64  `json:"pause_ms"`
+	StartedAt       *int64  `json:"started_at"`
+	SwitchedAt      *int64  `json:"switched_at"`
+	KeepUntil       *int64  `json:"keep_until"`
+	FinishedAt      *int64  `json:"finished_at"`
+	CreatedAt       int64   `json:"created_at"`
+}
+
+func newMoveView(m repository.MoveRow) *moveView {
+	return &moveView{ID: m.ID, Status: m.Status, FromNodeID: m.FromNodeID, FromNodeName: m.FromName, FromNodeIP: m.FromIP,
+		ToNodeID: m.ToNodeID, ToNodeName: m.ToName, ToNodeIP: m.ToIP, AllowLongPause: m.AllowLongPause, CancelRequested: m.CancelRequested,
+		FinishRequested: m.FinishRequested, DomainOnOld: m.DomainOnOld, ErrorCode: m.ErrorCode, Error: m.Error, SizeMB: m.SizeMB,
+		EstimateMS: m.EstimateMS, PauseMS: m.PauseMS, StartedAt: m.StartedAt, SwitchedAt: m.SwitchedAt, KeepUntil: m.KeepUntil,
+		FinishedAt: m.FinishedAt, CreatedAt: m.CreatedAt}
 }
 
 func (a *API) adminViews(ctx context.Context, rows []repository.DeploymentRow) ([]adminDeploymentView, error) {
 	views, err := a.views(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(rows))
+	for i, d := range rows {
+		ids[i] = d.ID
+	}
+	moves, err := a.Store.LatestMoves(ctx, ids)
 	out := make([]adminDeploymentView, len(views))
 	for i, v := range views {
 		d := rows[i]
-		out[i] = adminDeploymentView{v, d.UserID, d.UserName, d.UserEmail, d.NodeID, d.NodeName, d.NodeIP, d.PreviousNodeID}
+		out[i] = adminDeploymentView{v, d.UserID, d.UserName, d.UserEmail, d.NodeID, d.NodeName, d.NodeIP, d.PreviousNodeID, nil}
+		if m, found := moves[d.ID]; found {
+			out[i].Move = newMoveView(m)
+		}
 	}
 	return out, err
 }
@@ -250,14 +296,30 @@ func (a *API) adminAssignNode(w http.ResponseWriter, r *http.Request) error {
 	}
 	in, err := decode[struct {
 		NodeID int64 `json:"node_id" validate:"required"`
+		// AllowLongPause also moves a database that takes minutes to copy.
+		AllowLongPause bool `json:"allow_long_pause"`
 	}](w, r)
 	if err != nil {
 		return err
 	}
-	if err := a.Deployments.AssignNode(r.Context(), id, in.NodeID); err != nil {
+	if err := a.Deployments.AssignNode(r.Context(), id, in.NodeID, currentUser(r).ID, in.AllowLongPause); err != nil {
 		return err
 	}
 	return a.writeAdminDeployment(w, r, http.StatusOK)
+}
+
+// adminMove changes the open move of a deployment.
+func (a *API) adminMove(change func(ctx context.Context, deploymentID int64) error) endpoint {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		id, err := pathID(r)
+		if err != nil {
+			return err
+		}
+		if err := change(r.Context(), id); err != nil {
+			return err
+		}
+		return a.writeAdminDeployment(w, r, http.StatusAccepted)
+	}
 }
 
 func (a *API) adminProvision(w http.ResponseWriter, r *http.Request) error {

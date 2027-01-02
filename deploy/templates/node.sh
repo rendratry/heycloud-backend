@@ -591,8 +591,8 @@ web_containers() { docker ps -aq --no-trunc --filter "label=com.docker.compose.p
 # Prints the status code that a container answers a visitor with, or nothing.
 # nc and not wget, because a redirect could lead to another client's site. The
 # sleep keeps the connection open, as some servers give up when it half closes.
-http_status() { # <address> <port> <host>
-  { printf 'GET / HTTP/1.1\r\nHost: %s\r\nX-Forwarded-Proto: https\r\nUser-Agent: HeyCloud-Check\r\nConnection: close\r\n\r\n' "$3"; sleep 5; } |
+http_status() { # <address> <port> <host> [<seconds>]
+  { printf 'GET / HTTP/1.1\r\nHost: %s\r\nX-Forwarded-Proto: https\r\nUser-Agent: HeyCloud-Check\r\nConnection: close\r\n\r\n' "$3"; sleep "${4:-5}"; } |
     docker exec -i "$CADDY" nc -w 10 "$1" "$2" 2>/dev/null | head -n 1 | tr -d '\r' | sed -n 's|^HTTP/[0-9.]* \([0-9][0-9][0-9]\).*|\1|p'
 }
 
@@ -636,6 +636,60 @@ activate_config() {
   reload_caddy
   unlock
 }
+
+# A move to another server, see internal/orchestrator/move.go. "move-..." commands
+# are for one of the two servers; the API carries the data between them.
+
+# Lists the kept files with "find" in the given format, one per NUL.
+files_list() { # <printf format>
+  mount_files "$ID" >&2
+  as_root find "$ROOT/files/$ID" -mindepth 1 \( -path "$ROOT/files/$ID/lost+found" -o -path "$ROOT/files/$ID/hc+reserved" -o -path "$ROOT/files/$ID/.new" \) -prune \
+    -o ! -type s -printf "$1" | LC_ALL=C sort -z
+}
+
+# With the time of the last change to anything about it, which nobody can fake.
+files_snapshot() { files_list '%y %s %T@ %C@ %U %G %m %P\0'; }
+
+# One line that is the same on both servers when the files are. The times of
+# folders and links do not survive every tar.
+files_sum() {
+  mount_files "$ID" >&2
+  as_root find "$ROOT/files/$ID" -mindepth 1 \( -path "$ROOT/files/$ID/lost+found" -o -path "$ROOT/files/$ID/hc+reserved" -o -path "$ROOT/files/$ID/.new" \) -prune \
+    -o -type f -printf 'f %s %Ts %U %G %m %P\0' -o -type d -printf 'd %U %G %m %P\0' -o ! -type s -printf '%y %l %P\0' | LC_ALL=C sort -z | sha256sum
+}
+
+# The number of rows in every table, and of everything else with a name.
+db_sum() {
+  case $(db_engine "$ID") in
+    postgresql)
+      db_sql "$ID" <<'SQL'
+SELECT format('SELECT %L, count(*) FROM ONLY %I.%I', n.nspname || '.' || c.relname, n.nspname, c.relname)
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE c.relkind = 'r' AND c.relpersistence <> 't' AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' ORDER BY n.nspname, c.relname \gexec
+SELECT c.relkind, count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND c.relpersistence <> 't' GROUP BY 1 ORDER BY 1;
+SELECT schemaname, sequencename, last_value FROM pg_sequences ORDER BY 1, 2;
+SQL
+      ;;
+    # Keys that expire may do so at any moment.
+    valkey) docker exec "hc-db-$ID" sh -c 'REDISCLI_AUTH=$ROOT_PASSWORD valkey-cli --user root info keyspace' | tr -d '\r' |
+      sed -n 's/^\(db[0-9]*\):keys=\([0-9]*\),expires=\([0-9]*\).*/\1 \2 \3/p' | awk '$2 > $3 {print $1, $2 - $3}' ;;
+    *)
+      counts=$(echo "SELECT CONCAT('SELECT ', QUOTE(table_name), ', COUNT(*) FROM app.\`', REPLACE(table_name, '\`', '\`\`'), '\`;') FROM information_schema.tables
+        WHERE table_schema = 'app' AND table_type = 'BASE TABLE' ORDER BY table_name;" | db_sql "$ID") || return 1
+      echo "$counts
+        SELECT 'views', COUNT(*) FROM information_schema.views WHERE table_schema = 'app';
+        SELECT 'routines', COUNT(*) FROM information_schema.routines WHERE routine_schema = 'app';
+        SELECT 'triggers', COUNT(*) FROM information_schema.triggers WHERE trigger_schema = 'app';
+        SELECT 'events', COUNT(*) FROM information_schema.events WHERE event_schema = 'app';" | db_sql "$ID"
+      ;;
+  esac
+}
+
+# The port of the running version. Empty for a suspended site, or one that moved.
+conf_port() { sed -n "s/.*reverse_proxy hc-site-$ID:\([0-9]*\).*/\1/p" "$CONF" 2>/dev/null | head -n 1; }
+
+free_mb() { df -Pm "$1" | awk 'NR == 2 {print $4}'; }
 
 installed() { command -v "$1" >/dev/null 2>&1; }
 
@@ -1024,6 +1078,7 @@ case $CMD in
   teardown)
     rm -f "$CONF" "$CONF.new"
     reload_caddy || true
+    docker rm -f "hc-return-$ID" >/dev/null 2>&1 || true
     [ -f "$DIR/compose.yml" ] && compose down --volumes
     if mountpoint -q "$ROOT/files/$ID"; then as_root umount "$ROOT/files/$ID"; fi
     rm -f "$ROOT/files/$ID.img" "$ROOT/files/$ID.img.new"
@@ -1070,6 +1125,171 @@ case $CMD in
   files-state) # <id>, prints a value that changes with the files
     mount_files "$ID"
     as_root find "$ROOT/files/$ID" -mindepth 1 \( -path "$ROOT/files/$ID/lost+found" -o -path "$ROOT/files/$ID/hc+reserved" \) -prune -o -printf '%P\0%y %s %T@ %U %G %m %l\0' | sort -z | sha256sum
+    ;;
+  move-info) # <id> <host>, on the old server: what there is to move
+    echo "arch=$(uname -m)"
+    size() { if [ -n "$1" ]; then echo "$(($1))"; else echo 0; fi; }
+    if has_web; then
+      port=$(conf_port)
+      echo "$port" >"$DIR/move.port"
+      echo "port=$port"
+      image=$(docker inspect -f '{{.Image}}' "hc-site-$ID" | xargs docker image inspect -f '{{.Size}}')
+      echo "image_mb=$(size $((image / 1048576)))"
+      if [ -n "$port" ]; then echo "status=$(http_status "hc-site-$ID" "$port" "$3" 2)"; fi
+    fi
+    if has_db; then
+      echo "db_mb=$(size "$(as_root du -sm "$(docker volume inspect -f '{{.Mountpoint}}' "hc-db-$ID")" | cut -f 1)")"
+    fi
+    if [ -f "$ROOT/files/$ID.img" ]; then
+      mount_files "$ID"
+      echo "files_mb=$(size "$(df -Pm "$ROOT/files/$ID" | awk 'NR == 2 {print $3}')")"
+    fi
+    echo "site_mb=$(size "$(folder_mb "$DIR")")"
+    ;;
+  move-port) # <id>
+    port=$(conf_port)
+    [ -n "$port" ] || port=$(cat "$DIR/move.port" 2>/dev/null || true)
+    echo "$port"
+    ;;
+  move-room) # on the new server
+    echo "arch=$(uname -m)"
+    a=$(free_mb "$(docker info -f '{{.DockerRootDir}}')")
+    b=$(free_mb "$ROOT")
+    echo "free_mb=$((a < b ? a : b))"
+    ;;
+  move-reach) # <id> <address> <port>, on the old server: can it reach the new one?
+    from=$CADDY
+    if ! has_web; then from=hc-gate-$ID; fi
+    docker exec "$from" nc -z -w 8 "$3" "$4"
+    ;;
+  move-pack) # <id>, writes the folder of the site to stdout
+    # Exact names, so that no file of a client ever matches.
+    tar -C "$DIR" --anchored --no-wildcards --exclude=./src --exclude=./build.env --exclude=./git.env --exclude=./.update.lock --exclude=./public.new \
+      --exclude=./files.new --exclude=./files.old --exclude=./version.new --exclude=./folders --exclude=./move.files --exclude=./move.now --exclude=./move.port \
+      --exclude=./compose.new.yml --exclude=./compose.next.yml -I 'gzip -1' -cf - .
+    ;;
+  move-unpack) # <id>, reads it from stdin
+    mkdir -p "$DIR"
+    tar -xpzf - -C "$DIR" --no-same-owner
+    # The very image that runs on the old server, whatever its name means today.
+    sed -i "s|^    image: \".*\"\$|    image: \"hc-app-$ID\"|" "$DIR/compose.yml"
+    ;;
+  move-image) # <id>, writes the image that runs now to stdout
+    docker tag "$(docker inspect -f '{{.Image}}' "hc-site-$ID")" "hc-app-$ID" >&2
+    docker save "hc-app-$ID" | gzip -1
+    ;;
+  move-image-load) gunzip | docker load >&2 ;; # <id>
+  move-certs) # <id> <host>..., writes the certificates of these hosts to stdout
+    shift 2
+    docker exec "$CADDY" sh -c 'cd /data/caddy/certificates 2>/dev/null || exit 3
+      n=$#
+      while [ "$n" -gt 0 ]; do
+        for d in */"$1"; do [ ! -f "$d/$1.crt" ] || set -- "$@" "$d"; done
+        shift
+        n=$((n - 1))
+      done
+      [ "$#" -gt 0 ] || exit 3
+      tar -cf - "$@"' sh "$@"
+    ;;
+  move-certs-load)
+    ensure_caddy </dev/null >&2
+    docker exec -i "$CADDY" sh -c 'mkdir -p /data/caddy/certificates && tar -xf - -C /data/caddy/certificates'
+    ;;
+  move-prepare) # <id> <subnet>, on the new server, after everything but the data arrived
+    if has_web; then ensure_caddy; fi
+    ensure_network "$3"
+    if has_db; then start_db; fi
+    if ! has_web; then
+      compose up -d --no-deps --quiet-pull gate
+      wait_gate
+    fi
+    ;;
+  move-db-start) start_db ;; # <id>, the database of a suspended service
+  move-files) # <id>, writes all files to stdout, and remembers what it saw
+    files_snapshot >"$DIR/move.files"
+    files_dump
+    ;;
+  move-files-names) files_list '%y %P\0' ;; # <id>
+  move-files-changes) # <id>, writes what changed since "move-files" to stdout
+    files_snapshot >"$DIR/move.now"
+    LC_ALL=C comm -z -13 "$DIR/move.files" "$DIR/move.now" | cut -z -d ' ' -f 8- |
+      as_root tar -C "$ROOT/files/$ID" --format=gnu --numeric-owner --no-recursion --null --verbatim-files-from -T - -I 'gzip -1' -cf -
+    ;;
+  move-files-prune) # <id>, reads the list of "move-files-names" and removes everything else
+    cat >"$DIR/move.want"
+    files_list '%y %P\0' | LC_ALL=C comm -z -13 "$DIR/move.want" - | cut -z -d ' ' -f 2- | in_files 'cd /to; xargs -0 -r rm -rf --'
+    ;;
+  move-files-load) in_files 'tar -xpzf - -C /to' ;; # <id>
+  move-files-sum) files_sum ;;                     # <id>
+  move-db-sum) db_sum | sha256sum ;;               # <id>
+  move-drain) # <id>, on the old server, once Caddy sends new visitors away
+    if has_web; then sleep 1; fi
+    compose stop -t 10 "$(front)"
+    ;;
+  move-start) # <id> <port> <host> <status on the old server> <run|create>
+    # Nobody can reach it yet, because Caddy knows it by another name.
+    (umask 077 && sed "s/^    container_name: hc-site-$ID\$/&-next/" "$DIR/compose.yml" >"$DIR/compose.next.yml")
+    FILE=$DIR/compose.next.yml
+    for c in $(web_containers); do docker rm -f "$c" >/dev/null; done
+    mount_files "$ID"
+    if [ "$6" = create ]; then
+      compose create --no-recreate web
+      if has_db; then compose stop db; fi
+      exit 0
+    fi
+    compose up -d --no-deps web
+    wait_ready "$3" "hc-site-$ID-next"
+    case $5 in
+      5*) ;;
+      *)
+        case $(http_status "hc-site-$ID-next" "$3" "$4" 2) in
+          5*)
+            echo "the service answers with an error on the new server, and did not on the old one"
+            shown docker logs --tail 50 "hc-site-$ID-next" || true
+            exit 29
+            ;;
+        esac
+        ;;
+    esac
+    if [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' "hc-site-$ID-next")" != "true 0" ]; then
+      shown docker logs --tail 50 "hc-site-$ID-next" || true
+      exit 27
+    fi
+    ;;
+  move-open) # <id> <run|create>, on the new server: lets visitors in
+    if has_web; then
+      if docker inspect "hc-site-$ID-next" >/dev/null 2>&1; then docker rename "hc-site-$ID-next" "hc-site-$ID"; fi
+      activate_config
+    elif [ "$3" = run ]; then
+      compose start gate
+      wait_gate
+    else
+      compose stop
+    fi
+    rm -f "$DIR/compose.next.yml" "$DIR/move.want"
+    ;;
+  move-return) # <id>, on the new server after a failed move: visitors who wait here go back
+    docker rm -f "hc-return-$ID" >/dev/null 2>&1 || true
+    for c in $(web_containers); do docker rm -f "$c" >/dev/null; done
+    docker run -d --name "hc-return-$ID" --network "hc-net-$ID" --network-alias "hc-site-$ID" \
+      -v "$DIR/return.caddy:/etc/caddy/Caddyfile:ro" caddy:2-alpine >/dev/null
+    # Caddy tries again every 250 ms. Then they only wait for the old server.
+    sleep 4
+    ;;
+  move-retire) # <id> <run|create>, on the old server: only forwards from here on
+    rm -f "$DIR/move.files" "$DIR/move.now"
+    if has_web; then
+      # Requests that are still being answered here get time to finish.
+      sleep 3
+      compose stop -t 10
+    else
+      compose stop -t 10 db
+      if [ "$3" = run ]; then
+        compose start gate
+        wait_gate
+        gate_reload
+      fi
+    fi
     ;;
   files-export) # <id>, writes the files to stdout and stops the site first
     compose stop web >&2
