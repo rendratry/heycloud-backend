@@ -20,7 +20,7 @@ func TestCompose(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw := out.String()
-	for _, want := range []string{"Message-ID: <7.1@heycloud.id>", "Reply-To: <bantuan@heycloud.id>", "multipart/alternative", "Auto-Submitted: auto-generated"} {
+	for _, want := range []string{"Message-ID: <7.1@heycloud.id>", "Reply-To: <bantuan@heycloud.id>", "multipart/alternative", "Content-Id: <logo.png>", "Auto-Submitted: auto-generated"} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("no %q in\n%s", want, raw)
 		}
@@ -29,7 +29,7 @@ func TestCompose(t *testing.T) {
 		t.Error("a subject must not add headers")
 	}
 	html, err := m.html()
-	if err != nil || strings.Contains(html, "<script>") || strings.Contains(html, "<b>") || !strings.Contains(html, `href="https://heycloud.id/reset-password#token=a.b"`) {
+	if err != nil || strings.Contains(html, "<script>") || strings.Contains(html, "<b>") || !strings.Contains(html, `src="cid:logo.png"`) || !strings.Contains(html, `href="https://heycloud.id/reset-password#token=a.b"`) {
 		t.Errorf("%v\n%s", err, html)
 	}
 	if text := m.text(); !strings.Contains(text, "Halo Budi,\n\nSatu <b>") || !strings.Contains(text, "> a\n> <script>") {

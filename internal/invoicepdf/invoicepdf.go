@@ -19,6 +19,9 @@ var (
 	regular []byte
 	//go:embed fonts/PlusJakartaSans-Bold.ttf
 	bold []byte
+	// logoPNG is src/components/logo.tsx of the frontend on white.
+	//go:embed logo.png
+	logoPNG []byte
 )
 
 // Seller is the business that issues the invoice. Empty fields are left out.
@@ -45,7 +48,6 @@ var (
 	muted   = color{87, 83, 74}
 	line    = color{230, 228, 220}
 	canvas  = color{250, 250, 246}
-	brand   = color{255, 207, 0}
 	okTone  = color{4, 120, 87}
 	warn    = color{180, 83, 9}
 	neutral = muted
@@ -137,16 +139,11 @@ func (s sheet) rule(y float64) {
 	s.Line(left, y, right, y)
 }
 
-// logo repeats the mark in src/components/logo.tsx of the frontend.
-func (s sheet) logo(x, y, size float64) {
-	u := size / 32
-	s.SetFillColor(brand[0], brand[1], brand[2])
-	s.RoundedRect(x, y, size, size, 7*u, "1234", "F")
-	s.SetFillColor(ink[0], ink[1], ink[2])
-	s.Circle(x+10*u, y+18*u, 5*u, "F")
-	s.Circle(x+16.3*u, y+15.6*u, 7*u, "F")
-	s.Circle(x+22.5*u, y+18.7*u, 4.3*u, "F")
-	s.Rect(x+10*u, y+17*u, 12.5*u, 6*u, "F")
+// logo draws the logo, as wide as its height asks for.
+func (s sheet) logo(x, y, height float64) {
+	options := fpdf.ImageOptions{ImageType: "PNG"}
+	s.RegisterImageOptionsReader("logo", options, bytes.NewReader(logoPNG))
+	s.ImageOptions("logo", x, y, 0, height, false, options, 0, "")
 }
 
 // Render draws the invoice. now decides whether an unpaid one is overdue.
@@ -169,9 +166,7 @@ func Render(d Data, now time.Time) ([]byte, error) {
 	})
 	s.AddPage()
 
-	s.logo(left, 20, 11)
-	s.font("B", 16, ink)
-	s.at(left+14, 20, 60, 11, "Hey Cloud", "L")
+	s.logo(left, 20.5, 10)
 	s.font("B", 20, ink)
 	s.at(columnB, 19, right-columnB, 8, "Invoice", "R")
 	s.font("", 10, muted)

@@ -52,6 +52,10 @@ var (
 	//go:embed message.html
 	page   string
 	layout = template.Must(template.New("message").Parse(page))
+	// logo travels with each email, so that it shows without loading remote images.
+	// Its background is opaque: mail apps with a dark theme would hide the dark letters.
+	//go:embed logo.png
+	logo []byte
 )
 
 func (m Message) normalized() Message {
@@ -186,7 +190,8 @@ func (s SMTP) compose(id, to string, m Message) (*gomail.Msg, error) {
 	msg.Subject(m.normalized().Subject)
 	msg.SetBodyString(gomail.TypeTextPlain, m.text())
 	msg.AddAlternativeString(gomail.TypeTextHTML, html)
-	return msg, nil
+	// The layout refers to it as cid:logo.png.
+	return msg, msg.EmbedReader("logo.png", bytes.NewReader(logo))
 }
 
 // Log prints emails instead of sending them. Only for development: the output
