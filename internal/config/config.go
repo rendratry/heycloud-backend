@@ -113,11 +113,17 @@ func Load() (*Config, error) {
 	var errs []error
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
+	port := get("PORT", "3029")
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		fail("PORT must be a port number, such as 3029")
+	}
+	local := "http://localhost:" + port
+
 	c := &Config{
 		Env:                get("APP_ENV", "development"),
-		HTTPAddr:           get("HTTP_ADDR", ":8080"),
+		HTTPAddr:           ":" + port,
 		WebURL:             strings.TrimRight(get("WEB_URL", "http://localhost:3000"), "/"),
-		APIURL:             strings.TrimRight(get("API_URL", "http://localhost:8080"), "/"),
+		APIURL:             strings.TrimRight(get("API_URL", local), "/"),
 		SitesDomain:        strings.ToLower(get("SITES_DOMAIN", "heysite.cloud")),
 		DBDSN:              get("DB_DSN", ""),
 		JWTSecret:          []byte(get("JWT_SECRET", "")),
@@ -140,7 +146,7 @@ func Load() (*Config, error) {
 		IPaymuCallbackURL:  get("IPAYMU_CALLBACK_URL", ""),
 		GoogleClientID:     get("GOOGLE_CLIENT_ID", ""),
 		GoogleClientSecret: get("GOOGLE_CLIENT_SECRET", ""),
-		GoogleRedirectURL:  get("GOOGLE_REDIRECT_URL", "http://localhost:8080"+GoogleCallbackPath),
+		GoogleRedirectURL:  get("GOOGLE_REDIRECT_URL", local+GoogleCallbackPath),
 
 		SMTPHost:     get("SMTP_HOST", ""),
 		SMTPUsername: get("SMTP_USERNAME", ""),

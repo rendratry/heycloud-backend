@@ -11,5 +11,5 @@ COPY --from=build /out/server /server
 # A volume mounted here takes over the owner of the folder.
 COPY --from=build --chown=nonroot:nonroot /out/uploads /data/uploads
 ENV UPLOAD_DIR=/data/uploads
-EXPOSE 8080
+EXPOSE 3029
 ENTRYPOINT ["/server"]

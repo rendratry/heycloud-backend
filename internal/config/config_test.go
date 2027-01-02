@@ -7,7 +7,7 @@ import (
 
 func setValid(t *testing.T) {
 	for k, v := range map[string]string{"DB_DSN": "x", "JWT_SECRET": strings.Repeat("a", 32), "ENCRYPTION_MASTER_KEY": strings.Repeat("ab", 32),
-		"APP_ENV": "development", "ORCHESTRATOR_MODE": "mock", "IPAYMU_VA": "", "IPAYMU_API_KEY": "", "CLOUDFLARE_API_TOKEN": "", "CLOUDFLARE_ZONE_ID": "", "RNA_RESELLER_ID": "", "RNA_API_KEY": "", "SUPERADMIN_EMAIL": "", "SUPERADMIN_PASSWORD": "",
+		"PORT": "", "API_URL": "", "APP_ENV": "development", "ORCHESTRATOR_MODE": "mock", "IPAYMU_VA": "", "IPAYMU_API_KEY": "", "CLOUDFLARE_API_TOKEN": "", "CLOUDFLARE_ZONE_ID": "", "RNA_RESELLER_ID": "", "RNA_API_KEY": "", "SUPERADMIN_EMAIL": "", "SUPERADMIN_PASSWORD": "",
 		"GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "GOOGLE_REDIRECT_URL": "", "BACKUP_S3_ENDPOINT": "", "BACKUP_S3_REGION": "",
 		"BACKUP_S3_BUCKET": "", "BACKUP_S3_ACCESS_KEY_ID": "", "BACKUP_S3_SECRET_ACCESS_KEY": "", "BACKUP_RETENTION_DAYS": ""} {
 		t.Setenv(k, v)
@@ -87,6 +87,23 @@ func TestLoadGoogle(t *testing.T) {
 	t.Setenv("APP_ENV", "staging")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "https://") {
 		t.Errorf("plain http must be refused outside development, got %v", err)
+	}
+}
+
+func TestLoadPort(t *testing.T) {
+	setValid(t)
+	for value, want := range map[string]string{"": "3029", "4000": "4000"} {
+		t.Setenv("PORT", value)
+		c, err := Load()
+		if err != nil || c.HTTPAddr != ":"+want || c.APIURL != "http://localhost:"+want {
+			t.Fatalf("PORT=%q: %+v, %v", value, c, err)
+		}
+	}
+	for _, value := range []string{":3029", "0", "70000"} {
+		t.Setenv("PORT", value)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PORT") {
+			t.Errorf("PORT=%q must be refused, got %v", value, err)
+		}
 	}
 }
 

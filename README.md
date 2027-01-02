@@ -32,7 +32,7 @@ docker compose --env-file .env -f deploy/docker-compose.yml up -d mysql
 go run ./cmd/server
 ```
 
-The API listens on `http://localhost:8080`. Startup applies migrations and seeds a superadmin, the default catalogue (**placeholder prices**), three page templates and, in mock mode, two sample nodes. Seeding never overwrites existing data. `server migrate` and `server seed` run those steps alone.
+The API listens on `http://localhost:3029`. Startup applies migrations and seeds a superadmin, the default catalogue (**placeholder prices**), three page templates and, in mock mode, two sample nodes. Seeding never overwrites existing data. `server migrate` and `server seed` run those steps alone.
 
 By default nothing outside your machine is touched: nodes and payments are simulated.
 
@@ -262,7 +262,7 @@ Deleting the registration at `/admin/github` disconnects every client. Running s
 Clients can use "Lanjutkan dengan Google" next to email and password. The button appears once the credentials below are set.
 
 1. In the [Google Cloud console](https://console.cloud.google.com/auth/clients), configure the consent screen (audience: External) and create an OAuth client of type **Web application**.
-2. Add the authorized redirect URIs `https://api.heycloud.id/api/v1/auth/google/callback` and, for local work, `http://localhost:8080/api/v1/auth/google/callback`. No JavaScript origins are needed.
+2. Add the authorized redirect URIs `https://api.heycloud.id/api/v1/auth/google/callback` and, for local work, `http://localhost:3029/api/v1/auth/google/callback`. No JavaScript origins are needed.
 3. Put the values in the API's environment as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and set `GOOGLE_REDIRECT_URL` to the URI of that environment. Restart the API.
 4. Set the app's publishing status to **In production**. While it is in testing, only the test users you list can sign in.
 
@@ -571,14 +571,14 @@ Without a key, domains are simulated in development and not sold elsewhere.
    docker network create heycloud
    docker run -d --name clamav --restart unless-stopped --network heycloud -v clamav-data:/var/lib/clamav clamav/clamav:stable
    docker run -d --name heycloud-api --restart unless-stopped --network heycloud --env-file .env \
-     -v heycloud-uploads:/data/uploads -p 127.0.0.1:8080:8080 heycloud-api
-   curl http://127.0.0.1:8080/healthz
+     -v heycloud-uploads:/data/uploads -p 127.0.0.1:3029:3029 heycloud-api
+   curl http://127.0.0.1:3029/healthz
    ```
 
    The `heycloud-uploads` volume holds the projects that clients sent as a ZIP. Without it they are lost when the container is replaced. A `DB_DSN` on `127.0.0.1` would mean the container itself, so use an address that it can reach. ClamAV needs a few minutes for its first start.
 
    Docker reads `--env-file` literally, so write values without quotes there, also those with spaces.
-5. Put a reverse proxy with HTTPS in front as `api.heycloud.id`. With Caddy: `api.heycloud.id { reverse_proxy 127.0.0.1:8080 }`.
+5. Put a reverse proxy with HTTPS in front as `api.heycloud.id`. With Caddy: `api.heycloud.id { reverse_proxy 127.0.0.1:3029 }`.
 6. Deploy the website (see its README) with `NEXT_PUBLIC_API_URL=https://api.heycloud.id`.
 7. Sign in at `/admin`, connect an authenticator app, save the recovery codes, set the real prices at `/admin/packages`, and add the first nodes with the tags `umkm-shared` and `high-cpu`. Register Hey Cloud on GitHub at `/admin/github` (see *GitHub*).
 
@@ -593,7 +593,7 @@ Add them under *Settings > Environments > main > Environment secrets*, and limit
 - **Docker Hub and VPS:** `DOCKER_USERNAME`, `DOCKER_TOKEN` (with write access), `SERVER`, `SERVER_USERNAME`, `SERVER_PASSWORD`, `SERVER_PORT` (22 when empty). The user must be allowed to run Docker.
 - **Required:** `DB_DSN`, `JWT_SECRET`, `ENCRYPTION_MASTER_KEY`, `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD`, `IPAYMU_VA`, `IPAYMU_API_KEY`.
 - **Needed for emails, client addresses and ZIP uploads:** `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`, `CLAMAV_ADDR`.
-- **Optional:** `SMTP_PORT`, `MAIL_REPLY_TO`, `GOOGLE_*`, `RNA_*`, `BACKUP_S3_*`, `ACME_EMAIL`, `ALERT_EMAILS`, `INVOICE_SELLER_*`. To try the iPaymu sandbox first, set `APP_ENV` to `staging` and `IPAYMU_ENV` to `sandbox`.
+- **Optional:** `PORT` (3029 when empty; the proxy on the server must point to the same one), `SMTP_PORT`, `MAIL_REPLY_TO`, `GOOGLE_*`, `RNA_*`, `BACKUP_S3_*`, `ACME_EMAIL`, `ALERT_EMAILS`, `INVOICE_SELLER_*`. To try the iPaymu sandbox first, set `APP_ENV` to `staging` and `IPAYMU_ENV` to `sandbox`.
 
 The addresses, such as `https://api.heycloud.id`, are in the workflow itself. A new setting of the API must be added there too, or it never reaches the server.
 
