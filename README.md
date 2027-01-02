@@ -359,7 +359,9 @@ Clients open tickets at `/dashboard/support`, optionally about one of their serv
 
 ## Page templates
 
-Templates live in the `site_templates` table, and a superadmin manages them at `/admin/templates` in the console. No release is needed. `internal/sitepage/builtin` only seeds an empty table.
+Templates live in the `site_templates` table, and a superadmin manages them at `/admin/templates` in the console. No release is needed. The ones in `internal/sitepage/builtin` are added on startup, each of them once: `seeded_templates` remembers which an installation has received, so new ones arrive with a release and deleted ones stay away. To add one, put its `.html` and `.json` there and its name at the end of the list in `Builtin()`. When a release changes a built-in page, startup also replaces the stored one if nobody has edited its HTML: add the SHA-256 of the old page to `retired` in `internal/sitepage/sitepage.go`, and keep every old field, because clients have content in them. The photos of the samples are in the website's repository, in `public/templates/photos`.
+
+In the dashboard, clients edit each list one row at a time, such as their products. A list whose columns include `price` and `label` gets a sold-out switch, which writes `Habis` in `label`; the page decides how to show that. `POST /deployments/{id}/content/preview` renders content that was not published yet.
 
 A template is one HTML page in Go [`html/template`](https://pkg.go.dev/html/template) syntax plus the fields clients fill in. `{{.site_name}}` and `{{.whatsapp}}` are always available; every other value needs a field. Lists are looped over, and the page's own values are reached with `$` inside:
 

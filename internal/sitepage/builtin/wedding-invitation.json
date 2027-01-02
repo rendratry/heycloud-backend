@@ -1,0 +1,271 @@
+{
+  "name": "Undangan Pernikahan",
+  "description": "Undangan digital dengan nama tamu, hitung mundur, acara dan peta, cerita, galeri, amplop digital, dan konfirmasi kehadiran lewat WhatsApp.",
+  "fields": [
+    {
+      "key": "tagline",
+      "label": "Kalimat di atas nama",
+      "hint": "Misalnya Undangan pernikahan.",
+      "type": "text"
+    },
+    {
+      "key": "photo_url",
+      "label": "Foto sampul",
+      "hint": "Foto berdua yang lebar tampil paling baik. Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "event_date",
+      "label": "Tanggal dan jam acara",
+      "hint": "Tulis seperti 12-06-2027 08.00. Dipakai untuk hitung mundur.",
+      "type": "text"
+    },
+    {
+      "key": "greeting_title",
+      "label": "Salam pembuka",
+      "hint": "Misalnya Assalamu'alaikum atau Salam sejahtera.",
+      "type": "text"
+    },
+    {
+      "key": "greeting",
+      "label": "Kalimat undangan",
+      "hint": "",
+      "type": "textarea"
+    },
+    {
+      "key": "bride_name",
+      "label": "Nama lengkap mempelai wanita",
+      "hint": "",
+      "type": "text"
+    },
+    {
+      "key": "bride_parents",
+      "label": "Orang tua mempelai wanita",
+      "hint": "Misalnya Putri dari Bapak Hendra dan Ibu Lestari.",
+      "type": "textarea"
+    },
+    {
+      "key": "bride_photo_url",
+      "label": "Foto mempelai wanita",
+      "hint": "Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "groom_name",
+      "label": "Nama lengkap mempelai pria",
+      "hint": "",
+      "type": "text"
+    },
+    {
+      "key": "groom_parents",
+      "label": "Orang tua mempelai pria",
+      "hint": "Misalnya Putra dari Bapak Agus dan Ibu Ratna.",
+      "type": "textarea"
+    },
+    {
+      "key": "groom_photo_url",
+      "label": "Foto mempelai pria",
+      "hint": "Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "quote",
+      "label": "Ayat atau kutipan",
+      "hint": "Boleh dikosongkan.",
+      "type": "textarea"
+    },
+    {
+      "key": "quote_source",
+      "label": "Sumber kutipan",
+      "hint": "Misalnya QS. Ar-Rum: 21.",
+      "type": "text"
+    },
+    {
+      "key": "events",
+      "label": "Acara",
+      "hint": "Misalnya akad nikah dan resepsi.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "name",
+          "label": "Nama acara",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "time",
+          "label": "Waktu",
+          "hint": "Misalnya Sabtu, 12 Juni 2027, pukul 08.00 WIB.",
+          "type": "textarea"
+        },
+        {
+          "key": "place",
+          "label": "Tempat",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "address",
+          "label": "Alamat",
+          "hint": "",
+          "type": "textarea"
+        },
+        {
+          "key": "maps_url",
+          "label": "Tautan Google Maps",
+          "hint": "Salin dari tombol Bagikan di Google Maps.",
+          "type": "url"
+        }
+      ]
+    },
+    {
+      "key": "story",
+      "label": "Cerita berdua",
+      "hint": "Boleh dikosongkan.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "title",
+          "label": "Judul",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "description",
+          "label": "Cerita",
+          "hint": "",
+          "type": "textarea"
+        }
+      ]
+    },
+    {
+      "key": "gallery",
+      "label": "Galeri foto",
+      "hint": "Foto tampil sesuai urutan di sini.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "photo_url",
+          "label": "Foto",
+          "hint": "",
+          "type": "image"
+        },
+        {
+          "key": "caption",
+          "label": "Keterangan",
+          "hint": "Boleh dikosongkan.",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "gifts",
+      "label": "Amplop digital",
+      "hint": "Nomor rekening atau dompet digital. Boleh dikosongkan.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "bank",
+          "label": "Bank atau dompet digital",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "number",
+          "label": "Nomor",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "name",
+          "label": "Atas nama",
+          "hint": "",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "closing",
+      "label": "Kalimat penutup",
+      "hint": "",
+      "type": "text"
+    }
+  ],
+  "sample_name": "Nadia & Rizky",
+  "sample": {
+    "tagline": "Undangan pernikahan",
+    "photo_url": "https://heycloud.id/templates/photos/nikah-utama.webp",
+    "event_date": "12-06-2027 08.00",
+    "greeting_title": "Assalamu'alaikum",
+    "greeting": "Dengan memohon rahmat dan rida Allah, kami mengundang Bapak, Ibu, dan Saudara untuk hadir di hari pernikahan kami.",
+    "bride_name": "Nadia Putri Lestari",
+    "bride_parents": "Putri pertama dari\nBapak Hendra Wijaya dan Ibu Sri Lestari",
+    "groom_name": "Rizky Aditya Pratama",
+    "groom_parents": "Putra kedua dari\nBapak Agus Pratama dan Ibu Ratna Dewi",
+    "quote": "Dan di antara tanda-tanda kebesaran-Nya ialah Dia menciptakan pasangan-pasangan untukmu dari jenismu sendiri, agar kamu cenderung dan merasa tenteram kepadanya.",
+    "quote_source": "QS. Ar-Rum: 21",
+    "events": [
+      {
+        "name": "Akad nikah",
+        "time": "Sabtu, 12 Juni 2027\n08.00 - 10.00 WIB",
+        "place": "Masjid Al-Hikmah",
+        "address": "Jl. Cempaka No. 8, Bandung"
+      },
+      {
+        "name": "Resepsi",
+        "time": "Sabtu, 12 Juni 2027\n11.00 - 14.00 WIB",
+        "place": "Gedung Graha Kencana",
+        "address": "Jl. Anggrek Raya No. 21, Bandung"
+      }
+    ],
+    "story": [
+      {
+        "title": "2021, satu meja di perpustakaan",
+        "description": "Kami sama-sama mengejar skripsi dan berebut colokan yang sama. Rizky mengalah, Nadia membawakan kopi keesokan harinya."
+      },
+      {
+        "title": "2024, pindah kota",
+        "description": "Rizky bekerja di Surabaya. Dua tahun kami bertemu di stasiun, sebulan sekali."
+      },
+      {
+        "title": "2026, lamaran",
+        "description": "Di rumah orang tua Nadia, dengan keluarga yang lebih gugup daripada kami berdua."
+      }
+    ],
+    "gallery": [
+      {
+        "photo_url": "https://heycloud.id/templates/photos/nikah-galeri-1.webp",
+        "caption": ""
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/nikah-galeri-2.webp",
+        "caption": ""
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/nikah-galeri-3.webp",
+        "caption": ""
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/nikah-galeri-4.webp",
+        "caption": ""
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/nikah-galeri-5.webp",
+        "caption": ""
+      }
+    ],
+    "gifts": [
+      {
+        "bank": "BCA",
+        "number": "1234567890",
+        "name": "Nadia Putri Lestari"
+      },
+      {
+        "bank": "GoPay",
+        "number": "081200000000",
+        "name": "Rizky Aditya Pratama"
+      }
+    ],
+    "closing": "Sampai jumpa di hari bahagia kami"
+  }
+}

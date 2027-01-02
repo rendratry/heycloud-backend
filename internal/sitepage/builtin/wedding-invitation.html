@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.site_name}}</title>
+<meta name="description" content="{{if .tagline}}{{.tagline}}{{else}}Undangan pernikahan {{.site_name}}{{end}}">
+<meta property="og:title" content="{{.site_name}}">
+<meta property="og:description" content="{{if .tagline}}{{.tagline}}{{else}}Undangan pernikahan {{.site_name}}{{end}}">
+<meta name="theme-color" content="#22404b">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gilda+Display&family=Mulish:wght@400;600&display=swap">
+<style>
+:root{--ink:#22404b;--muted:#56707a;--mist:#e9eff1;--line:#c7d4d8;--sea:#22404b}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:5.5rem}
+h1,h2,h3,p,ul,ol,dl,dd,figure,blockquote{margin:0;padding:0;overflow-wrap:anywhere}
+ul,ol{list-style:none}
+img{display:block;width:100%;object-fit:cover}
+a{color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+h1,h2{text-wrap:balance}
+[hidden]{display:none!important}
+.text{white-space:pre-line}
+.wa{width:1.25em;height:1.25em;fill:currentColor;flex-shrink:0}
+body{margin:0;font:400 1.0625rem/1.7 Mulish,system-ui,sans-serif;color:var(--ink);background:#fff;text-align:center}
+h1,h2,h3,.names{font-family:"Gilda Display",Georgia,serif;font-weight:400;line-height:1.1}
+h1{font-size:clamp(3.25rem,13vw,7.5rem);letter-spacing:-.02em}
+h2{font-size:clamp(2.1rem,6vw,3.5rem)}
+h3{font-size:1.75rem}
+.wrap{max-width:66rem;margin:0 auto;padding:0 1.5rem}
+.narrow{max-width:40rem}
+section{padding:clamp(4.5rem,10vw,8rem) 0}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:.6rem;min-height:3.1rem;padding:.6rem 1.75rem;border:1px solid currentColor;border-radius:2rem;background:none;font-weight:600;text-decoration:none;transition:background .2s}
+.button:hover{background:#22404b14}
+.button.full{background:var(--sea);border-color:var(--sea);color:#fff}
+.button.full:hover{background:#16303a}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #d08a2e;outline-offset:3px}
+.cover{position:relative;display:grid;align-items:end;min-height:100svh;padding:0;background:var(--sea);color:#fff;overflow:hidden}
+.cover>img{position:absolute;inset:0;height:100%;object-position:50% 12%}
+.cover.photo::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,#11262ef2,#11262e8c 50%,#11262e1a)}
+.cover .wrap{position:relative;z-index:1;width:100%;padding-top:6rem;padding-bottom:clamp(3rem,8vh,6rem)}
+.cover:not(.photo) .wrap{align-self:center}
+.cover p{font-size:1.15rem}
+.cover h1{margin:.75rem 0 1rem}
+.guest{margin:2rem 0 1.5rem}
+.guest b{display:block;font-size:1.35rem}
+.cover .button{background:#fff;border-color:#fff;color:var(--ink)}
+.cover .button:hover{background:var(--mist)}
+body.closed{overflow:hidden;height:100svh}
+body.closed>:not(.cover):not(script){display:none}
+.count{display:flex;justify-content:center;gap:clamp(1rem,5vw,3.5rem);margin:2.5rem 0}
+.count b{display:block;font:400 clamp(2.25rem,8vw,4rem)/1 "Gilda Display",Georgia,serif;font-variant-numeric:tabular-nums}
+.count span{color:var(--muted)}
+.verse{background:var(--mist)}
+.verse blockquote{font:400 clamp(1.3rem,3vw,1.75rem)/1.5 "Gilda Display",Georgia,serif;text-wrap:pretty}
+.verse figcaption{margin-top:1.5rem;color:var(--muted)}
+.couple{display:grid;gap:2.5rem;align-items:start}
+.amp{align-self:center}
+.couple img{width:min(100%,18rem);aspect-ratio:3/4;margin:0 auto 1.75rem;border-radius:9rem 9rem .5rem .5rem}
+.couple .names{font-size:clamp(2rem,5vw,3rem)}
+.couple p{margin-top:.75rem;color:var(--muted)}
+.amp{font:400 4rem/1 "Gilda Display",Georgia,serif;color:#8ea7b0}
+.events{background:var(--sea);color:#fff}
+.events ul{display:grid;gap:3rem;margin-top:3rem}
+.events li p{color:#cfdce0}
+.events li b{display:block;margin:.9rem 0 .5rem;font-size:1.2rem}
+.events .button{margin-top:1.25rem}
+.events .button:hover{background:#ffffff1f}
+.story ol{margin-top:3rem;text-align:left;border-left:1px solid var(--line)}
+.story li{position:relative;padding:0 0 2.5rem 2rem}
+.story li:last-child{padding-bottom:0}
+.story li::before{content:"";position:absolute;left:-.3rem;top:.75rem;width:.6rem;height:.6rem;border-radius:50%;background:var(--sea)}
+.story .text{margin-top:.5rem;color:var(--muted)}
+.gallery{display:grid;gap:.5rem;grid-template-columns:repeat(2,1fr)}
+.gallery img{height:100%;aspect-ratio:4/5}
+.gallery li:nth-child(5n+1){grid-column:1/-1}
+.gallery li:nth-child(5n+1) img{aspect-ratio:3/2}
+.reply{background:var(--mist)}
+.form{display:grid;gap:1.1rem;margin:2.5rem 0 0;text-align:left;grid-template-columns:repeat(2,minmax(0,1fr))}
+.form label{font-weight:600}
+.form .wide{grid-column:1/-1}
+.form input,.form select,.form textarea{display:block;width:100%;min-height:3rem;margin-top:.35rem;padding:.65rem .9rem;border:1px solid #93a9b1;border-radius:.5rem;background:#fff;font-weight:400}
+.form textarea{min-height:7rem}
+.gifts ul{display:grid;gap:1rem;margin-top:2.5rem}
+.gifts li{padding:1.5rem;border:1px solid var(--line);border-radius:.75rem}
+.gifts .number{font-size:1.4rem;font-weight:600;letter-spacing:.03em;font-variant-numeric:tabular-nums}
+.gifts .button{min-height:2.75rem;margin-top:1rem}
+.note{margin-top:1.25rem;color:var(--muted)}
+footer{background:var(--sea);color:#fff;padding:5rem 1.5rem}
+footer .names{margin-top:1rem;font-size:clamp(2rem,6vw,3.25rem)}
+dialog{border:0;padding:0;background:none;max-width:min(94vw,80rem);color:#fff}
+dialog::backdrop{background:#0b0d0ef0}
+dialog img{width:auto;max-width:100%;max-height:84svh;margin:auto;object-fit:contain}
+dialog p{padding:.9rem 0;text-align:center}
+.close{position:fixed;top:1rem;right:1rem;width:3rem;height:3rem;border:0;border-radius:50%;background:#fff;color:#111;font-size:1.6rem;line-height:1}
+[data-zoom]{display:block;width:100%;padding:0;border:0;background:none;text-align:left;cursor:zoom-in}
+@media(min-width:48rem){
+.couple{grid-template-columns:1fr auto 1fr}
+.events ul{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+.events li+li{border-left:1px solid #ffffff38}
+.gallery{grid-template-columns:repeat(4,1fr);gap:.75rem}
+.gallery li:nth-child(5n+1){grid-column:span 2;grid-row:span 2}
+.gallery li:nth-child(5n+1) img{aspect-ratio:auto}
+.gifts ul{grid-template-columns:repeat(auto-fit,minmax(16rem,1fr))}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="cover{{if .photo_url}} photo{{end}}">
+{{if .photo_url}}<img src="{{.photo_url}}" alt="" fetchpriority="high">{{end}}
+<div class="wrap">
+<p>{{if .tagline}}{{.tagline}}{{else}}Undangan pernikahan{{end}}</p>
+<h1>{{.site_name}}</h1>
+{{if .event_date}}<p data-date="{{.event_date}}">{{.event_date}}</p>{{end}}
+<div class="guest" hidden>Kepada Yth.<b></b></div>
+<button class="button" id="open" type="button" style="margin-top:1.5rem" hidden>Buka undangan</button>
+</div>
+</div>
+<section id="isi"><div class="wrap narrow">
+<h2>{{if .greeting_title}}{{.greeting_title}}{{else}}Kami mengundang Anda{{end}}</h2>
+<p class="text" style="margin-top:1.5rem">{{if .greeting}}{{.greeting}}{{else}}Merupakan kebahagiaan bagi kami apabila Anda berkenan hadir dan memberikan doa restu.{{end}}</p>
+{{if .event_date}}<div class="count" data-count="{{.event_date}}" hidden><div><b></b><span>hari</span></div><div><b></b><span>jam</span></div><div><b></b><span>menit</span></div><div><b></b><span>detik</span></div></div>{{end}}
+</div></section>
+{{if or .bride_name .groom_name}}<section style="padding-top:0"><div class="wrap couple">
+<div>{{if .bride_photo_url}}<img src="{{.bride_photo_url}}" alt="" loading="lazy">{{end}}<div class="names">{{.bride_name}}</div>{{if .bride_parents}}<p class="text">{{.bride_parents}}</p>{{end}}</div>
+{{if and .bride_name .groom_name}}<div class="amp" aria-hidden="true">&amp;</div>{{end}}
+<div>{{if .groom_photo_url}}<img src="{{.groom_photo_url}}" alt="" loading="lazy">{{end}}<div class="names">{{.groom_name}}</div>{{if .groom_parents}}<p class="text">{{.groom_parents}}</p>{{end}}</div>
+</div></section>{{end}}
+{{if .quote}}<section class="verse"><div class="wrap narrow"><figure><blockquote class="text">{{.quote}}</blockquote>{{if .quote_source}}<figcaption>{{.quote_source}}</figcaption>{{end}}</figure></div></section>{{end}}
+{{if .events}}<section id="acara" class="events"><div class="wrap">
+<h2>Waktu dan tempat</h2>
+<ul>{{range .events}}<li><h3>{{.name}}</h3>{{if .time}}<b class="text">{{.time}}</b>{{end}}{{if .place}}<p>{{.place}}</p>{{end}}{{if .address}}<p class="text">{{.address}}</p>{{end}}
+{{if or .maps_url .address}}<a class="button" href="{{if .maps_url}}{{.maps_url}}{{else}}https://www.google.com/maps/search/?api=1&amp;query={{.address}}{{end}}" target="_blank" rel="noopener">Petunjuk arah</a>{{end}}</li>
+{{end}}</ul>
+</div></section>{{end}}
+{{if .story}}<section class="story"><div class="wrap narrow">
+<h2>Cerita kami</h2>
+<ol>{{range .story}}<li><h3>{{.title}}</h3>{{if .description}}<p class="text">{{.description}}</p>{{end}}</li>
+{{end}}</ol>
+</div></section>{{end}}
+{{if .gallery}}<section{{if .story}} style="padding-top:0"{{end}}><div class="wrap"><ul class="gallery">
+{{range .gallery}}{{if .photo_url}}<li><button type="button" data-zoom style="height:100%"><img src="{{.photo_url}}" alt="{{if .caption}}{{.caption}}{{else}}{{$.site_name}}{{end}}" loading="lazy"></button></li>
+{{end}}{{end}}</ul></div></section>{{end}}
+{{if .whatsapp}}<section id="konfirmasi" class="reply" data-phone="{{.whatsapp}}" data-site="{{.site_name}}"><div class="wrap narrow">
+<h2>Konfirmasi kehadiran</h2>
+<div class="form">
+<label class="wide">Nama<input id="r-name" autocomplete="name" maxlength="80" required></label>
+<label>Kehadiran<select id="r-come"><option>Hadir</option><option>Tidak bisa hadir</option><option>Belum pasti</option></select></label>
+<label>Jumlah tamu<input id="r-people" type="number" min="1" max="20" value="1" inputmode="numeric" required></label>
+<label class="wide">Ucapan dan doa<textarea id="r-wish" maxlength="600"></textarea></label>
+<button class="button full wide" type="button"><svg class="wa" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg> Kirim lewat WhatsApp</button>
+</div>
+</div></section>{{end}}
+{{if .gifts}}<section class="gifts"><div class="wrap narrow">
+<h2>Tanda kasih</h2>
+<p class="note">Kehadiran dan doa Anda sudah lebih dari cukup. Bagi yang ingin memberi tanda kasih, dapat melalui:</p>
+<ul>{{range .gifts}}<li><div>{{.bank}}</div><div class="number">{{.number}}</div><div>a.n. {{.name}}</div><button class="button" type="button" data-copy="{{.number}}">Salin nomor</button></li>
+{{end}}</ul>
+</div></section>{{end}}
+<footer><p>{{if .closing}}{{.closing}}{{else}}Terima kasih atas doa dan kehadiran Anda{{end}}</p><div class="names">{{.site_name}}</div></footer>
+<dialog id="zoom" aria-label="Foto"><img alt=""><p></p><button class="close" type="button" aria-label="Tutup">&times;</button></dialog>
+<script>
+(function(){
+var zoom=document.getElementById('zoom');
+document.querySelectorAll('[data-zoom]').forEach(function(b){b.addEventListener('click',function(){
+var from=b.querySelector('img'),to=zoom.querySelector('img');
+to.src=from.src;to.alt=from.alt;zoom.querySelector('p').textContent=from.alt;zoom.showModal();
+})});
+zoom.addEventListener('click',function(e){if(e.target.tagName!=='IMG')zoom.close()});
+function rupiah(text){
+  var m=/^\s*(?:rp\.?\s*)?(\d{1,3}(?:\.\d{3})+|\d{3,})(?:,00|,-)?\s*(?:\/.*)?$/i.exec(text);
+  return m?Number(m[1].replace(/\./g,'')):null;
+}
+function money(n){return 'Rp '+Math.round(n).toLocaleString('id-ID')}
+function today(){var now=new Date();return new Date(now-now.getTimezoneOffset()*6e4).toISOString().slice(0,10)}
+function longDate(value){return new Date(value+'T00:00').toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function valid(box){return Array.from(box.querySelectorAll('input,select,textarea')).every(function(i){return i.reportValidity()})}
+function send(phone,text){window.open('https://wa.me/'+phone+'?text='+encodeURIComponent(text),'_blank','noopener')}
+
+// The invitation stays closed until the guest opens it, as on paper.
+var open=document.getElementById('open'),guest=document.querySelector('.guest');
+document.body.classList.add('closed');
+open.hidden=false;
+open.addEventListener('click',function(){document.body.classList.remove('closed');document.getElementById('isi').scrollIntoView()});
+// Each guest can get a link with their own name: ?to=Budi
+var to=new URLSearchParams(location.search).get('to');
+if(to){guest.querySelector('b').textContent=to.slice(0,80);guest.hidden=false}
+
+// "12-06-2027 08.00"
+function parse(text){
+  var m=/^\s*(\d{1,2})[-\/. ](\d{1,2})[-\/. ](\d{4})(?:[ ,]+(\d{1,2})[.:](\d{2}))?/.exec(text);
+  return m?new Date(+m[3],m[2]-1,+m[1],+(m[4]||0),+(m[5]||0)):null;
+}
+document.querySelectorAll('[data-date]').forEach(function(e){
+  var d=parse(e.dataset.date);
+  if(d)e.textContent=d.toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+});
+var count=document.querySelector('[data-count]'),day=count&&parse(count.dataset.count);
+if(day){
+  var tick=function(){
+    var s=Math.floor((day-Date.now())/1000);
+    if(s<0){count.hidden=true;return}
+    count.hidden=false;
+    [Math.floor(s/86400),Math.floor(s/3600)%24,Math.floor(s/60)%60,s%60].forEach(function(n,i){count.querySelectorAll('b')[i].textContent=n});
+    setTimeout(tick,1000);
+  };
+  tick();
+}
+document.querySelectorAll('[data-copy]').forEach(function(b){b.addEventListener('click',function(){
+  var done=function(){b.textContent='Tersalin';setTimeout(function(){b.textContent='Salin nomor'},2000)};
+  var old=function(){var t=document.createElement('textarea');t.value=b.dataset.copy;document.body.append(t);t.select();if(document.execCommand('copy'))done();t.remove()};
+  navigator.clipboard?navigator.clipboard.writeText(b.dataset.copy).then(done,old):old();
+})});
+var reply=document.getElementById('konfirmasi');
+if(!reply)return;
+if(to)document.getElementById('r-name').value=to.slice(0,80);
+var come=document.getElementById('r-come'),people=document.getElementById('r-people');
+come.addEventListener('change',function(){people.closest('label').hidden=come.value!=='Hadir'});
+reply.querySelector('.button').addEventListener('click',function(){
+  if(!valid(reply))return;
+  var text='Konfirmasi undangan '+reply.dataset.site+'\n\nNama: '+document.getElementById('r-name').value+'\nKehadiran: '+come.value;
+  if(come.value==='Hadir')text+='\nJumlah tamu: '+people.value;
+  var wish=document.getElementById('r-wish').value.trim();
+  if(wish)text+='\n\n'+wish;
+  send(reply.dataset.phone,text);
+});
+})();
+</script>
+</body>
+</html>

@@ -810,7 +810,7 @@ func (f *fakeExecutor) lastPage() string {
 func TestTemplates(t *testing.T) {
 	e := newEnv(t)
 	admin, budi, sari, anyone := e.admin(), e.client("budi@example.com"), e.client("sari@example.com"), e.anonymous()
-	if _, list, _ := anyone.do("GET", "/templates", nil); len(list["data"].([]any)) != 3 {
+	if _, list, _ := anyone.do("GET", "/templates", nil); len(list["data"].([]any)) != 9 {
 		t.Fatalf("unexpected templates %v", list)
 	}
 	res, err := http.Get(e.url + "/api/v1/templates/2/preview")
@@ -837,6 +837,17 @@ func TestTemplates(t *testing.T) {
 	sari.want(404, "PUT", content, object{"content": object{"title": "x"}})
 	budi.want(422, "PUT", content, object{"content": object{"title": 5}})
 	budi.want(200, "PUT", content, object{"content": object{"title": "Buka <hari> ini"}})
+
+	// A preview shows unsaved content, and saves nothing.
+	draft := object{"content": object{"title": "Coba"}}
+	if got := budi.want(200, "POST", content+"/preview", draft); got["html"] != "<h1>Toko Budi</h1><p>Coba</p>" {
+		t.Fatalf("unexpected preview %v", got)
+	}
+	budi.want(422, "POST", content+"/preview", object{"content": object{"title": 5}})
+	sari.want(404, "POST", content+"/preview", draft)
+	if got := budi.want(200, "GET", content, nil)["content"].(object); got["title"] != "Buka <hari> ini" {
+		t.Fatalf("a preview must not be saved: %v", got)
+	}
 	budi.want(200, "POST", fmt.Sprintf("/dev/invoices/%d/simulate-payment", inv), nil)
 	if d := admin.awaitStatus(ids[0], "active"); d["template_name"] != "Undangan" {
 		t.Fatalf("unexpected deployment %v", d)
@@ -881,7 +892,7 @@ func TestLegacyPagesAreAdopted(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, q := range []string{"UPDATE deployments SET template_id = NULL, content = NULL, template_type = 'product_catalog'", "DELETE FROM site_templates"} {
+	for _, q := range []string{"UPDATE deployments SET template_id = NULL, content = NULL, template_type = 'product_catalog'", "DELETE FROM site_templates", "DELETE FROM seeded_templates"} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -894,6 +905,45 @@ func TestLegacyPagesAreAdopted(t *testing.T) {
 		t.Fatalf("unexpected deployment %v", d)
 	}
 	client.want(200, "GET", fmt.Sprintf("/deployments/%d/content", id), nil)
+}
+
+// Installations from before the later built-in templates receive each of them
+// once, and a template that staff deleted stays away.
+func TestNewTemplatesAreAddedOnce(t *testing.T) {
+	e := newEnv(t)
+	down, _ := migrations.FS.ReadFile("000038_seeded_templates.down.sql")
+	up, _ := migrations.FS.ReadFile("000038_seeded_templates.up.sql")
+	create, fill, _ := strings.Cut(string(up), ";\n")
+	e.backdate("DELETE FROM site_templates WHERE id > 3 OR id = 2")
+	for _, q := range []string{string(down), create, fill} {
+		if _, err := e.raw(q); err != nil {
+			t.Fatalf("%v: %s", err, q)
+		}
+	}
+	names := func() string {
+		t.Helper()
+		cipher, _ := crypto.New(bytes.Repeat([]byte{1}, 32))
+		if err := service.Seed(t.Context(), &config.Config{OrchestratorMode: "mock"}, e.store, cipher); err != nil {
+			t.Fatal(err)
+		}
+		list, err := e.store.SiteTemplates(t.Context(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := []string{}
+		for _, row := range list {
+			out = append(out, row.Name)
+		}
+		return strings.Join(out, ", ")
+	}
+	want := "Company Profile UMKM, Kafe & Restoran, Undangan Pernikahan, Salon & Barbershop, Villa & Homestay, Perumahan & Properti, Kursus & Bimbel, Portofolio Kreatif"
+	if got := names(); got != want {
+		t.Fatalf("got %s", got)
+	}
+	e.backdate("DELETE FROM site_templates WHERE name = 'Kursus & Bimbel'")
+	if got := names(); got != strings.Replace(want, ", Kursus & Bimbel", "", 1) {
+		t.Fatalf("got %s", got)
+	}
 }
 
 func TestDomainCheck(t *testing.T) {

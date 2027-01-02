@@ -1,0 +1,422 @@
+{
+  "name": "Kursus & Bimbel",
+  "description": "Program belajar per jenjang dengan harga, keunggulan, pengajar, jadwal kelas, tanya jawab, dan formulir pendaftaran lewat WhatsApp.",
+  "fields": [
+    {
+      "key": "logo_url",
+      "label": "Logo",
+      "hint": "Tampil di samping nama usaha. Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "tagline",
+      "label": "Kalimat pembuka",
+      "hint": "Hasil yang didapat siswa.",
+      "type": "text"
+    },
+    {
+      "key": "intro",
+      "label": "Penjelasan singkat",
+      "hint": "Satu atau dua kalimat di bawah kalimat pembuka.",
+      "type": "textarea"
+    },
+    {
+      "key": "photo_url",
+      "label": "Foto utama",
+      "hint": "Foto suasana belajar. Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "stats",
+      "label": "Angka usaha",
+      "hint": "Dua sampai empat angka, misalnya jumlah siswa.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "value",
+          "label": "Angka",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "label",
+          "label": "Keterangan",
+          "hint": "",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "programs",
+      "label": "Program",
+      "hint": "Calon siswa memilih program saat mendaftar.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "name",
+          "label": "Nama program",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "category",
+          "label": "Jenjang atau kategori",
+          "hint": "Misalnya SD, SMP, atau Bahasa.",
+          "type": "text"
+        },
+        {
+          "key": "price",
+          "label": "Harga",
+          "hint": "Misalnya Rp 450.000 / bulan.",
+          "type": "text"
+        },
+        {
+          "key": "schedule",
+          "label": "Jadwal singkat",
+          "hint": "Misalnya 2 kali seminggu, 90 menit.",
+          "type": "text"
+        },
+        {
+          "key": "description",
+          "label": "Penjelasan",
+          "hint": "",
+          "type": "textarea"
+        },
+        {
+          "key": "photo_url",
+          "label": "Foto",
+          "hint": "Boleh dikosongkan.",
+          "type": "image"
+        }
+      ]
+    },
+    {
+      "key": "benefits",
+      "label": "Keunggulan",
+      "hint": "",
+      "type": "list",
+      "columns": [
+        {
+          "key": "title",
+          "label": "Judul",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "description",
+          "label": "Penjelasan",
+          "hint": "",
+          "type": "textarea"
+        }
+      ]
+    },
+    {
+      "key": "about",
+      "label": "Tentang tempat belajar",
+      "hint": "Ceritakan awal berdiri dan cara mengajar Anda.",
+      "type": "textarea"
+    },
+    {
+      "key": "about_photo_url",
+      "label": "Foto tentang usaha",
+      "hint": "Foto tempat, tim, atau proses kerja. Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "teachers",
+      "label": "Pengajar",
+      "hint": "",
+      "type": "list",
+      "columns": [
+        {
+          "key": "name",
+          "label": "Nama",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "subject",
+          "label": "Mata pelajaran",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "photo_url",
+          "label": "Foto",
+          "hint": "Boleh dikosongkan.",
+          "type": "image"
+        }
+      ]
+    },
+    {
+      "key": "schedule",
+      "label": "Jadwal kelas",
+      "hint": "",
+      "type": "list",
+      "columns": [
+        {
+          "key": "day",
+          "label": "Hari",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "time",
+          "label": "Jam",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "class",
+          "label": "Kelas",
+          "hint": "",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "testimonials",
+      "label": "Ulasan pelanggan",
+      "hint": "Pakai ulasan asli, dengan izin orangnya.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "quote",
+          "label": "Ulasan",
+          "hint": "",
+          "type": "textarea"
+        },
+        {
+          "key": "name",
+          "label": "Nama",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "role",
+          "label": "Keterangan",
+          "hint": "Misalnya kota atau pekerjaannya.",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "faq",
+      "label": "Tanya jawab",
+      "hint": "Pertanyaan yang sering Anda terima.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "question",
+          "label": "Pertanyaan",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "answer",
+          "label": "Jawaban",
+          "hint": "",
+          "type": "textarea"
+        }
+      ]
+    },
+    {
+      "key": "address",
+      "label": "Alamat",
+      "hint": "",
+      "type": "textarea"
+    },
+    {
+      "key": "maps_url",
+      "label": "Tautan Google Maps",
+      "hint": "Salin dari tombol Bagikan di Google Maps.",
+      "type": "url"
+    },
+    {
+      "key": "hours",
+      "label": "Jam layanan",
+      "hint": "Satu baris untuk satu jadwal.",
+      "type": "textarea"
+    },
+    {
+      "key": "instagram_url",
+      "label": "Tautan Instagram",
+      "hint": "Misalnya https://instagram.com/namausaha.",
+      "type": "url"
+    },
+    {
+      "key": "tiktok_url",
+      "label": "Tautan TikTok",
+      "hint": "Misalnya https://tiktok.com/@namausaha.",
+      "type": "url"
+    }
+  ],
+  "sample_name": "Rumah Belajar Pintar",
+  "sample": {
+    "tagline": "Belajar sampai benar-benar paham",
+    "intro": "Kelas kecil untuk siswa SD sampai persiapan UTBK. Paling banyak delapan anak per kelas.",
+    "photo_url": "https://heycloud.id/templates/photos/kursus-utama.webp",
+    "stats": [
+      {
+        "value": "8",
+        "label": "siswa paling banyak per kelas"
+      },
+      {
+        "value": "14",
+        "label": "pengajar"
+      },
+      {
+        "value": "2016",
+        "label": "tahun berdiri"
+      },
+      {
+        "value": "640",
+        "label": "alumni"
+      }
+    ],
+    "programs": [
+      {
+        "name": "Calistung dan SD",
+        "category": "SD",
+        "price": "Rp 350.000 / bulan",
+        "schedule": "2 kali seminggu, 60 menit",
+        "description": "Membaca, berhitung, dan pendampingan tugas sekolah.",
+        "photo_url": "https://heycloud.id/templates/photos/kursus-sd.webp"
+      },
+      {
+        "name": "Reguler SMP",
+        "category": "SMP",
+        "price": "Rp 450.000 / bulan",
+        "schedule": "2 kali seminggu, 90 menit",
+        "description": "Matematika, IPA, dan Bahasa Inggris mengikuti materi sekolah.",
+        "photo_url": "https://heycloud.id/templates/photos/kursus-smp.webp"
+      },
+      {
+        "name": "Reguler SMA",
+        "category": "SMA",
+        "price": "Rp 550.000 / bulan",
+        "schedule": "3 kali seminggu, 90 menit",
+        "description": "Matematika, Fisika, Kimia, dan Biologi.",
+        "photo_url": "https://heycloud.id/templates/photos/kursus-sma.webp"
+      },
+      {
+        "name": "Persiapan UTBK",
+        "category": "SMA",
+        "price": "Rp 3.200.000 / paket",
+        "schedule": "4 bulan, dengan 6 kali tryout",
+        "description": "Latihan soal, pembahasan, dan pilihan jurusan.",
+        "photo_url": "https://heycloud.id/templates/photos/kursus-utbk.webp"
+      },
+      {
+        "name": "Conversation",
+        "category": "Bahasa Inggris",
+        "price": "Rp 400.000 / bulan",
+        "schedule": "2 kali seminggu, 75 menit",
+        "description": "Berlatih berbicara, bukan menghafal rumus tenses.",
+        "photo_url": "https://heycloud.id/templates/photos/kursus-inggris.webp"
+      },
+      {
+        "name": "Kelas gambar",
+        "category": "Seni",
+        "price": "Rp 300.000 / bulan",
+        "schedule": "Setiap Sabtu, 2 jam",
+        "description": "Pensil, kapur, dan cat air. Alat sudah disediakan.",
+        "photo_url": "https://heycloud.id/templates/photos/kursus-seni.webp"
+      }
+    ],
+    "benefits": [
+      {
+        "title": "Tes awal gratis",
+        "description": "Kami cari dulu bagian mana yang belum dipahami, baru menyusun kelasnya."
+      },
+      {
+        "title": "Laporan tiap bulan",
+        "description": "Orang tua menerima catatan perkembangan dan nilai latihan."
+      },
+      {
+        "title": "Kelas pengganti",
+        "description": "Anak sakit atau ada acara? Pindah ke jadwal lain di minggu yang sama."
+      }
+    ],
+    "about": "Rumah Belajar Pintar berawal dari les matematika di teras rumah Bu Ratri pada 2016, dengan lima anak tetangga.\n\nSekarang kami punya enam ruang kelas, dan aturan lamanya tetap: tidak pindah bab sebelum semua anak bisa menjelaskan dengan kata-katanya sendiri.",
+    "about_photo_url": "https://heycloud.id/templates/photos/kursus-tentang.webp",
+    "teachers": [
+      {
+        "name": "Ratri Wulandari",
+        "subject": "Matematika"
+      },
+      {
+        "name": "Fajar Nugroho",
+        "subject": "Fisika dan Kimia"
+      },
+      {
+        "name": "Melati Sari",
+        "subject": "Bahasa Inggris"
+      },
+      {
+        "name": "Ilham Ramadhan",
+        "subject": "Biologi"
+      },
+      {
+        "name": "Sekar Ayu",
+        "subject": "Calistung"
+      }
+    ],
+    "schedule": [
+      {
+        "day": "Senin dan Rabu",
+        "time": "14.00 - 15.00",
+        "class": "Calistung dan SD"
+      },
+      {
+        "day": "Senin dan Rabu",
+        "time": "15.30 - 17.00",
+        "class": "Reguler SMP"
+      },
+      {
+        "day": "Selasa, Kamis, Jumat",
+        "time": "16.00 - 17.30",
+        "class": "Reguler SMA"
+      },
+      {
+        "day": "Selasa dan Kamis",
+        "time": "18.30 - 19.45",
+        "class": "Conversation"
+      },
+      {
+        "day": "Sabtu",
+        "time": "09.00 - 11.00",
+        "class": "Kelas gambar"
+      }
+    ],
+    "testimonials": [
+      {
+        "quote": "Nilai matematika anak saya naik, tapi yang paling terasa dia tidak lagi menangis waktu mengerjakan PR.",
+        "name": "Ibu Dewi",
+        "role": "Orang tua siswa SD"
+      },
+      {
+        "quote": "Kelasnya sedikit orang, jadi tidak malu bertanya.",
+        "name": "Naufal",
+        "role": "Siswa SMA"
+      }
+    ],
+    "faq": [
+      {
+        "question": "Apakah bisa coba dulu?",
+        "answer": "Bisa. Satu kali pertemuan gratis untuk semua program reguler."
+      },
+      {
+        "question": "Ada biaya pendaftaran?",
+        "answer": "Rp 100.000, sekali saja, sudah termasuk modul bulan pertama."
+      },
+      {
+        "question": "Apakah ada kelas online?",
+        "answer": "Ada untuk SMP, SMA, dan Conversation, dengan jadwal yang sama."
+      }
+    ],
+    "address": "Jl. Kaliurang KM 6 No. 12, Sleman, Yogyakarta",
+    "hours": "Senin sampai Sabtu, 13.00 - 20.00",
+    "instagram_url": "https://instagram.com/"
+  }
+}

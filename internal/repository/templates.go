@@ -61,3 +61,15 @@ func (s *Store) AdoptLegacyPages(ctx context.Context, companyProfile, productCat
 	}
 	return nil
 }
+
+// SeededTemplates lists the built-in templates this installation has received,
+// including those that staff deleted since.
+func (s *Store) SeededTemplates(ctx context.Context) ([]string, error) {
+	out := []string{}
+	return out, s.list(ctx, &out, `SELECT slug FROM seeded_templates`)
+}
+
+func (s *Store) MarkTemplateSeeded(ctx context.Context, slug string) error {
+	_, err := s.exec(ctx, `INSERT INTO seeded_templates (slug, created_at) VALUES (?, ?)`, slug, Now())
+	return err
+}

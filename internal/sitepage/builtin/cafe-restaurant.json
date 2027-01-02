@@ -1,12 +1,37 @@
 {
   "name": "Kafe & Restoran",
-  "description": "Daftar menu makanan dan minuman, jam buka, lokasi, dan tombol reservasi lewat WhatsApp.",
+  "description": "Menu andalan dengan foto, daftar makanan dan minuman, galeri, lokasi, pesan antar, dan reservasi meja lewat WhatsApp.",
   "fields": [
+    { "key": "logo_url", "label": "Logo", "hint": "Tampil di samping nama usaha. Boleh dikosongkan.", "type": "image" },
     { "key": "tagline", "label": "Kalimat pembuka", "hint": "Menu andalan atau suasana tempat Anda.", "type": "text" },
-    { "key": "photo_url", "label": "Foto utama", "hint": "Boleh dikosongkan.", "type": "image" },
+    { "key": "photo_url", "label": "Foto utama", "hint": "Foto mendatar yang lebar tampil paling baik. Boleh dikosongkan.", "type": "image" },
     { "key": "hours", "label": "Jam buka", "hint": "Satu baris untuk satu jadwal.", "type": "textarea" },
     {
-      "key": "food", "label": "Menu makanan", "hint": "", "type": "list",
+      "key": "facilities",
+      "label": "Fasilitas",
+      "hint": "Misalnya Wi-Fi, musala, atau parkir mobil.",
+      "type": "list",
+      "columns": [
+        { "key": "name", "label": "Nama fasilitas", "hint": "", "type": "text" }
+      ]
+    },
+    {
+      "key": "highlights",
+      "label": "Menu andalan",
+      "hint": "Tiga atau empat menu dengan foto.",
+      "type": "list",
+      "columns": [
+        { "key": "name", "label": "Nama menu", "hint": "", "type": "text" },
+        { "key": "price", "label": "Harga", "hint": "Misalnya 28.000.", "type": "text" },
+        { "key": "description", "label": "Keterangan", "hint": "", "type": "text" },
+        { "key": "photo_url", "label": "Foto", "hint": "Boleh dikosongkan.", "type": "image" }
+      ]
+    },
+    {
+      "key": "food",
+      "label": "Menu makanan",
+      "hint": "",
+      "type": "list",
       "columns": [
         { "key": "name", "label": "Nama menu", "hint": "", "type": "text" },
         { "key": "price", "label": "Harga", "hint": "Misalnya 28.000.", "type": "text" },
@@ -14,7 +39,10 @@
       ]
     },
     {
-      "key": "drinks", "label": "Menu minuman", "hint": "", "type": "list",
+      "key": "drinks",
+      "label": "Menu minuman",
+      "hint": "",
+      "type": "list",
       "columns": [
         { "key": "name", "label": "Nama menu", "hint": "", "type": "text" },
         { "key": "price", "label": "Harga", "hint": "Misalnya 18.000.", "type": "text" },
@@ -22,16 +50,55 @@
       ]
     },
     { "key": "menu_note", "label": "Catatan menu", "hint": "Misalnya info pajak, halal, atau pilihan tanpa gula.", "type": "text" },
+    { "key": "about", "label": "Tentang usaha", "hint": "Cerita di balik tempat dan masakannya.", "type": "textarea" },
+    { "key": "about_photo_url", "label": "Foto tentang usaha", "hint": "Foto tempat, tim, atau proses kerja. Boleh dikosongkan.", "type": "image" },
+    {
+      "key": "gallery",
+      "label": "Galeri",
+      "hint": "Foto suasana dan makanan. Lima foto tampil paling rapi.",
+      "type": "list",
+      "columns": [
+        { "key": "photo_url", "label": "Foto", "hint": "Boleh dikosongkan.", "type": "image" },
+        { "key": "caption", "label": "Keterangan", "hint": "", "type": "text" }
+      ]
+    },
+    {
+      "key": "testimonials",
+      "label": "Ulasan tamu",
+      "hint": "Pakai ulasan asli, dengan izin orangnya.",
+      "type": "list",
+      "columns": [
+        { "key": "quote", "label": "Ulasan", "hint": "", "type": "textarea" },
+        { "key": "name", "label": "Nama", "hint": "", "type": "text" },
+        { "key": "role", "label": "Keterangan", "hint": "Misalnya kota atau pekerjaannya.", "type": "text" }
+      ]
+    },
     { "key": "address", "label": "Alamat", "hint": "", "type": "textarea" },
     { "key": "maps_url", "label": "Tautan Google Maps", "hint": "Salin dari tombol Bagikan di Google Maps.", "type": "url" },
     { "key": "delivery_url", "label": "Tautan pesan antar", "hint": "GoFood, GrabFood, atau ShopeeFood.", "type": "url" },
-    { "key": "instagram_url", "label": "Tautan Instagram", "hint": "Misalnya https://instagram.com/namausaha.", "type": "url" }
+    { "key": "instagram_url", "label": "Tautan Instagram", "hint": "Misalnya https://instagram.com/namausaha.", "type": "url" },
+    { "key": "tiktok_url", "label": "Tautan TikTok", "hint": "Misalnya https://tiktok.com/@namausaha.", "type": "url" }
   ],
   "sample_name": "Kedai Sore",
   "sample": {
     "tagline": "Kopi, nasi hangat, dan camilan untuk sore yang santai",
+    "photo_url": "https://heycloud.id/templates/photos/kafe-utama.webp",
     "hours": "Senin - Jumat, 07.00 - 22.00\nSabtu - Minggu, 08.00 - 23.00",
+    "facilities": [
+      { "name": "Wi-Fi" },
+      { "name": "Musala" },
+      { "name": "Parkir mobil" },
+      { "name": "Area luar" }
+    ],
+    "highlights": [
+      { "name": "Nasi campur sore", "price": "38.000", "description": "Sate, soto, telur, dan sambal", "photo_url": "https://heycloud.id/templates/photos/kafe-nasi-campur.webp" },
+      { "name": "Mie goreng kampung", "price": "27.000", "description": "Pedas bisa diatur", "photo_url": "https://heycloud.id/templates/photos/kafe-mie-goreng.webp" },
+      { "name": "Nasi goreng rumahan", "price": "29.000", "description": "Dengan acar dan kerupuk", "photo_url": "https://heycloud.id/templates/photos/kafe-nasi-goreng.webp" },
+      { "name": "Es kopi susu gula aren", "price": "22.000", "description": "Biji Temanggung, susu segar", "photo_url": "https://heycloud.id/templates/photos/kafe-es-kopi.webp" }
+    ],
     "food": [
+      { "name": "Nasi campur sore", "price": "38.000", "description": "Sate, soto, telur, dan sambal" },
+      { "name": "Nasi goreng rumahan", "price": "29.000", "description": "Dengan acar dan kerupuk" },
       { "name": "Nasi ayam sambal matah", "price": "32.000", "description": "Ayam suwir, telur setengah matang" },
       { "name": "Mie goreng kampung", "price": "27.000", "description": "Pedas bisa diatur" },
       { "name": "Tempe mendoan", "price": "18.000", "description": "Lima potong, sambal kecap" },
@@ -43,12 +110,28 @@
       { "name": "Es kopi susu gula aren", "price": "22.000", "description": "" },
       { "name": "Teh tarik", "price": "16.000", "description": "Panas atau dingin" },
       { "name": "Es jeruk peras", "price": "15.000", "description": "" },
-      { "name": "Wedang uwuh", "price": "17.000", "description": "Rempah hangat, tanpa kafein" }
+      { "name": "Wedang uwuh", "price": "17.000", "description": "Rempah hangat, tanpa kafein" },
+      { "name": "Cokelat panas", "price": "21.000", "description": "" }
     ],
     "menu_note": "Harga dalam rupiah, sudah termasuk pajak.",
+    "about": "Kedai Sore dibuka di garasi rumah nenek kami pada 2018, dengan empat meja dan resep sambal matah yang sampai sekarang tidak berubah.\n\nKopi kami sangrai sendiri setiap Selasa. Sayur dan telur datang setiap pagi dari petani di Lembang.",
+    "about_photo_url": "https://heycloud.id/templates/photos/kafe-barista.webp",
+    "gallery": [
+      { "photo_url": "https://heycloud.id/templates/photos/kafe-galeri-1.webp", "caption": "Ruang utama" },
+      { "photo_url": "https://heycloud.id/templates/photos/kafe-galeri-2.webp", "caption": "Dua cappuccino" },
+      { "photo_url": "https://heycloud.id/templates/photos/kafe-galeri-3.webp", "caption": "Papan menu" },
+      { "photo_url": "https://heycloud.id/templates/photos/kafe-galeri-4.webp", "caption": "Meja dekat jendela" },
+      { "photo_url": "https://heycloud.id/templates/photos/kafe-galeri-5.webp", "caption": "Bar kopi" }
+    ],
+    "testimonials": [
+      { "quote": "Nasi sambal matahnya bikin balik lagi. Tempatnya juga enak untuk kerja sampai malam.", "name": "Dimas", "role": "pelanggan sejak 2020" },
+      { "quote": "Reservasi untuk dua puluh orang lewat WhatsApp, mejanya sudah siap waktu kami datang.", "name": "Ibu Lilis", "role": "arisan RT" },
+      { "quote": "Kopi tubruknya mantap, harganya masih masuk akal.", "name": "Rafi", "role": "mahasiswa" }
+    ],
     "address": "Jl. Contoh No. 21\nBandung",
     "maps_url": "https://maps.google.com/",
     "delivery_url": "https://gofood.co.id/",
-    "instagram_url": "https://instagram.com/"
+    "instagram_url": "https://instagram.com/",
+    "tiktok_url": "https://tiktok.com/"
   }
 }

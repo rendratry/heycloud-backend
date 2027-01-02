@@ -21,7 +21,7 @@ const (
 	maxText     = 200
 	maxTextarea = 5000
 	maxURL      = 2000
-	maxRows     = 100
+	maxRows     = 500
 	maxOutput   = 5 << 20
 
 	// Keys every template can use besides its own fields.
@@ -220,22 +220,84 @@ func invalidField(format string, args ...any) error {
 	return domain.E(domain.KindInvalid, "invalid_template_field", format, args...)
 }
 
-// retiredCafe is the SHA-256 of the first café design, which was replaced.
-const retiredCafe = "725ac0946051c6f4e9b3b87732f8461e3c2a10c4d2374f74bd795ef5d4f1f9b1"
+// retired lists earlier versions of the built-in templates: the SHA-256 of the
+// page, its place in Builtin, and the texts that changed with it.
+var retired = []struct {
+	hash                    string
+	builtin                 int
+	sampleName, description string
+}{
+	{"725ac0946051c6f4e9b3b87732f8461e3c2a10c4d2374f74bd795ef5d4f1f9b1", 2, "Warung Kopi Pojok", "Daftar menu makanan dan minuman, jam buka, lokasi, dan tombol reservasi lewat WhatsApp."},
+	{"5e5cf9a83e58e5d4fffce6b0b3afd6a8748081db16ee304dd9b2975cd3719912", 0, "Karya Kayu Jepara", "Profil usaha satu halaman: layanan, cerita usaha, jam buka, alamat, dan tombol WhatsApp."},
+	{"41a46d0b54b76b1864e0e4b7531d69d4fc8b39da8bfc1abeced3391ff6999763", 1, "Tenun Lestari", "Daftar produk lengkap dengan harga. Tombol pesan membuka WhatsApp dengan nama produk yang sudah terisi."},
+	{"325d6225732866ac23a422635d914a53c0d366c05a446dd9479deb430e834967", 2, "Kedai Sore", "Daftar menu makanan dan minuman, jam buka, lokasi, dan tombol reservasi lewat WhatsApp."},
+}
 
-// IsRetired reports a built-in page nobody has edited since it was replaced.
-func IsRetired(html string) bool {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(html))) == retiredCafe
+// Upgrade gives a built-in page that nobody has edited the current design, and
+// reports whether it did. Fields keep the texts they have, and no field goes
+// away, so content that clients filled in keeps working.
+func Upgrade(t *domain.SiteTemplate, builtin []BuiltinTemplate) bool {
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(t.HTML)))
+	for _, old := range retired {
+		if old.hash != hash {
+			continue
+		}
+		current, next := builtin[old.builtin], *t
+		fields, ok := mergeFields(t.Fields, current.Fields)
+		if !ok {
+			return false
+		}
+		next.HTML, next.Fields = current.HTML, fields
+		if t.SampleName == old.sampleName {
+			next.SampleName, next.Sample = current.SampleName, current.Sample
+		}
+		if t.Description == old.description {
+			next.Description = current.Description
+		}
+		if Validate(&next) != nil {
+			return false
+		}
+		*t = next
+		return true
+	}
+	return false
+}
+
+// mergeFields refuses when a stored field has no place on the new page.
+func mergeFields(stored, current domain.TemplateFields) (domain.TemplateFields, bool) {
+	out := slices.Clone(current)
+	for _, f := range stored {
+		i := slices.IndexFunc(out, func(c domain.TemplateField) bool { return c.Key == f.Key && c.Type == f.Type })
+		if i < 0 {
+			return nil, false
+		}
+		columns, ok := mergeFields(f.Columns, out[i].Columns)
+		if !ok {
+			return nil, false
+		}
+		out[i].Label, out[i].Hint, out[i].Columns = f.Label, f.Hint, columns
+	}
+	return out, true
 }
 
 //go:embed builtin
 var builtin embed.FS
 
-// Builtin returns the templates a new installation starts with. The first two
-// replace the pages of sites ordered before templates were editable.
-func Builtin() ([]domain.SiteTemplate, error) {
-	var out []domain.SiteTemplate
-	for _, name := range []string{"company-profile", "product-catalog", "cafe-restaurant"} {
+// BuiltinTemplate is a template that comes with the API. Its slug is the name of
+// its files, and records that an installation has received it.
+type BuiltinTemplate struct {
+	domain.SiteTemplate
+	Slug string
+}
+
+// Builtin returns the templates that every installation receives once. The first
+// two replace the pages of sites ordered before templates were editable.
+func Builtin() ([]BuiltinTemplate, error) {
+	var out []BuiltinTemplate
+	for _, name := range []string{
+		"company-profile", "product-catalog", "cafe-restaurant",
+		"wedding-invitation", "salon-barbershop", "villa-homestay", "property", "course", "portfolio",
+	} {
 		meta, err := builtin.ReadFile("builtin/" + name + ".json")
 		if err != nil {
 			return nil, err
@@ -249,9 +311,9 @@ func Builtin() ([]domain.SiteTemplate, error) {
 			return nil, err
 		}
 		if err := Validate(&t); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		out = append(out, t)
+		out = append(out, BuiltinTemplate{t, name})
 	}
 	return out, nil
 }

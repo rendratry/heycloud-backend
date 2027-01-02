@@ -94,6 +94,35 @@ func (a *API) updateContent(w http.ResponseWriter, r *http.Request) error {
 	return a.getContent(w, r)
 }
 
+// previewContent renders unsaved content, exactly as the site would show it.
+func (a *API) previewContent(w http.ResponseWriter, r *http.Request) error {
+	d, err := a.ownDeployment(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[struct {
+		Content domain.Content `json:"content" validate:"required"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	if d.TemplateID == nil {
+		return domain.NotFound("content")
+	}
+	t, err := a.Templates.Get(r.Context(), *d.TemplateID)
+	if err != nil {
+		return err
+	}
+	if _, err := sitepage.Clean(t.Fields, in.Content); err != nil {
+		return err
+	}
+	page, err := sitepage.Render(t, d.SiteName, currentUser(r).Phone, in.Content)
+	if err != nil {
+		return err
+	}
+	return ok(w, http.StatusOK, map[string]string{"html": page})
+}
+
 // --- Admin -----------------------------------------------------------------
 
 func (a *API) adminListTemplates(w http.ResponseWriter, r *http.Request) error {
