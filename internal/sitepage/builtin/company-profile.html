@@ -1,96 +1,236 @@
+{{define "links"}}{{if .services}}<a href="#layanan">Layanan</a>{{end}}
+{{if .about}}<a href="#tentang">Tentang</a>{{end}}
+{{if .projects}}<a href="#hasil">Hasil kerja</a>{{end}}
+{{if .faq}}<a href="#tanya">Tanya jawab</a>{{end}}
+<a href="#kontak">Kontak</a>{{end}}
 <!doctype html>
 <html lang="id">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.site_name}}</title>
-<meta name="description" content="{{if .tagline}}{{.tagline}}{{else}}Website resmi {{.site_name}}{{end}}">
+<title>{{.site_name}}{{if .tagline}} | {{.tagline}}{{end}}</title>
+<meta name="description" content="{{if .intro}}{{.intro}}{{else if .tagline}}{{.tagline}}{{else}}Website resmi {{.site_name}}{{end}}">
+<meta property="og:title" content="{{.site_name}}">
+<meta property="og:description" content="{{if .tagline}}{{.tagline}}{{else}}Website resmi {{.site_name}}{{end}}">
+<meta name="theme-color" content="#14302b">
+{{if .logo_url}}<link rel="icon" href="{{.logo_url}}">{{end}}
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=Figtree:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap">
 <style>
-:root{--ink:#10292a;--muted:#4c6162;--green:#0f4c4a;--line:#d5dfdd;--tint:#eaf1ef}
+:root{--ink:#14302b;--muted:#566965;--line:#d3dcd8;--tint:#eef3f0;--lime:#d8f26b}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;font:400 1.0625rem/1.65 Figtree,system-ui,sans-serif;color:var(--ink);background:#fff}
-h1,h2,h3,.brand{font-family:"Bricolage Grotesque",system-ui,sans-serif;line-height:1.1;margin:0;overflow-wrap:anywhere;text-wrap:balance}
-p{margin:0}
+html{scroll-behavior:smooth;scroll-padding-top:5rem}
+body{margin:0;font:400 1.0625rem/1.6 "Schibsted Grotesk",system-ui,sans-serif;color:var(--ink);background:#fff}
+h1,h2,h3,p,ul,ol,dl,dd,figure,blockquote{margin:0;padding:0;overflow-wrap:anywhere}
+ul,ol{list-style:none}
+img{display:block;width:100%;object-fit:cover;background:var(--tint)}
 a{color:inherit}
-.wrap{max-width:70rem;margin:0 auto;padding:0 1.5rem}
-.text{white-space:pre-line;overflow-wrap:anywhere}
-header .wrap{display:flex;align-items:center;justify-content:space-between;gap:1.5rem;padding-top:1.25rem;padding-bottom:1.25rem}
-.brand{font-size:1.25rem;font-weight:700}
-nav{display:flex;gap:1.75rem;font-weight:500}
-nav a{text-decoration:none}
-nav a:hover{text-decoration:underline;text-underline-offset:.3em}
-.button{display:inline-block;padding:.85rem 1.5rem;background:var(--green);color:#fff;text-decoration:none;font-weight:600;border-radius:4px}
-.button:hover{background:#0a3635}
-.hero{display:grid;gap:3rem;padding-top:4.5rem;padding-bottom:5rem;align-items:end}
-.hero h1{font-size:clamp(2.4rem,6vw,4.25rem);letter-spacing:-.025em}
-.hero .text{margin:1.5rem 0 2rem;color:var(--muted);font-size:1.2rem;max-width:36rem}
-.hero h1+.button{margin-top:2rem}
-.hero img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;display:block}
-section{padding:4.5rem 0;border-top:1px solid var(--line)}
-h2{font-size:clamp(1.75rem,3.5vw,2.5rem);letter-spacing:-.02em}
-.split{display:grid;gap:2rem}
-.services{margin:0;padding:0;list-style:none}
-.services li{padding:1.5rem 0;border-top:1px solid var(--line)}
-.services li:first-child{border-top:0;padding-top:0}
-.services h3{font-size:1.35rem;margin-bottom:.4rem}
-.services p{color:var(--muted);max-width:38rem}
-.about{background:var(--tint);border-top:0}
-.about .text{font-size:1.2rem;max-width:42rem}
-footer{background:var(--green);color:#fff;padding:4.5rem 0 2.5rem}
-.contact{display:grid;gap:2rem;margin:2.5rem 0 3.5rem}
-.contact h3{font:600 1rem/1.5 Figtree,system-ui,sans-serif;opacity:.75;margin-bottom:.25rem}
-footer .button{background:#fff;color:var(--green)}
-footer .button:hover{background:var(--tint)}
-@media(max-width:47.99rem){nav{display:none}}
-@media(min-width:48rem){
-.hero.photo{grid-template-columns:1.1fr 1fr;align-items:center}
-.hero:not(.photo) h1{max-width:17ch}
-.split{grid-template-columns:1fr 2fr}
-.contact{grid-template-columns:repeat(auto-fit,minmax(12rem,1fr))}
+h1,h2{font-weight:600;letter-spacing:-.035em;line-height:1.05;text-wrap:balance}
+h1{font-size:clamp(2.6rem,6.4vw,5.25rem);max-width:15ch}
+h2{font-size:clamp(2rem,4vw,3.25rem)}
+h3{font-size:1.3rem;font-weight:600;letter-spacing:-.015em;line-height:1.25}
+.wrap{max-width:82rem;margin:0 auto;padding:0 clamp(1.25rem,4vw,3rem)}
+.text{white-space:pre-line}
+.muted{color:var(--muted)}
+.wa{width:1.25em;height:1.25em;fill:currentColor;flex-shrink:0}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:.6rem;min-height:3.25rem;padding:.7rem 1.5rem;border-radius:.4rem;background:var(--lime);color:var(--ink);font-weight:600;text-decoration:none;transition:background .15s}
+.button:hover{background:#c8e44f}
+.button.ghost{background:none;box-shadow:inset 0 0 0 1px currentColor;color:inherit}
+.button.ghost:hover{background:#ffffff24}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #e08a00;outline-offset:3px}
+.skip{position:absolute;left:-99rem}.skip:focus{left:1rem;top:1rem;z-index:20;background:#fff;padding:.75rem 1rem}
+.top{position:sticky;top:0;z-index:10;background:var(--ink);color:#fff}
+.top .wrap{display:flex;align-items:center;gap:2rem;min-height:4.75rem}
+.brand{display:flex;align-items:center;gap:.75rem;margin-right:auto;font-size:1.2rem;font-weight:700;letter-spacing:-.02em;text-decoration:none;line-height:1.15;min-width:0;overflow-wrap:anywhere}
+.brand img{width:auto;height:2.6rem;max-width:9rem;object-fit:contain;background:none;border-radius:.25rem}
+nav{display:flex;gap:1.75rem}
+nav a{text-decoration:none;font-weight:500;padding:.5rem 0;box-shadow:inset 0 -2px transparent;transition:box-shadow .15s}
+nav a:hover{box-shadow:inset 0 -2px var(--lime)}
+.top .button{min-height:2.75rem;padding:.5rem 1.1rem;white-space:nowrap}
+.more{display:none}
+.hero{position:relative;display:flex;align-items:flex-end;background:var(--ink);color:#fff;overflow:hidden}
+.hero.photo{min-height:min(46rem,calc(100svh - 4.75rem))}
+.hero>img{position:absolute;inset:0;height:100%}
+.hero.photo::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,#0c211de0,#0c211d80 42%,#0c211d00 82%)}
+.hero .wrap{position:relative;z-index:1;width:100%;padding-top:clamp(5rem,10vw,8rem);padding-bottom:clamp(2.5rem,5vw,4.5rem)}
+.lead{display:grid;gap:1.75rem 4rem;margin-top:1.75rem;align-items:end}
+.lead .text{font-size:1.2rem;line-height:1.55;max-width:38rem}
+.actions{display:flex;flex-wrap:wrap;gap:.75rem}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);border-bottom:1px solid var(--line)}
+.stats div{padding:1.75rem 1rem 1.75rem 0;display:flex;flex-direction:column-reverse;justify-content:flex-end}
+.stats dd{font-size:clamp(1.9rem,3.4vw,2.9rem);font-weight:600;letter-spacing:-.035em;line-height:1.1;font-variant-numeric:tabular-nums}
+.stats dt{color:var(--muted);margin-top:.25rem;line-height:1.4}
+section{padding:clamp(4rem,8vw,7rem) 0}
+.head{display:grid;gap:1rem;margin-bottom:clamp(2rem,4vw,3.5rem)}
+.services{display:grid;gap:2.75rem 2rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,19rem),1fr))}
+.services li{display:flex;flex-direction:column}
+.services img{aspect-ratio:4/3;border-radius:.4rem;margin-bottom:1.25rem}
+.services li:not(:has(img)){border-top:2px solid var(--ink);padding-top:1.25rem}
+.services .text{color:var(--muted);margin-top:.5rem}
+.services .price{font-weight:600;margin-top:.9rem}
+.about{background:var(--tint)}
+.about .wrap{display:grid;gap:clamp(2rem,6vw,6rem);align-items:center}
+.about img{aspect-ratio:4/5;border-radius:.4rem;max-height:42rem}
+.about .text{font-size:1.15rem;line-height:1.7;margin-top:1.5rem;max-width:36rem}
+.works{display:grid;gap:clamp(.5rem,1.2vw,1rem);grid-template-columns:repeat(2,1fr)}
+.works li:first-child{grid-column:1/-1}
+.works button{display:block;width:100%;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:zoom-in}
+.works .frame{display:block;overflow:hidden;border-radius:.4rem}
+.works img{aspect-ratio:4/3;transition:transform .5s cubic-bezier(.2,.7,.2,1)}
+.works button:hover img{transform:scale(1.03)}
+.works b,.works small{display:block;overflow-wrap:anywhere}
+.works b{font-weight:600;margin-top:.75rem;line-height:1.35}
+.works small{font-size:.95rem;color:var(--muted);line-height:1.45}
+.steps{display:grid;gap:2rem;counter-reset:step}
+.steps li{counter-increment:step;border-top:1px solid var(--ink);padding-top:1rem}
+.steps li::before{content:counter(step);display:block;font-size:2.5rem;font-weight:500;letter-spacing:-.04em;line-height:1;margin-bottom:1.5rem}
+.steps p{color:var(--muted);margin-top:.5rem}
+.quotes{background:var(--ink);color:#fff}
+.quotes ul{display:grid;gap:3rem clamp(2rem,5vw,4rem);grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))}
+.quotes figure{display:flex;flex-direction:column;gap:1.5rem;height:100%}
+.quotes blockquote{font-size:1.3rem;line-height:1.45;letter-spacing:-.01em;flex:1}
+.quotes figcaption{border-top:1px solid #ffffff3d;padding-top:1rem;font-weight:600}
+.quotes figcaption span{display:block;font-weight:400;color:#bccbc6}
+.faq{display:grid;gap:2rem}
+.faq details{border-top:1px solid var(--line)}
+.faq details:last-child{border-bottom:1px solid var(--line)}
+.faq summary{display:flex;justify-content:space-between;gap:1.5rem;padding:1.35rem 0;font-size:1.15rem;font-weight:600;cursor:pointer;list-style:none}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"";flex:none;width:.65rem;height:.65rem;margin-top:.35rem;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .2s}
+.faq [open] summary::after{transform:translateY(.3rem) rotate(225deg)}
+.faq details p{color:var(--muted);padding:0 3rem 1.5rem 0}
+.contact{background:var(--tint)}
+.contact .wrap{display:grid;gap:3rem}
+.contact h2+p{margin:1.25rem 0 2rem;color:var(--muted);font-size:1.15rem;max-width:30rem}
+.contact .button{background:var(--ink);color:#fff}
+.contact .button:hover{background:#244a43}
+.info{display:grid;gap:0;align-content:start}
+.info>div{display:grid;gap:.25rem 2rem;padding:1.35rem 0;border-top:1px solid #c2cec9}
+.info dt{font-weight:600}
+.info a{text-underline-offset:.25em;font-weight:500}
+.info p+a,.social{display:inline-block;margin-top:.4rem;margin-right:1.25rem}
+footer{background:var(--ink);color:#bccbc6;padding:2rem 0;font-size:.95rem}
+footer .wrap{display:flex;flex-wrap:wrap;gap:.5rem 2rem;justify-content:space-between}
+.float{position:fixed;right:1.1rem;bottom:1.1rem;z-index:9;display:grid;place-items:center;width:3.6rem;height:3.6rem;border-radius:50%;background:#1f9d55;color:#fff;box-shadow:0 6px 20px #0c211d40}
+.float .wa{width:1.8rem;height:1.8rem}
+dialog{border:0;padding:0;background:none;max-width:min(94vw,76rem);color:#fff}
+dialog::backdrop{background:#0c211deb}
+dialog img{width:auto;max-width:100%;max-height:82svh;margin:auto;object-fit:contain;background:none}
+dialog p{padding:.9rem 0;text-align:center}
+.close{position:fixed;top:1rem;right:1rem;width:3rem;height:3rem;border:0;border-radius:50%;background:#fff;color:var(--ink);font-size:1.6rem;line-height:1;cursor:pointer}
+@media(max-width:59.99rem){
+nav{display:none}
+.more{display:block}
+.more summary{display:grid;place-items:center;width:2.75rem;height:2.75rem;margin-right:-.6rem;cursor:pointer;list-style:none}
+.more summary::-webkit-details-marker{display:none}
+.more svg{width:1.6rem;height:1.6rem;stroke:currentColor;stroke-width:2;stroke-linecap:round;fill:none}
+.more div{position:absolute;left:0;right:0;top:100%;display:grid;background:var(--ink);padding:.5rem clamp(1.25rem,4vw,3rem) 1.5rem;border-top:1px solid #ffffff26}
+.more div a{padding:.85rem 0;font-size:1.2rem;font-weight:500;text-decoration:none;border-bottom:1px solid #ffffff1f}
+.top .wrap{gap:.75rem}
 }
+@media(max-width:39.99rem){.top .button{display:none}.hero .button{width:100%}}
+@media(min-width:48rem){
+.lead{grid-template-columns:1fr auto}
+.stats{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+.stats div{padding:2.5rem 1.5rem 2.5rem 0}
+.about .wrap.photo,.contact .wrap{grid-template-columns:1fr 1fr}
+.head{grid-template-columns:1fr 1fr;align-items:end}
+.works{grid-template-columns:repeat(4,1fr)}
+.works li:first-child{grid-column:span 2;grid-row:span 2}
+.works li:first-child button{height:100%;display:flex;flex-direction:column}
+.works li:first-child .frame{flex:1}
+.works li:first-child img{height:100%;aspect-ratio:auto}
+.steps{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+.faq{grid-template-columns:2fr 3fr}
+.info>div{grid-template-columns:9rem 1fr}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 </style>
 </head>
 <body>
-<header><div class="wrap">
-<span class="brand">{{.site_name}}</span>
-<nav aria-label="Utama">
-{{if .services}}<a href="#layanan">Layanan</a>{{end}}
-{{if .about}}<a href="#tentang">Tentang</a>{{end}}
-<a href="#kontak">Kontak</a>
-</nav>
+<a class="skip" href="#isi">Langsung ke isi</a>
+<header class="top"><div class="wrap">
+<a class="brand" href="#">{{if .logo_url}}<img src="{{.logo_url}}" alt="">{{end}}{{.site_name}}</a>
+<nav aria-label="Utama">{{template "links" .}}</nav>
+{{if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}">Hubungi kami</a>{{end}}
+<details class="more"><summary aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18M3 12h18M3 17h18"/></svg></summary><div>{{template "links" .}}</div></details>
 </div></header>
-<main>
-<div class="wrap hero{{if .photo_url}} photo{{end}}">
-<div>
+<main id="isi">
+<div class="hero{{if .photo_url}} photo{{end}}">
+{{if .photo_url}}<img src="{{.photo_url}}" alt="" fetchpriority="high">{{end}}
+<div class="wrap">
 <h1>{{if .tagline}}{{.tagline}}{{else}}Selamat datang di {{.site_name}}{{end}}</h1>
+<div class="lead">
 {{if .intro}}<p class="text">{{.intro}}</p>{{end}}
-{{if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}">Hubungi lewat WhatsApp</a>{{end}}
+<div class="actions">
+{{if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}?text=Halo%20{{.site_name}}%2C%20saya%20mau%20bertanya."><svg class="wa" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg> Tanya lewat WhatsApp</a>{{end}}
+{{if .projects}}<a class="button ghost" href="#hasil">Lihat hasil kerja</a>{{else if .services}}<a class="button ghost" href="#layanan">Lihat layanan</a>{{end}}
 </div>
-{{if .photo_url}}<img src="{{.photo_url}}" alt="{{.site_name}}">{{end}}
 </div>
-{{if .services}}<section id="layanan"><div class="wrap split">
-<h2>Layanan</h2>
+</div>
+</div>
+{{if .stats}}<div class="wrap"><dl class="stats">
+{{range .stats}}<div><dt>{{.label}}</dt><dd>{{.value}}</dd></div>
+{{end}}</dl></div>{{end}}
+{{if .services}}<section id="layanan"><div class="wrap">
+<div class="head"><h2>Layanan</h2></div>
 <ul class="services">
-{{range .services}}<li><h3>{{.title}}</h3>{{if .description}}<p class="text">{{.description}}</p>{{end}}</li>
+{{range .services}}<li>{{if .photo_url}}<img src="{{.photo_url}}" alt="" loading="lazy">{{end}}<h3>{{.title}}</h3>{{if .description}}<p class="text">{{.description}}</p>{{end}}{{if .price}}<p class="price">{{.price}}</p>{{end}}</li>
 {{end}}</ul>
 </div></section>{{end}}
-{{if .about}}<section id="tentang" class="about"><div class="wrap split">
-<h2>Tentang kami</h2>
-<p class="text">{{.about}}</p>
+{{if .about}}<section id="tentang" class="about"><div class="wrap{{if .about_photo_url}} photo{{end}}">
+{{if .about_photo_url}}<img src="{{.about_photo_url}}" alt="" loading="lazy">{{end}}
+<div><h2>Tentang {{.site_name}}</h2>
+<p class="text">{{.about}}</p></div>
 </div></section>{{end}}
+{{if .projects}}<section id="hasil"><div class="wrap">
+<div class="head"><h2>Hasil kerja</h2></div>
+<ul class="works">
+{{range .projects}}{{if .photo_url}}<li><button type="button" data-zoom><span class="frame"><img src="{{.photo_url}}" alt="{{.title}}" loading="lazy"></span>{{if .title}}<b>{{.title}}</b>{{end}}{{if .description}}<small>{{.description}}</small>{{end}}</button></li>
+{{end}}{{end}}</ul>
+</div></section>{{end}}
+{{if .steps}}<section id="cara"{{if .projects}} style="padding-top:0"{{end}}><div class="wrap">
+<div class="head"><h2>Cara kerja kami</h2></div>
+<ol class="steps">
+{{range .steps}}<li><h3>{{.title}}</h3>{{if .description}}<p class="text">{{.description}}</p>{{end}}</li>
+{{end}}</ol>
+</div></section>{{end}}
+{{if .testimonials}}<section class="quotes"><div class="wrap">
+<div class="head"><h2>Kata pelanggan</h2></div>
+<ul>{{range .testimonials}}<li><figure><blockquote class="text">{{.quote}}</blockquote>{{if .name}}<figcaption>{{.name}}{{if .role}}<span>{{.role}}</span>{{end}}</figcaption>{{end}}</figure></li>
+{{end}}</ul>
+</div></section>{{end}}
+{{if .faq}}<section id="tanya"><div class="wrap faq">
+<h2>Yang sering ditanyakan</h2>
+<div>{{range .faq}}<details><summary>{{.question}}</summary><p class="text">{{.answer}}</p></details>
+{{end}}</div>
+</div></section>{{end}}
+<section id="kontak" class="contact"><div class="wrap">
+<div><h2>Hubungi kami</h2>
+<p>Ada pertanyaan atau ingin minta penawaran? Sampaikan kepada kami.</p>
+{{if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}?text=Halo%20{{.site_name}}%2C%20saya%20mau%20bertanya."><svg class="wa" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg> Kirim pesan WhatsApp</a>{{end}}</div>
+<dl class="info">
+{{if .whatsapp}}<div><dt>WhatsApp</dt><dd><a href="https://wa.me/{{.whatsapp}}">+{{.whatsapp}}</a></dd></div>{{end}}
+{{if .email}}<div><dt>Email</dt><dd><a href="mailto:{{.email}}">{{.email}}</a></dd></div>{{end}}
+{{if .hours}}<div><dt>Jam buka</dt><dd class="text">{{.hours}}</dd></div>{{end}}
+{{if .address}}<div><dt>Alamat</dt><dd><p class="text">{{.address}}</p><a href="{{if .maps_url}}{{.maps_url}}{{else}}https://www.google.com/maps/search/?api=1&amp;query={{.address}}{{end}}" target="_blank" rel="noopener">Petunjuk arah</a></dd></div>{{end}}
+{{if or .instagram_url .tiktok_url}}<div><dt>Media sosial</dt><dd>{{if .instagram_url}}<a class="social" href="{{.instagram_url}}" target="_blank" rel="noopener">Instagram</a>{{end}}{{if .tiktok_url}}<a class="social" href="{{.tiktok_url}}" target="_blank" rel="noopener">TikTok</a>{{end}}</dd></div>{{end}}
+</dl>
+</div></section>
 </main>
-<footer id="kontak"><div class="wrap">
-<h2>Hubungi {{.site_name}}</h2>
-{{if or .address .hours .email .instagram_url}}<div class="contact">
-{{if .address}}<div><h3>Alamat</h3><p class="text">{{.address}}</p>{{if .maps_url}}<a href="{{.maps_url}}" target="_blank" rel="noopener">Buka di Google Maps</a>{{end}}</div>{{end}}
-{{if .hours}}<div><h3>Jam buka</h3><p class="text">{{.hours}}</p></div>{{end}}
-{{if .email}}<div><h3>Email</h3><a href="mailto:{{.email}}">{{.email}}</a></div>{{end}}
-{{if .instagram_url}}<div><h3>Media sosial</h3><a href="{{.instagram_url}}" target="_blank" rel="noopener">Instagram</a></div>{{end}}
-</div>{{else}}<br>{{end}}
-{{if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}">Kirim pesan WhatsApp</a>{{end}}
-</div></footer>
+<footer><div class="wrap"><span>&copy; {{.site_name}}</span>{{if .whatsapp}}<a href="#">Kembali ke atas</a>{{end}}</div></footer>
+{{if .whatsapp}}<a class="float" href="https://wa.me/{{.whatsapp}}" aria-label="Chat lewat WhatsApp"><svg class="wa" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg></a>{{end}}
+<dialog id="zoom" aria-label="Foto"><img alt=""><p></p><button class="close" type="button" aria-label="Tutup">&times;</button></dialog>
+<script>
+(function(){
+var menu=document.querySelector('.more'),zoom=document.getElementById('zoom');
+menu.addEventListener('click',function(e){if(e.target.closest('a'))menu.open=false});
+document.querySelectorAll('[data-zoom]').forEach(function(b){b.addEventListener('click',function(){
+var from=b.querySelector('img'),to=zoom.querySelector('img');
+to.src=from.src;to.alt=from.alt;zoom.querySelector('p').textContent=from.alt;zoom.showModal();
+})});
+zoom.addEventListener('click',function(e){if(e.target.tagName!=='IMG')zoom.close()});
+})();
+</script>
 </body>
 </html>

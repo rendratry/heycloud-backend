@@ -1,7 +1,9 @@
 package sitepage
 
 import (
+	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,5 +79,55 @@ func TestValidate(t *testing.T) {
 	}
 	if err := Validate(&domain.SiteTemplate{HTML: "<h1>{{.site_name}} {{.title}}</h1>", Fields: domain.TemplateFields{text}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// testdata holds the templates as they were before their redesign.
+func TestUpgradeKeepsClientContent(t *testing.T) {
+	builtin, err := Builtin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"company-profile", "product-catalog", "cafe-restaurant"} {
+		html, _ := os.ReadFile("testdata/" + name + ".html")
+		meta, _ := os.ReadFile("testdata/" + name + ".json")
+		old := domain.SiteTemplate{HTML: string(html)}
+		if err := json.Unmarshal(meta, &old); err != nil {
+			t.Fatal(err)
+		}
+		if old.Fields[0].Label = "Slogan"; old.Fields[0].Key != "tagline" {
+			t.Fatal("the first field was the tagline")
+		}
+		got := old
+		if !Upgrade(&got, builtin) || got.HTML != builtin[i].HTML || got.SampleName != builtin[i].SampleName || got.Description != builtin[i].Description {
+			t.Fatalf("%s must get the new design", name)
+		}
+		if got.Fields[slices.IndexFunc(got.Fields, func(f domain.TemplateField) bool { return f.Key == "tagline" })].Label != "Slogan" || builtin[i].Fields[1].Label == "Slogan" {
+			t.Errorf("%s must keep its own label", name)
+		}
+		// What clients filled in under the old fields is all still there.
+		content, err := Clean(got.Fields, old.Sample)
+		for key, value := range old.Sample {
+			was, _ := json.Marshal(value)
+			if text, ok := value.(string); ok && content[key] != text {
+				t.Errorf("%s: %s was %s", name, key, was)
+			} else if rows, ok := value.([]any); ok && len(content[key].([]any)) != len(rows) {
+				t.Errorf("%s: %s was %s", name, key, was)
+			}
+		}
+		if _, renderErr := Render(got, "Toko", "", old.Sample); err != nil || renderErr != nil {
+			t.Fatal(err, renderErr)
+		}
+
+		renamed, edited, extended := old, old, old
+		renamed.SampleName, renamed.Description = "Contoh kami", "Milik kami"
+		if !Upgrade(&renamed, builtin) || renamed.SampleName != "Contoh kami" || renamed.Description != "Milik kami" {
+			t.Errorf("%s must keep its own sample and description", name)
+		}
+		edited.HTML += " "
+		extended.Fields = append(slices.Clone(old.Fields), domain.TemplateField{Key: "ours", Type: "text"})
+		if Upgrade(&edited, builtin) || Upgrade(&extended, builtin) || Upgrade(&builtin[i], builtin) {
+			t.Errorf("%s must stay as staff made it", name)
+		}
 	}
 }

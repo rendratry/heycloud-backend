@@ -1,38 +1,130 @@
 {
   "name": "Company Profile UMKM",
-  "description": "Profil usaha satu halaman: layanan, cerita usaha, jam buka, alamat, dan tombol WhatsApp.",
+  "description": "Profil usaha lengkap: layanan, foto hasil kerja, cerita usaha, ulasan pelanggan, tanya jawab, dan tombol WhatsApp.",
   "fields": [
+    { "key": "logo_url", "label": "Logo", "hint": "Tampil di samping nama usaha. Boleh dikosongkan.", "type": "image" },
     { "key": "tagline", "label": "Kalimat pembuka", "hint": "Apa yang Anda kerjakan, dan untuk siapa.", "type": "text" },
     { "key": "intro", "label": "Penjelasan singkat", "hint": "Satu atau dua kalimat di bawah kalimat pembuka.", "type": "textarea" },
-    { "key": "photo_url", "label": "Foto utama", "hint": "Boleh dikosongkan.", "type": "image" },
+    { "key": "photo_url", "label": "Foto utama", "hint": "Foto mendatar yang lebar tampil paling baik. Boleh dikosongkan.", "type": "image" },
     {
-      "key": "services", "label": "Layanan", "hint": "", "type": "list",
+      "key": "stats",
+      "label": "Angka usaha",
+      "hint": "Dua sampai empat angka, misalnya tahun pengalaman atau jumlah proyek.",
+      "type": "list",
+      "columns": [
+        { "key": "value", "label": "Angka", "hint": "Misalnya 12 tahun.", "type": "text" },
+        { "key": "label", "label": "Keterangan", "hint": "Misalnya pengalaman.", "type": "text" }
+      ]
+    },
+    {
+      "key": "services",
+      "label": "Layanan",
+      "hint": "",
+      "type": "list",
       "columns": [
         { "key": "title", "label": "Nama layanan", "hint": "", "type": "text" },
-        { "key": "description", "label": "Penjelasan", "hint": "", "type": "textarea" }
+        { "key": "description", "label": "Penjelasan", "hint": "", "type": "textarea" },
+        { "key": "price", "label": "Harga", "hint": "Misalnya Mulai Rp 2.500.000. Boleh dikosongkan.", "type": "text" },
+        { "key": "photo_url", "label": "Foto", "hint": "Boleh dikosongkan.", "type": "image" }
       ]
     },
     { "key": "about", "label": "Tentang usaha", "hint": "Ceritakan awal usaha, pengalaman, atau cara kerja Anda.", "type": "textarea" },
+    { "key": "about_photo_url", "label": "Foto tentang usaha", "hint": "Foto tempat, tim, atau proses kerja. Boleh dikosongkan.", "type": "image" },
+    {
+      "key": "projects",
+      "label": "Hasil kerja",
+      "hint": "Foto pekerjaan yang sudah selesai. Yang pertama tampil paling besar.",
+      "type": "list",
+      "columns": [
+        { "key": "photo_url", "label": "Foto", "hint": "Boleh dikosongkan.", "type": "image" },
+        { "key": "title", "label": "Judul", "hint": "", "type": "text" },
+        { "key": "description", "label": "Keterangan", "hint": "Misalnya lokasi atau tahun.", "type": "text" }
+      ]
+    },
+    {
+      "key": "steps",
+      "label": "Cara kerja",
+      "hint": "Urutan dari tanya sampai selesai.",
+      "type": "list",
+      "columns": [
+        { "key": "title", "label": "Langkah", "hint": "", "type": "text" },
+        { "key": "description", "label": "Penjelasan", "hint": "", "type": "textarea" }
+      ]
+    },
+    {
+      "key": "testimonials",
+      "label": "Ulasan pelanggan",
+      "hint": "Pakai ulasan asli, dengan izin orangnya.",
+      "type": "list",
+      "columns": [
+        { "key": "quote", "label": "Ulasan", "hint": "", "type": "textarea" },
+        { "key": "name", "label": "Nama", "hint": "", "type": "text" },
+        { "key": "role", "label": "Keterangan", "hint": "Misalnya kota atau pekerjaannya.", "type": "text" }
+      ]
+    },
+    {
+      "key": "faq",
+      "label": "Tanya jawab",
+      "hint": "Pertanyaan yang sering Anda terima.",
+      "type": "list",
+      "columns": [
+        { "key": "question", "label": "Pertanyaan", "hint": "", "type": "text" },
+        { "key": "answer", "label": "Jawaban", "hint": "", "type": "textarea" }
+      ]
+    },
     { "key": "hours", "label": "Jam buka", "hint": "Misalnya Senin sampai Sabtu, 08.00 - 17.00.", "type": "textarea" },
     { "key": "address", "label": "Alamat", "hint": "", "type": "textarea" },
     { "key": "maps_url", "label": "Tautan Google Maps", "hint": "Salin dari tombol Bagikan di Google Maps.", "type": "url" },
     { "key": "email", "label": "Email", "hint": "", "type": "text" },
-    { "key": "instagram_url", "label": "Tautan Instagram", "hint": "Misalnya https://instagram.com/namausaha.", "type": "url" }
+    { "key": "instagram_url", "label": "Tautan Instagram", "hint": "Misalnya https://instagram.com/namausaha.", "type": "url" },
+    { "key": "tiktok_url", "label": "Tautan TikTok", "hint": "Misalnya https://tiktok.com/@namausaha.", "type": "url" }
   ],
   "sample_name": "Karya Kayu Jepara",
   "sample": {
-    "tagline": "Mebel kayu jati yang dibuat sesuai ukuran rumah Anda",
+    "tagline": "Mebel kayu jati yang pas dengan rumah Anda",
     "intro": "Kami mengukur, menggambar, dan mengerjakan sendiri setiap pesanan di bengkel kami di Jepara.",
-    "services": [
-      { "title": "Mebel custom", "description": "Meja, lemari, dan tempat tidur sesuai ukuran ruangan. Gambar kerja dikirim sebelum produksi dimulai." },
-      { "title": "Kitchen set", "description": "Pengukuran di lokasi, pilihan kayu jati atau mahoni, sampai pemasangan selesai." },
-      { "title": "Perbaikan dan finishing ulang", "description": "Mebel lama diperkuat, diamplas, lalu dilapisi ulang." }
+    "photo_url": "https://heycloud.id/templates/photos/mebel-utama.webp",
+    "stats": [
+      { "value": "2009", "label": "mulai dari bengkel keluarga" },
+      { "value": "640+", "label": "rumah dan tempat usaha" },
+      { "value": "14", "label": "pengrajin tetap" },
+      { "value": "2 tahun", "label": "garansi konstruksi" }
     ],
-    "about": "Karya Kayu Jepara dimulai dari bengkel kecil milik keluarga. Sekarang enam pengrajin mengerjakan pesanan rumah, kafe, dan penginapan.\n\nSetiap pesanan ditangani satu pengrajin dari awal sampai akhir, jadi Anda selalu tahu harus bertanya kepada siapa.",
+    "services": [
+      { "title": "Mebel custom", "description": "Meja, lemari, dan tempat tidur sesuai ukuran ruangan. Gambar kerja dikirim sebelum produksi dimulai.", "price": "Mulai Rp 2.500.000", "photo_url": "https://heycloud.id/templates/photos/mebel-meja.webp" },
+      { "title": "Kitchen set", "description": "Pengukuran di lokasi, pilihan kayu jati atau mahoni, sampai pemasangan selesai.", "price": "Mulai Rp 3.200.000 per meter", "photo_url": "https://heycloud.id/templates/photos/mebel-dapur.webp" },
+      { "title": "Perbaikan dan finishing ulang", "description": "Mebel lama diperkuat, diamplas, lalu dilapisi ulang.", "price": "Mulai Rp 450.000", "photo_url": "https://heycloud.id/templates/photos/mebel-amplas.webp" }
+    ],
+    "about": "Bengkel ini dimulai Pak Harun pada 2009 dengan dua mesin dan pesanan dari tetangga. Sekarang empat belas pengrajin mengerjakan mebel untuk rumah, kafe, dan penginapan di Jawa dan Bali.\n\nSetiap pesanan dipegang satu pengrajin dari awal sampai akhir, jadi Anda selalu tahu harus bertanya kepada siapa.",
+    "about_photo_url": "https://heycloud.id/templates/photos/mebel-bengkel.webp",
+    "projects": [
+      { "photo_url": "https://heycloud.id/templates/photos/mebel-proyek-1.webp", "title": "Ruang keluarga", "description": "Ubud, 2026" },
+      { "photo_url": "https://heycloud.id/templates/photos/mebel-proyek-2.webp", "title": "Meja makan enam kursi", "description": "Yogyakarta, 2026" },
+      { "photo_url": "https://heycloud.id/templates/photos/mebel-proyek-3.webp", "title": "Meja samping", "description": "Semarang, 2026" },
+      { "photo_url": "https://heycloud.id/templates/photos/mebel-proyek-4.webp", "title": "Kamar tidur", "description": "Solo, 2025" },
+      { "photo_url": "https://heycloud.id/templates/photos/mebel-proyek-5.webp", "title": "Rak buku dinding", "description": "Jakarta, 2025" }
+    ],
+    "steps": [
+      { "title": "Ceritakan kebutuhan", "description": "Kirim foto ruangan dan perkiraan ukuran lewat WhatsApp." },
+      { "title": "Gambar dan harga", "description": "Dalam tiga hari Anda menerima gambar kerja dan harga tetap." },
+      { "title": "Produksi", "description": "Tiga sampai lima minggu, dengan foto perkembangan setiap minggu." },
+      { "title": "Kirim dan pasang", "description": "Tim kami yang mengantar, memasang, dan membersihkan." }
+    ],
+    "testimonials": [
+      { "quote": "Ukuran lemarinya benar-benar pas dengan dinding miring di kamar kami. Setiap minggu dikirimi foto, jadi tenang menunggunya.", "name": "Ratna Dewi", "role": "Semarang" },
+      { "quote": "Kami pesan 24 kursi untuk kafe. Datang tepat waktu, dan setelah setahun dipakai tiap hari belum ada yang goyang.", "name": "Bagas Prakoso", "role": "Pemilik kafe, Yogyakarta" }
+    ],
+    "faq": [
+      { "question": "Apakah melayani luar Jawa?", "answer": "Ya. Mebel dikirim dengan peti kayu melalui ekspedisi. Ongkos kirim kami hitung di awal, bersama harga." },
+      { "question": "Bagaimana pembayarannya?", "answer": "Uang muka 50% saat gambar disetujui, sisanya sebelum pengiriman." },
+      { "question": "Kayunya dari mana?", "answer": "Jati dari hutan kelola Perhutani, dikeringkan sampai kadar air 12% supaya tidak melengkung." },
+      { "question": "Bisa lihat bengkelnya?", "answer": "Silakan datang pada jam buka. Kabari dulu sehari sebelumnya supaya ada yang menemani." }
+    ],
     "hours": "Senin - Sabtu, 08.00 - 17.00",
-    "address": "Jl. Contoh No. 12\nJepara, Jawa Tengah",
+    "address": "Jl. Contoh No. 12, Tahunan\nJepara, Jawa Tengah",
     "maps_url": "https://maps.google.com/",
     "email": "halo@contoh.id",
-    "instagram_url": "https://instagram.com/"
+    "instagram_url": "https://instagram.com/",
+    "tiktok_url": "https://tiktok.com/"
   }
 }

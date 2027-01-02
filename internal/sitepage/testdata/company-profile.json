@@ -1,0 +1,38 @@
+{
+  "name": "Company Profile UMKM",
+  "description": "Profil usaha satu halaman: layanan, cerita usaha, jam buka, alamat, dan tombol WhatsApp.",
+  "fields": [
+    { "key": "tagline", "label": "Kalimat pembuka", "hint": "Apa yang Anda kerjakan, dan untuk siapa.", "type": "text" },
+    { "key": "intro", "label": "Penjelasan singkat", "hint": "Satu atau dua kalimat di bawah kalimat pembuka.", "type": "textarea" },
+    { "key": "photo_url", "label": "Foto utama", "hint": "Boleh dikosongkan.", "type": "image" },
+    {
+      "key": "services", "label": "Layanan", "hint": "", "type": "list",
+      "columns": [
+        { "key": "title", "label": "Nama layanan", "hint": "", "type": "text" },
+        { "key": "description", "label": "Penjelasan", "hint": "", "type": "textarea" }
+      ]
+    },
+    { "key": "about", "label": "Tentang usaha", "hint": "Ceritakan awal usaha, pengalaman, atau cara kerja Anda.", "type": "textarea" },
+    { "key": "hours", "label": "Jam buka", "hint": "Misalnya Senin sampai Sabtu, 08.00 - 17.00.", "type": "textarea" },
+    { "key": "address", "label": "Alamat", "hint": "", "type": "textarea" },
+    { "key": "maps_url", "label": "Tautan Google Maps", "hint": "Salin dari tombol Bagikan di Google Maps.", "type": "url" },
+    { "key": "email", "label": "Email", "hint": "", "type": "text" },
+    { "key": "instagram_url", "label": "Tautan Instagram", "hint": "Misalnya https://instagram.com/namausaha.", "type": "url" }
+  ],
+  "sample_name": "Karya Kayu Jepara",
+  "sample": {
+    "tagline": "Mebel kayu jati yang dibuat sesuai ukuran rumah Anda",
+    "intro": "Kami mengukur, menggambar, dan mengerjakan sendiri setiap pesanan di bengkel kami di Jepara.",
+    "services": [
+      { "title": "Mebel custom", "description": "Meja, lemari, dan tempat tidur sesuai ukuran ruangan. Gambar kerja dikirim sebelum produksi dimulai." },
+      { "title": "Kitchen set", "description": "Pengukuran di lokasi, pilihan kayu jati atau mahoni, sampai pemasangan selesai." },
+      { "title": "Perbaikan dan finishing ulang", "description": "Mebel lama diperkuat, diamplas, lalu dilapisi ulang." }
+    ],
+    "about": "Karya Kayu Jepara dimulai dari bengkel kecil milik keluarga. Sekarang enam pengrajin mengerjakan pesanan rumah, kafe, dan penginapan.\n\nSetiap pesanan ditangani satu pengrajin dari awal sampai akhir, jadi Anda selalu tahu harus bertanya kepada siapa.",
+    "hours": "Senin - Sabtu, 08.00 - 17.00",
+    "address": "Jl. Contoh No. 12\nJepara, Jawa Tengah",
+    "maps_url": "https://maps.google.com/",
+    "email": "halo@contoh.id",
+    "instagram_url": "https://instagram.com/"
+  }
+}

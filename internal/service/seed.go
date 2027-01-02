@@ -198,7 +198,7 @@ func seedSiteTemplates(ctx context.Context, store *repository.Store) error {
 		return err
 	}
 	if len(existing) > 0 {
-		return replaceRetiredCafe(ctx, store, existing, builtin[2])
+		return upgradeTemplates(ctx, store, existing, builtin)
 	}
 	err = store.InTx(ctx, func(tx *repository.Store) error {
 		for i := range builtin {
@@ -214,30 +214,21 @@ func seedSiteTemplates(ctx context.Context, store *repository.Store) error {
 	return err
 }
 
-// replaceRetiredCafe gives an untouched copy of the old café template the new
-// design. Its fields stay, so content that clients filled in keeps working.
-func replaceRetiredCafe(ctx context.Context, store *repository.Store, existing []repository.SiteTemplateRow, cafe domain.SiteTemplate) error {
+// upgradeTemplates gives built-in templates that nobody has edited their current
+// design. Live sites change the next time each one is deployed.
+func upgradeTemplates(ctx context.Context, store *repository.Store, existing []repository.SiteTemplateRow, builtin []domain.SiteTemplate) error {
 	for _, row := range existing {
 		t, err := store.SiteTemplateByID(ctx, row.ID)
 		if err != nil {
 			return err
 		}
-		if !sitepage.IsRetired(t.HTML) {
-			continue
-		}
-		t.HTML = cafe.HTML
-		if t.SampleName == "Warung Kopi Pojok" {
-			t.SampleName, t.Sample = cafe.SampleName, cafe.Sample
-		}
-		if err := sitepage.Validate(&t); err != nil {
-			// The fields were edited, so the new page does not fit them.
-			slog.Warn("the old café template was kept", "template_id", t.ID, "error", err)
+		if !sitepage.Upgrade(&t, builtin) {
 			continue
 		}
 		if err := store.UpdateSiteTemplate(ctx, &t); err != nil {
 			return err
 		}
-		slog.Info("café template redesigned", "template_id", t.ID)
+		slog.Info("site template redesigned", "template_id", t.ID)
 	}
 	return nil
 }
