@@ -21,7 +21,7 @@ const (
 	maxText     = 200
 	maxTextarea = 5000
 	maxURL      = 2000
-	maxRows     = 100
+	maxRows     = 500
 	maxOutput   = 5 << 20
 
 	// Keys every template can use besides its own fields.
@@ -236,7 +236,7 @@ var retired = []struct {
 // Upgrade gives a built-in page that nobody has edited the current design, and
 // reports whether it did. Fields keep the texts they have, and no field goes
 // away, so content that clients filled in keeps working.
-func Upgrade(t *domain.SiteTemplate, builtin []domain.SiteTemplate) bool {
+func Upgrade(t *domain.SiteTemplate, builtin []BuiltinTemplate) bool {
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(t.HTML)))
 	for _, old := range retired {
 		if old.hash != hash {
@@ -283,11 +283,21 @@ func mergeFields(stored, current domain.TemplateFields) (domain.TemplateFields, 
 //go:embed builtin
 var builtin embed.FS
 
-// Builtin returns the templates a new installation starts with. The first two
-// replace the pages of sites ordered before templates were editable.
-func Builtin() ([]domain.SiteTemplate, error) {
-	var out []domain.SiteTemplate
-	for _, name := range []string{"company-profile", "product-catalog", "cafe-restaurant"} {
+// BuiltinTemplate is a template that comes with the API. Its slug is the name of
+// its files, and records that an installation has received it.
+type BuiltinTemplate struct {
+	domain.SiteTemplate
+	Slug string
+}
+
+// Builtin returns the templates that every installation receives once. The first
+// two replace the pages of sites ordered before templates were editable.
+func Builtin() ([]BuiltinTemplate, error) {
+	var out []BuiltinTemplate
+	for _, name := range []string{
+		"company-profile", "product-catalog", "cafe-restaurant",
+		"wedding-invitation", "salon-barbershop", "villa-homestay", "property", "course", "portfolio",
+	} {
 		meta, err := builtin.ReadFile("builtin/" + name + ".json")
 		if err != nil {
 			return nil, err
@@ -301,9 +311,9 @@ func Builtin() ([]domain.SiteTemplate, error) {
 			return nil, err
 		}
 		if err := Validate(&t); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		out = append(out, t)
+		out = append(out, BuiltinTemplate{t, name})
 	}
 	return out, nil
 }

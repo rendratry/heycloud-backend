@@ -197,26 +197,37 @@ func seedSiteTemplates(ctx context.Context, store *repository.Store) error {
 	if err != nil {
 		return err
 	}
-	if len(existing) > 0 {
-		return upgradeTemplates(ctx, store, existing, builtin)
+	if err := upgradeTemplates(ctx, store, existing, builtin); err != nil {
+		return err
 	}
-	err = store.InTx(ctx, func(tx *repository.Store) error {
+	// Each one is offered once, so a template that staff deleted stays away.
+	return store.InTx(ctx, func(tx *repository.Store) error {
+		seeded, err := tx.SeededTemplates(ctx)
+		if err != nil {
+			return err
+		}
 		for i := range builtin {
-			if err := tx.CreateSiteTemplate(ctx, &builtin[i]); err != nil {
+			if slices.Contains(seeded, builtin[i].Slug) {
+				continue
+			}
+			if err := tx.CreateSiteTemplate(ctx, &builtin[i].SiteTemplate); err != nil {
 				return err
 			}
+			if err := tx.MarkTemplateSeeded(ctx, builtin[i].Slug); err != nil {
+				return err
+			}
+			slog.Info("site template created", "name", builtin[i].Name)
+		}
+		if len(seeded) > 0 {
+			return nil
 		}
 		return tx.AdoptLegacyPages(ctx, builtin[0].ID, builtin[1].ID)
 	})
-	if err == nil {
-		slog.Info("default site templates created")
-	}
-	return err
 }
 
 // upgradeTemplates gives built-in templates that nobody has edited their current
 // design. Live sites change the next time each one is deployed.
-func upgradeTemplates(ctx context.Context, store *repository.Store, existing []repository.SiteTemplateRow, builtin []domain.SiteTemplate) error {
+func upgradeTemplates(ctx context.Context, store *repository.Store, existing []repository.SiteTemplateRow, builtin []sitepage.BuiltinTemplate) error {
 	for _, row := range existing {
 		t, err := store.SiteTemplateByID(ctx, row.ID)
 		if err != nil {

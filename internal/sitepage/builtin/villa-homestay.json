@@ -1,0 +1,319 @@
+{
+  "name": "Villa & Homestay",
+  "description": "Pilihan kamar dengan harga, fasilitas, tempat di sekitar, galeri, dan cek ketersediaan tanggal lewat WhatsApp dengan perkiraan biaya.",
+  "fields": [
+    {
+      "key": "logo_url",
+      "label": "Logo",
+      "hint": "Tampil di samping nama usaha. Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "tagline",
+      "label": "Kalimat pembuka",
+      "hint": "Suasana yang didapat tamu.",
+      "type": "text"
+    },
+    {
+      "key": "intro",
+      "label": "Penjelasan singkat",
+      "hint": "Satu atau dua kalimat di bawah kalimat pembuka.",
+      "type": "textarea"
+    },
+    {
+      "key": "photo_url",
+      "label": "Foto utama",
+      "hint": "Foto mendatar yang lebar tampil paling baik. Boleh dikosongkan.",
+      "type": "image"
+    },
+    {
+      "key": "about",
+      "label": "Tentang penginapan",
+      "hint": "Ceritakan suasana, pemilik, atau sejarah tempatnya.",
+      "type": "textarea"
+    },
+    {
+      "key": "rooms",
+      "label": "Kamar",
+      "hint": "Tamu memilih kamar saat bertanya.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "name",
+          "label": "Nama kamar",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "price",
+          "label": "Harga per malam",
+          "hint": "Misalnya Rp 850.000.",
+          "type": "text"
+        },
+        {
+          "key": "capacity",
+          "label": "Kapasitas",
+          "hint": "Misalnya 2 tamu.",
+          "type": "text"
+        },
+        {
+          "key": "size",
+          "label": "Ukuran",
+          "hint": "Misalnya 32 m².",
+          "type": "text"
+        },
+        {
+          "key": "bed",
+          "label": "Tempat tidur",
+          "hint": "Misalnya 1 kasur king.",
+          "type": "text"
+        },
+        {
+          "key": "description",
+          "label": "Penjelasan",
+          "hint": "",
+          "type": "textarea"
+        },
+        {
+          "key": "photo_url",
+          "label": "Foto",
+          "hint": "Boleh dikosongkan.",
+          "type": "image"
+        }
+      ]
+    },
+    {
+      "key": "facilities",
+      "label": "Fasilitas",
+      "hint": "",
+      "type": "list",
+      "columns": [
+        {
+          "key": "name",
+          "label": "Nama fasilitas",
+          "hint": "",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "nearby",
+      "label": "Tempat di sekitar",
+      "hint": "",
+      "type": "list",
+      "columns": [
+        {
+          "key": "name",
+          "label": "Nama tempat",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "distance",
+          "label": "Jarak",
+          "hint": "Misalnya 5 menit.",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "gallery",
+      "label": "Galeri foto",
+      "hint": "Foto tampil sesuai urutan di sini.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "photo_url",
+          "label": "Foto",
+          "hint": "",
+          "type": "image"
+        },
+        {
+          "key": "caption",
+          "label": "Keterangan",
+          "hint": "Boleh dikosongkan.",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "testimonials",
+      "label": "Ulasan pelanggan",
+      "hint": "Pakai ulasan asli, dengan izin orangnya.",
+      "type": "list",
+      "columns": [
+        {
+          "key": "quote",
+          "label": "Ulasan",
+          "hint": "",
+          "type": "textarea"
+        },
+        {
+          "key": "name",
+          "label": "Nama",
+          "hint": "",
+          "type": "text"
+        },
+        {
+          "key": "role",
+          "label": "Keterangan",
+          "hint": "Misalnya kota atau pekerjaannya.",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "key": "address",
+      "label": "Alamat",
+      "hint": "",
+      "type": "textarea"
+    },
+    {
+      "key": "maps_url",
+      "label": "Tautan Google Maps",
+      "hint": "Salin dari tombol Bagikan di Google Maps.",
+      "type": "url"
+    },
+    {
+      "key": "policies",
+      "label": "Aturan menginap",
+      "hint": "Misalnya jam check-in, check-out, dan pembatalan.",
+      "type": "textarea"
+    },
+    {
+      "key": "booking_url",
+      "label": "Tautan situs booking",
+      "hint": "Traveloka, Tiket.com, Airbnb, atau lainnya.",
+      "type": "url"
+    },
+    {
+      "key": "instagram_url",
+      "label": "Tautan Instagram",
+      "hint": "Misalnya https://instagram.com/namausaha.",
+      "type": "url"
+    },
+    {
+      "key": "tiktok_url",
+      "label": "Tautan TikTok",
+      "hint": "Misalnya https://tiktok.com/@namausaha.",
+      "type": "url"
+    }
+  ],
+  "sample_name": "Villa Kalinan Ubud",
+  "sample": {
+    "tagline": "Bangun pagi di tengah kebun kelapa",
+    "intro": "Tiga kamar, satu kolam renang, dan sarapan yang dimasak setelah Anda bangun.",
+    "photo_url": "https://heycloud.id/templates/photos/villa-utama.webp",
+    "about": "Villa Kalinan dulunya rumah keluarga kami. Sejak 2019 kami membuka tiga kamarnya untuk tamu, dan ibu masih memasak sarapan dari hasil kebun.\n\nPusat Ubud bisa dicapai sepuluh menit dengan motor, tetapi dari sini yang terdengar hanya air dan jangkrik.",
+    "rooms": [
+      {
+        "name": "Kamar Kelapa",
+        "price": "Rp 850.000",
+        "capacity": "2 tamu",
+        "size": "28 m²",
+        "bed": "1 kasur king",
+        "description": "Dinding kayu dan jendela besar yang menghadap matahari pagi.",
+        "photo_url": "https://heycloud.id/templates/photos/villa-kamar-1.webp"
+      },
+      {
+        "name": "Kamar Sawah",
+        "price": "Rp 1.250.000",
+        "capacity": "2 tamu",
+        "size": "42 m²",
+        "bed": "1 kasur king",
+        "description": "Kamar paling luas, dengan ruang duduk dan kamar mandi kaca.",
+        "photo_url": "https://heycloud.id/templates/photos/villa-kamar-2.webp"
+      },
+      {
+        "name": "Kamar Keluarga",
+        "price": "Rp 1.600.000",
+        "capacity": "4 tamu",
+        "size": "48 m²",
+        "bed": "2 kasur queen",
+        "description": "Untuk orang tua dan dua anak. Ada sofa dan meja makan kecil.",
+        "photo_url": "https://heycloud.id/templates/photos/villa-kamar-3.webp"
+      }
+    ],
+    "facilities": [
+      {
+        "name": "Kolam renang"
+      },
+      {
+        "name": "Sarapan"
+      },
+      {
+        "name": "Wi-Fi 50 Mbps"
+      },
+      {
+        "name": "AC di setiap kamar"
+      },
+      {
+        "name": "Dapur bersama"
+      },
+      {
+        "name": "Parkir mobil"
+      },
+      {
+        "name": "Sewa motor"
+      },
+      {
+        "name": "Antar jemput bandara"
+      }
+    ],
+    "nearby": [
+      {
+        "name": "Monkey Forest",
+        "distance": "8 menit"
+      },
+      {
+        "name": "Pasar Seni Ubud",
+        "distance": "10 menit"
+      },
+      {
+        "name": "Sawah Tegallalang",
+        "distance": "25 menit"
+      },
+      {
+        "name": "Bandara Ngurah Rai",
+        "distance": "75 menit"
+      }
+    ],
+    "gallery": [
+      {
+        "photo_url": "https://heycloud.id/templates/photos/villa-galeri-1.webp",
+        "caption": "Teras kolam"
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/villa-galeri-2.webp",
+        "caption": "Sawah Tegallalang"
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/villa-galeri-3.webp",
+        "caption": "Pantai di selatan Bali"
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/villa-galeri-4.webp",
+        "caption": "Pura Ulun Danu Bratan"
+      },
+      {
+        "photo_url": "https://heycloud.id/templates/photos/villa-galeri-5.webp",
+        "caption": "Kolam renang malam hari"
+      }
+    ],
+    "testimonials": [
+      {
+        "quote": "Rencana menginap dua malam jadi lima. Sarapannya beda setiap hari dan anak-anak tidak mau keluar dari kolam.",
+        "name": "Maya",
+        "role": "Surabaya"
+      },
+      {
+        "quote": "Tenang sekali, tapi tetap dekat ke mana-mana. Pemiliknya membantu mencarikan motor.",
+        "name": "Andre",
+        "role": "Jakarta"
+      }
+    ],
+    "address": "Jl. Raya Pengosekan, Ubud, Gianyar, Bali",
+    "policies": "Check-in mulai pukul 14.00\nCheck-out sampai pukul 12.00\nBatal gratis sampai 7 hari sebelum datang",
+    "instagram_url": "https://instagram.com/"
+  }
+}

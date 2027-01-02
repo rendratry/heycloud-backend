@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.site_name}}{{if .tagline}} | {{.tagline}}{{end}}</title>
+<meta name="description" content="{{if .tagline}}{{.tagline}}{{else}}Layanan, harga, dan booking {{.site_name}}{{end}}">
+<meta property="og:title" content="{{.site_name}}">
+<meta property="og:description" content="{{if .tagline}}{{.tagline}}{{else}}Layanan, harga, dan booking {{.site_name}}{{end}}">
+<meta name="theme-color" content="#14171c">
+{{if .logo_url}}<link rel="icon" href="{{.logo_url}}">{{end}}
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap">
+<style>
+:root{--ink:#14171c;--muted:#5b626c;--blue:#1f3fb5;--gray:#eef0f3;--line:#d5d9df}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:5.5rem}
+h1,h2,h3,p,ul,ol,dl,dd,figure,blockquote{margin:0;padding:0;overflow-wrap:anywhere}
+ul,ol{list-style:none}
+img{display:block;width:100%;object-fit:cover}
+a{color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+h1,h2{text-wrap:balance}
+[hidden]{display:none!important}
+.text{white-space:pre-line}
+.wa{width:1.25em;height:1.25em;fill:currentColor;flex-shrink:0}
+body{margin:0;font:400 1.0625rem/1.6 Archivo,system-ui,sans-serif;color:var(--ink);background:#fff}
+h1,h2,.brand{font-stretch:125%;font-weight:800;letter-spacing:-.035em;line-height:1}
+h1{font-size:clamp(2.6rem,7.2vw,6.25rem)}
+h2{font-size:clamp(1.9rem,4.4vw,3.5rem)}
+h3{font-size:1.15rem;font-weight:700;line-height:1.3}
+.wrap{max-width:84rem;margin:0 auto;padding:0 clamp(1.1rem,4vw,3rem)}
+section{padding:clamp(4rem,8vw,7rem) 0}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:.6rem;min-height:3.25rem;padding:.7rem 1.6rem;border:0;background:var(--blue);color:#fff;font-weight:700;text-decoration:none;transition:background .15s}
+.button:hover{background:#152d8a}
+.button:disabled{background:#8b93a1;cursor:default}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #e6862a;outline-offset:3px}
+.top{position:sticky;top:0;z-index:10;background:#fff;border-bottom:1px solid var(--line)}
+.top .wrap{display:flex;align-items:center;gap:1.75rem;min-height:4.5rem}
+.brand{display:flex;align-items:center;gap:.75rem;margin-right:auto;font-size:1.15rem;line-height:1.1;text-decoration:none;min-width:0;overflow-wrap:anywhere}
+.brand img{width:auto;height:2.6rem;max-width:8rem;object-fit:contain}
+nav{display:flex;gap:1.75rem;font-weight:600}
+nav a{text-decoration:none}
+nav a:hover{color:var(--blue)}
+.top .button{min-height:2.75rem;padding:.4rem 1.2rem}
+.hero .wrap{display:grid;gap:1.5rem 4rem;padding-top:clamp(2.5rem,6vw,5rem);padding-bottom:clamp(2rem,4vw,3rem);align-items:end}
+.hero .side p{font-size:1.15rem;color:var(--muted);margin-bottom:1.5rem;max-width:30rem}
+.hero>img{height:min(70svh,44rem);min-height:20rem}
+.list{display:grid;gap:3rem}
+.group+.group{margin-top:3rem}
+.group h3{font-size:1.35rem;padding-bottom:.75rem;border-bottom:2px solid var(--ink)}
+.item{display:grid;grid-template-columns:auto 1fr auto;gap:.1rem 1rem;align-items:start;padding:1.1rem 0;border-bottom:1px solid var(--line);cursor:pointer}
+.item input{width:1.5rem;height:1.5rem;margin:.1rem 0 0;accent-color:var(--blue)}
+.item b{font-weight:600;font-size:1.1rem}
+.item .price{font-weight:700;font-variant-numeric:tabular-nums}
+.item small{grid-column:2/-1;font-size:.975rem;color:var(--muted)}
+.item:hover b{color:var(--blue)}
+.plain .item{grid-template-columns:1fr auto;cursor:default}
+.plain .item small{grid-column:1/-1}
+.book{align-self:start;background:var(--gray);padding:clamp(1.25rem,3vw,2rem)}
+.book h2{font-size:1.6rem}
+.chosen{margin:1.25rem 0;color:var(--muted)}
+.chosen li{display:flex;justify-content:space-between;gap:1rem;padding:.3rem 0;color:var(--ink)}
+.chosen .sum{margin-top:.5rem;padding-top:.75rem;border-top:1px solid #b9c0ca;font-weight:700}
+.fields{display:grid;gap:1rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+.fields label{font-weight:600;font-size:.975rem}
+.fields .wide{grid-column:1/-1}
+.fields input,.fields select{display:block;width:100%;min-width:0;min-height:3rem;margin-top:.3rem;padding:.55rem .8rem;border:1px solid #8b93a1;border-radius:0;background:#fff;font-weight:400}
+.book .button{width:100%;margin-top:1.25rem}
+.book .note{margin-top:.75rem;font-size:.95rem;color:var(--muted)}
+.team{background:var(--ink);color:#fff}
+.team ul{display:grid;gap:2rem 1.25rem;margin-top:2.5rem;grid-template-columns:repeat(auto-fill,minmax(min(45%,13rem),1fr))}
+.team img,.team .blank{aspect-ratio:4/5;margin-bottom:1rem;background:#1f3fb5}
+.team .blank{display:grid;place-items:center;font-size:5rem;font-weight:800;font-stretch:125%;color:#fff}
+.team p{color:#b6bdc9}
+.work{display:grid;gap:.4rem;grid-template-columns:repeat(2,1fr)}
+.work img{aspect-ratio:1;transition:opacity .2s}
+.work button:hover img{opacity:.85}
+.about .wrap{display:grid;gap:clamp(2rem,5vw,5rem);align-items:center}
+.about img{aspect-ratio:1}
+.about .text{margin-top:1.5rem;font-size:1.15rem;line-height:1.7;max-width:36rem}
+.quotes{background:var(--gray)}
+.quotes ul{display:grid;gap:2.5rem 3rem;margin-top:2.5rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr))}
+.quotes blockquote{font-size:1.25rem;line-height:1.5}
+.quotes figcaption{margin-top:1rem;font-weight:700}
+.quotes figcaption span{font-weight:400;color:var(--muted)}
+.visit{background:var(--blue);color:#fff}
+.visit dl{display:grid;gap:2rem;margin-top:2.5rem}
+.visit dt{font-weight:700}
+.visit dd{color:#d9e0fa}
+.visit dd a{display:inline-block;margin:.35rem 1.25rem 0 0;color:#fff;font-weight:600;text-underline-offset:.25em}
+footer{padding:1.75rem 0;color:var(--muted);font-size:.95rem}
+dialog{border:0;padding:0;background:none;max-width:min(94vw,80rem);color:#fff}
+dialog::backdrop{background:#0b0d0ef0}
+dialog img{width:auto;max-width:100%;max-height:84svh;margin:auto;object-fit:contain}
+dialog p{padding:.9rem 0;text-align:center}
+.close{position:fixed;top:1rem;right:1rem;width:3rem;height:3rem;border:0;border-radius:50%;background:#fff;color:#111;font-size:1.6rem;line-height:1}
+[data-zoom]{display:block;width:100%;padding:0;border:0;background:none;text-align:left;cursor:zoom-in}
+@media(max-width:47.99rem){nav{display:none}}
+@media(min-width:56rem){
+.hero .wrap{grid-template-columns:1.9fr 1fr}
+.list.two{grid-template-columns:1.5fr 1fr;gap:clamp(3rem,6vw,6rem)}
+.book{position:sticky;top:6rem}
+.work{grid-template-columns:repeat(4,1fr)}
+.about .wrap.photo{grid-template-columns:1fr 1fr}
+.visit dl{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+<a class="brand" href="#">{{if .logo_url}}<img src="{{.logo_url}}" alt="">{{end}}{{.site_name}}</a>
+<nav aria-label="Utama">{{if .services}}<a href="#layanan">Layanan</a>{{end}}{{if .gallery}}<a href="#hasil">Hasil</a>{{end}}<a href="#lokasi">Lokasi</a></nav>
+{{if .whatsapp}}<a class="button" href="{{if .services}}#booking{{else}}https://wa.me/{{.whatsapp}}{{end}}">Booking</a>{{end}}
+</div></header>
+<main>
+<div class="hero"><div class="wrap">
+<h1>{{if .tagline}}{{.tagline}}{{else}}{{.site_name}}{{end}}</h1>
+<div class="side">{{if .intro}}<p class="text">{{.intro}}</p>{{end}}
+{{if .services}}<a class="button" href="#layanan">Pilih layanan</a>{{else if .whatsapp}}<a class="button" href="https://wa.me/{{.whatsapp}}"><svg class="wa" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg> Chat WhatsApp</a>{{end}}</div>
+</div>{{if .photo_url}}<img src="{{.photo_url}}" alt="" fetchpriority="high">{{end}}</div>
+{{if .services}}<section id="layanan"><div class="wrap list{{if .whatsapp}} two{{else}} plain{{end}}">
+<div><h2>Layanan dan harga</h2><div id="groups" style="margin-top:2.5rem">
+{{range .services}}<label class="item" data-name="{{.name}}" data-price="{{.price}}" data-category="{{.category}}">{{if $.whatsapp}}<input type="checkbox">{{end}}<b>{{.name}}</b><span class="price">{{.price}}</span>{{if or .duration .description}}<small>{{.duration}}{{if and .duration .description}}. {{end}}{{.description}}</small>{{end}}</label>
+{{end}}</div></div>
+{{if .whatsapp}}<div class="book" id="booking" data-phone="{{.whatsapp}}" data-site="{{.site_name}}">
+<h2>Booking</h2>
+<ul class="chosen"><li style="color:inherit">Centang layanan yang Anda mau.</li></ul>
+<div class="fields">
+<label class="wide">Nama<input id="b-name" autocomplete="name" maxlength="60" required></label>
+<label>Tanggal<input id="b-date" type="date" required></label>
+<label>Jam<input id="b-time" type="time" required></label>
+{{if .staff}}<label class="wide">Dengan<select id="b-staff"><option>Siapa saja</option>{{range .staff}}<option>{{.name}}</option>{{end}}</select></label>{{end}}
+</div>
+<button class="button" type="button"><svg class="wa" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg> Kirim lewat WhatsApp</button>
+<p class="note">Jadwal pasti setelah kami membalas pesan Anda.</p>
+</div>{{end}}
+</div></section>{{end}}
+{{if .staff}}<section class="team"><div class="wrap">
+<h2>Tim kami</h2>
+<ul>{{range .staff}}<li>{{if .photo_url}}<img src="{{.photo_url}}" alt="" loading="lazy">{{else}}<div class="blank" aria-hidden="true">{{printf "%.1s" .name}}</div>{{end}}<h3>{{.name}}</h3>{{if .role}}<p>{{.role}}</p>{{end}}</li>
+{{end}}</ul>
+</div></section>{{end}}
+{{if .gallery}}<div id="hasil"><ul class="work">
+{{range .gallery}}{{if .photo_url}}<li><button type="button" data-zoom><img src="{{.photo_url}}" alt="{{if .caption}}{{.caption}}{{else}}Hasil kerja {{$.site_name}}{{end}}" loading="lazy"></button></li>
+{{end}}{{end}}</ul></div>{{end}}
+{{if .about}}<section class="about"><div class="wrap{{if .about_photo_url}} photo{{end}}">
+{{if .about_photo_url}}<img src="{{.about_photo_url}}" alt="" loading="lazy">{{end}}
+<div><h2>Tentang {{.site_name}}</h2><p class="text">{{.about}}</p></div>
+</div></section>{{end}}
+{{if .testimonials}}<section class="quotes"><div class="wrap">
+<h2>Kata pelanggan</h2>
+<ul>{{range .testimonials}}<li><figure><blockquote class="text">{{.quote}}</blockquote>{{if .name}}<figcaption>{{.name}}{{if .role}} <span>{{.role}}</span>{{end}}</figcaption>{{end}}</figure></li>
+{{end}}</ul>
+</div></section>{{end}}
+<section id="lokasi" class="visit"><div class="wrap">
+<h2>Datang ke {{.site_name}}</h2>
+<dl>
+{{if .address}}<div><dt>Alamat</dt><dd><p class="text">{{.address}}</p><a href="{{if .maps_url}}{{.maps_url}}{{else}}https://www.google.com/maps/search/?api=1&amp;query={{.address}}{{end}}" target="_blank" rel="noopener">Petunjuk arah</a></dd></div>{{end}}
+{{if .hours}}<div><dt>Jam buka</dt><dd class="text">{{.hours}}</dd></div>{{end}}
+{{if or .whatsapp .instagram_url .tiktok_url}}<div><dt>Hubungi dan ikuti</dt><dd>{{if .whatsapp}}<a href="https://wa.me/{{.whatsapp}}">WhatsApp +{{.whatsapp}}</a><br>{{end}}{{if .instagram_url}}<a href="{{.instagram_url}}" target="_blank" rel="noopener">Instagram</a>{{end}}{{if .tiktok_url}}<a href="{{.tiktok_url}}" target="_blank" rel="noopener">TikTok</a>{{end}}</dd></div>{{end}}
+</dl>
+</div></section>
+</main>
+<footer><div class="wrap">&copy; {{.site_name}}</div></footer>
+<dialog id="zoom" aria-label="Foto"><img alt=""><p></p><button class="close" type="button" aria-label="Tutup">&times;</button></dialog>
+<script>
+(function(){
+var zoom=document.getElementById('zoom');
+document.querySelectorAll('[data-zoom]').forEach(function(b){b.addEventListener('click',function(){
+var from=b.querySelector('img'),to=zoom.querySelector('img');
+to.src=from.src;to.alt=from.alt;zoom.querySelector('p').textContent=from.alt;zoom.showModal();
+})});
+zoom.addEventListener('click',function(e){if(e.target.tagName!=='IMG')zoom.close()});
+function rupiah(text){
+  var m=/^\s*(?:rp\.?\s*)?(\d{1,3}(?:\.\d{3})+|\d{3,})(?:,00|,-)?\s*(?:\/.*)?$/i.exec(text);
+  return m?Number(m[1].replace(/\./g,'')):null;
+}
+function money(n){return 'Rp '+Math.round(n).toLocaleString('id-ID')}
+function today(){var now=new Date();return new Date(now-now.getTimezoneOffset()*6e4).toISOString().slice(0,10)}
+function longDate(value){return new Date(value+'T00:00').toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function valid(box){return Array.from(box.querySelectorAll('input,select,textarea')).every(function(i){return i.reportValidity()})}
+function send(phone,text){window.open('https://wa.me/'+phone+'?text='+encodeURIComponent(text),'_blank','noopener')}
+
+var groups=document.getElementById('groups');
+if(!groups)return;
+var items=Array.from(groups.querySelectorAll('.item')),names=[];
+items.forEach(function(i){if(names.indexOf(i.dataset.category)<0)names.push(i.dataset.category)});
+if(names.length>1)names.forEach(function(n){
+  var box=document.createElement('div'),title=document.createElement('h3');
+  box.className='group';title.textContent=n||'Lainnya';box.append(title);
+  items.forEach(function(i){if(i.dataset.category===n)box.append(i)});
+  groups.append(box);
+});
+var book=document.getElementById('booking');
+if(!book)return;
+var list=book.querySelector('.chosen'),hint=list.innerHTML,button=book.querySelector('.button'),date=document.getElementById('b-date');
+date.min=today();
+function picked(){return items.filter(function(i){return i.querySelector('input').checked})}
+function sum(){return picked().reduce(function(s,i){var p=rupiah(i.dataset.price);return s===null||p===null?null:s+p},0)}
+function line(name,price,css){var li=document.createElement('li'),a=document.createElement('span'),b=document.createElement('span');a.textContent=name;b.textContent=price;li.className=css||'';li.append(a,b);return li}
+function draw(){
+  var all=picked();
+  button.disabled=!all.length;
+  if(!all.length){list.innerHTML=hint;return}
+  list.replaceChildren.apply(list,all.map(function(i){return line(i.dataset.name,i.dataset.price)}));
+  if(sum()!==null)list.append(line('Total',money(sum()),'sum'));
+}
+groups.addEventListener('change',draw);
+draw();
+button.addEventListener('click',function(){
+  if(!valid(book))return;
+  var staff=document.getElementById('b-staff');
+  send(book.dataset.phone,'Halo '+book.dataset.site+', saya mau booking.\n\n'+picked().map(function(i){return '- '+i.dataset.name+(i.dataset.price?' ('+i.dataset.price+')':'')}).join('\n')+(sum()===null?'':'\nTotal: '+money(sum()))+'\n\nNama: '+document.getElementById('b-name').value+'\nTanggal: '+longDate(date.value)+'\nJam: '+document.getElementById('b-time').value+(staff?'\nDengan: '+staff.value:''));
+});
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.site_name}}{{if .tagline}} | {{.tagline}}{{end}}</title>
+<meta name="description" content="{{if .tagline}}{{.tagline}}{{else}}Kamar, fasilitas, dan pemesanan {{.site_name}}{{end}}">
+<meta property="og:title" content="{{.site_name}}">
+<meta property="og:description" content="{{if .tagline}}{{.tagline}}{{else}}Kamar, fasilitas, dan pemesanan {{.site_name}}{{end}}">
+<meta name="theme-color" content="#0b4f56">
+{{if .logo_url}}<link rel="icon" href="{{.logo_url}}">{{end}}
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito+Sans:wght@400;600;700&family=Tenor+Sans&display=swap">
+<style>
+:root{--ink:#12363b;--muted:#547074;--teal:#0b4f56;--mist:#e8f2f1;--line:#cbdcdb}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:5.5rem}
+h1,h2,h3,p,ul,ol,dl,dd,figure,blockquote{margin:0;padding:0;overflow-wrap:anywhere}
+ul,ol{list-style:none}
+img{display:block;width:100%;object-fit:cover}
+a{color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+h1,h2{text-wrap:balance}
+[hidden]{display:none!important}
+.text{white-space:pre-line}
+.wa{width:1.25em;height:1.25em;fill:currentColor;flex-shrink:0}
+body{margin:0;font:400 1.0625rem/1.65 "Nunito Sans",system-ui,sans-serif;color:var(--ink);background:#fff}
+h1,h2,h3,.brand{font-family:"Tenor Sans",system-ui,sans-serif;font-weight:400;line-height:1.12}
+h1{font-size:clamp(2.75rem,7vw,5.75rem);letter-spacing:-.025em;max-width:14ch}
+h2{font-size:clamp(2rem,4.2vw,3.4rem);letter-spacing:-.02em}
+h3{font-size:1.65rem}
+.wrap{max-width:82rem;margin:0 auto;padding:0 clamp(1.25rem,4vw,3rem)}
+section{padding:clamp(4.5rem,9vw,8rem) 0}
+.button{display:inline-flex;align-items:center;justify-content:center;gap:.6rem;min-height:3.25rem;padding:.7rem 1.7rem;border:0;border-radius:.3rem;background:var(--teal);color:#fff;font-weight:700;text-decoration:none;transition:background .15s}
+.button:hover{background:#07393f}
+.button.line{background:none;color:var(--teal);box-shadow:inset 0 0 0 1.5px var(--teal)}
+.button.line:hover{background:var(--mist)}
+a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #e38b29;outline-offset:3px}
+.hero{position:relative;display:flex;flex-direction:column;background:var(--teal);color:#fff}
+.hero.photo{min-height:min(54rem,100svh)}
+.hero>img{position:absolute;inset:0;height:100%}
+.hero.photo::after{content:"";position:absolute;inset:0;background:linear-gradient(#062c3199,#062c3100 30%,#062c3100 45%,#062c31d9)}
+.hero>div{position:relative;z-index:1;width:100%}
+.top{display:flex;align-items:center;gap:2rem;padding-top:1.5rem;padding-bottom:1.5rem}
+.brand{display:flex;align-items:center;gap:.75rem;margin-right:auto;font-size:1.4rem;text-decoration:none;min-width:0;overflow-wrap:anywhere}
+.brand img{width:auto;height:2.9rem;max-width:9rem;object-fit:contain}
+nav{display:flex;gap:1.75rem;font-weight:600}
+nav a{text-decoration:none;padding:.4rem 0}
+nav a:hover{text-decoration:underline;text-underline-offset:.35em}
+.title{margin-top:auto!important;padding-top:7rem!important;padding-bottom:clamp(2.5rem,6vw,4.5rem)!important}
+.title p{margin-top:1.25rem;font-size:1.25rem;max-width:34rem}
+.stay{background:var(--mist)}
+.stay .wrap{display:grid;gap:1rem;padding-top:1.5rem;padding-bottom:1.5rem;grid-template-columns:repeat(2,minmax(0,1fr));align-items:end}
+.stay label{font-weight:700;font-size:.95rem;min-width:0}
+.stay input,.stay select{display:block;width:100%;min-width:0;height:3.25rem;margin-top:.3rem;padding:.55rem .8rem;border:1px solid #84a3a5;border-radius:.3rem;background:#fff;font-weight:400}
+.stay .button,.stay .nights{grid-column:1/-1}
+.nights{font-size:.975rem;color:var(--muted)}
+.intro{display:grid;gap:1.5rem 5rem}
+.intro .text{font-size:1.2rem;line-height:1.7}
+.rooms>.wrap>ul{display:grid;gap:clamp(3.5rem,7vw,6rem);margin-top:3rem}
+.room{display:grid;gap:1.5rem clamp(2rem,5vw,5rem);align-items:center}
+.room img{aspect-ratio:4/3;border-radius:.3rem}
+.room .facts{display:flex;flex-wrap:wrap;gap:.2rem 1.25rem;margin-top:.6rem;color:var(--muted)}
+.room .text{margin-top:1rem}
+.room .price{margin:1.25rem 0 1.25rem;font-size:1.05rem;color:var(--muted)}
+.room .price b{font:400 1.75rem/1.2 "Tenor Sans",system-ui,sans-serif;color:var(--ink)}
+.more{background:var(--teal);color:#fff}
+.more .wrap{display:grid;gap:3.5rem 5rem}
+.more ul{margin-top:2rem}
+.more li{display:flex;justify-content:space-between;gap:1rem;padding:.8rem 0;border-bottom:1px solid #ffffff33}
+.more .plain{columns:2;column-gap:2rem}
+.more .plain li{break-inside:avoid}
+.more span{color:#bcd6d6;text-align:right}
+.gallery{display:grid;gap:.6rem;grid-template-columns:repeat(6,1fr);padding:.6rem}
+.gallery li{grid-column:span 3}
+.gallery li:nth-child(5n+1){grid-column:1/-1}
+.gallery img{aspect-ratio:3/2;border-radius:.3rem}
+.gallery li:nth-child(5n+1) img{aspect-ratio:2/1}
+.quotes ul{display:grid;gap:3rem 4rem;margin-top:2.5rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr))}
+.quotes blockquote{font:400 1.45rem/1.45 "Tenor Sans",system-ui,sans-serif}
+.quotes figcaption{margin-top:1.1rem;font-weight:700}
+.quotes figcaption span{font-weight:400;color:var(--muted)}
+.contact{background:var(--mist)}
+.contact dl{display:grid;gap:2rem;margin-top:2.5rem}
+.contact dt{font-weight:700}
+.contact dd{color:var(--muted)}
+.contact dd a{display:inline-block;margin:.35rem 1.25rem 0 0;color:var(--teal);font-weight:700;text-underline-offset:.25em}
+footer{padding:1.75rem 0;font-size:.95rem;color:var(--muted)}
+dialog{border:0;padding:0;background:none;max-width:min(94vw,80rem);color:#fff}
+dialog::backdrop{background:#0b0d0ef0}
+dialog img{width:auto;max-width:100%;max-height:84svh;margin:auto;object-fit:contain}
+dialog p{padding:.9rem 0;text-align:center}
+.close{position:fixed;top:1rem;right:1rem;width:3rem;height:3rem;border:0;border-radius:50%;background:#fff;color:#111;font-size:1.6rem;line-height:1}
+[data-zoom]{display:block;width:100%;padding:0;border:0;background:none;text-align:left;cursor:zoom-in}
+@media(max-width:47.99rem){nav{display:none}}
+@media(min-width:56rem){
+.stay .wrap{grid-template-columns:repeat(4,1fr) auto}
+.stay .button{grid-column:auto}
+.stay .nights{order:9}
+.intro{grid-template-columns:1fr 1fr}
+.room.photo{grid-template-columns:1.25fr 1fr}
+.room.photo:nth-child(even) img{order:2}
+.room.photo:nth-child(even){grid-template-columns:1fr 1.25fr}
+.more .wrap.two{grid-template-columns:1fr 1fr}
+.gallery li{grid-column:span 2}
+.gallery li:nth-child(5n+1),.gallery li:nth-child(5n+2){grid-column:span 3}
+.gallery li:nth-child(5n+1) img{aspect-ratio:3/2}
+.contact dl{grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="hero{{if .photo_url}} photo{{end}}">
+{{if .photo_url}}<img src="{{.photo_url}}" alt="" fetchpriority="high">{{end}}
+<div class="wrap top"><a class="brand" href="#">{{if .logo_url}}<img src="{{.logo_url}}" alt="">{{end}}{{.site_name}}</a>
+<nav aria-label="Utama">{{if .rooms}}<a href="#kamar">Kamar</a>{{end}}{{if .gallery}}<a href="#galeri">Galeri</a>{{end}}<a href="#lokasi">Lokasi</a></nav></div>
+<div class="wrap title"><h1>{{if .tagline}}{{.tagline}}{{else}}{{.site_name}}{{end}}</h1>{{if .intro}}<p class="text">{{.intro}}</p>{{end}}</div>
+</div>
+<main>
+{{if .whatsapp}}<div class="stay" id="pesan" data-phone="{{.whatsapp}}" data-site="{{.site_name}}"><div class="wrap">
+<label>Masuk<input id="s-in" type="date" required></label>
+<label>Keluar<input id="s-out" type="date" required></label>
+<label>Tamu<input id="s-people" type="number" min="1" max="100" value="2" inputmode="numeric" required></label>
+<label>Kamar<select id="s-room"><option value="">Belum tahu</option>{{range .rooms}}<option data-price="{{.price}}">{{.name}}</option>{{end}}</select></label>
+<button class="button" type="button"><svg class="wa" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg> Tanya ketersediaan</button>
+<p class="nights" hidden></p>
+</div></div>{{end}}
+{{if .about}}<section><div class="wrap intro"><h2>Tentang {{.site_name}}</h2><p class="text">{{.about}}</p></div></section>{{end}}
+{{if .rooms}}<section id="kamar" class="rooms"{{if .about}} style="padding-top:0"{{end}}><div class="wrap">
+<h2>Pilihan kamar</h2>
+<ul>{{range .rooms}}<li class="room{{if .photo_url}} photo{{end}}">{{if .photo_url}}<button type="button" data-zoom><img src="{{.photo_url}}" alt="{{.name}}" loading="lazy"></button>{{end}}
+<div><h3>{{.name}}</h3>{{if or .capacity .size .bed}}<div class="facts">{{if .capacity}}<span>{{.capacity}}</span>{{end}}{{if .size}}<span>{{.size}}</span>{{end}}{{if .bed}}<span>{{.bed}}</span>{{end}}</div>{{end}}
+{{if .description}}<p class="text">{{.description}}</p>{{end}}
+{{if .price}}<p class="price"><b>{{.price}}</b> per malam</p>{{end}}
+{{if $.whatsapp}}<a class="button line" href="#pesan" data-room="{{.name}}"{{if not .price}} style="margin-top:1.25rem"{{end}}>Pilih kamar ini</a>{{end}}</div></li>
+{{end}}</ul>
+</div></section>{{end}}
+{{if or .facilities .nearby}}<section class="more"><div class="wrap{{if and .facilities .nearby}} two{{end}}">
+{{if .facilities}}<div><h2>Fasilitas</h2><ul class="plain">{{range .facilities}}<li>{{.name}}</li>{{end}}</ul></div>{{end}}
+{{if .nearby}}<div><h2>Di sekitar</h2><ul>{{range .nearby}}<li>{{.name}}<span>{{.distance}}</span></li>{{end}}</ul></div>{{end}}
+</div></section>{{end}}
+{{if .gallery}}<ul id="galeri" class="gallery">
+{{range .gallery}}{{if .photo_url}}<li><button type="button" data-zoom><img src="{{.photo_url}}" alt="{{if .caption}}{{.caption}}{{else}}Foto {{$.site_name}}{{end}}" loading="lazy"></button></li>
+{{end}}{{end}}</ul>{{end}}
+{{if .testimonials}}<section class="quotes"><div class="wrap">
+<h2>Kata tamu kami</h2>
+<ul>{{range .testimonials}}<li><figure><blockquote class="text">{{.quote}}</blockquote>{{if .name}}<figcaption>{{.name}}{{if .role}} <span>{{.role}}</span>{{end}}</figcaption>{{end}}</figure></li>
+{{end}}</ul>
+</div></section>{{end}}
+<section id="lokasi" class="contact"><div class="wrap">
+<h2>Lokasi dan kontak</h2>
+<dl>
+{{if .address}}<div><dt>Alamat</dt><dd><p class="text">{{.address}}</p><a href="{{if .maps_url}}{{.maps_url}}{{else}}https://www.google.com/maps/search/?api=1&amp;query={{.address}}{{end}}" target="_blank" rel="noopener">Petunjuk arah</a></dd></div>{{end}}
+{{if .policies}}<div><dt>Aturan menginap</dt><dd class="text">{{.policies}}</dd></div>{{end}}
+{{if or .whatsapp .booking_url .instagram_url .tiktok_url}}<div><dt>Hubungi kami</dt><dd>{{if .whatsapp}}<a href="https://wa.me/{{.whatsapp}}">WhatsApp +{{.whatsapp}}</a><br>{{end}}{{if .booking_url}}<a href="{{.booking_url}}" target="_blank" rel="noopener">Pesan di situs booking</a><br>{{end}}{{if .instagram_url}}<a href="{{.instagram_url}}" target="_blank" rel="noopener">Instagram</a>{{end}}{{if .tiktok_url}}<a href="{{.tiktok_url}}" target="_blank" rel="noopener">TikTok</a>{{end}}</dd></div>{{end}}
+</dl>
+</div></section>
+</main>
+<footer><div class="wrap">&copy; {{.site_name}}</div></footer>
+<dialog id="zoom" aria-label="Foto"><img alt=""><p></p><button class="close" type="button" aria-label="Tutup">&times;</button></dialog>
+<script>
+(function(){
+var zoom=document.getElementById('zoom');
+document.querySelectorAll('[data-zoom]').forEach(function(b){b.addEventListener('click',function(){
+var from=b.querySelector('img'),to=zoom.querySelector('img');
+to.src=from.src;to.alt=from.alt;zoom.querySelector('p').textContent=from.alt;zoom.showModal();
+})});
+zoom.addEventListener('click',function(e){if(e.target.tagName!=='IMG')zoom.close()});
+function rupiah(text){
+  var m=/^\s*(?:rp\.?\s*)?(\d{1,3}(?:\.\d{3})+|\d{3,})(?:,00|,-)?\s*(?:\/.*)?$/i.exec(text);
+  return m?Number(m[1].replace(/\./g,'')):null;
+}
+function money(n){return 'Rp '+Math.round(n).toLocaleString('id-ID')}
+function today(){var now=new Date();return new Date(now-now.getTimezoneOffset()*6e4).toISOString().slice(0,10)}
+function longDate(value){return new Date(value+'T00:00').toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}
+function valid(box){return Array.from(box.querySelectorAll('input,select,textarea')).every(function(i){return i.reportValidity()})}
+function send(phone,text){window.open('https://wa.me/'+phone+'?text='+encodeURIComponent(text),'_blank','noopener')}
+
+var stay=document.getElementById('pesan');
+if(!stay)return;
+var from=document.getElementById('s-in'),to=document.getElementById('s-out'),room=document.getElementById('s-room'),note=stay.querySelector('.nights');
+from.min=to.min=today();
+function nights(){return from.value&&to.value?Math.round((new Date(to.value)-new Date(from.value))/864e5):0}
+function draw(){
+  if(from.value){
+    var next=new Date(from.value);next.setDate(next.getDate()+1);
+    to.min=next.toISOString().slice(0,10);
+    if(to.value&&to.value<to.min)to.value=to.min;
+  }
+  var n=nights(),price=rupiah(room.selectedOptions[0].dataset.price||'');
+  note.hidden=n<1;
+  note.textContent=n+' malam'+(price===null?'':', perkiraan '+money(price*n)+' untuk satu kamar');
+}
+[from,to,room].forEach(function(i){i.addEventListener('change',draw)});
+if(room.options.length<2)room.closest('label').hidden=true;
+document.querySelectorAll('[data-room]').forEach(function(a){a.addEventListener('click',function(){room.value=a.dataset.room;draw()})});
+stay.querySelector('.button').addEventListener('click',function(){
+  if(!valid(stay))return;
+  send(stay.dataset.phone,'Halo '+stay.dataset.site+', saya mau menginap.\n\nMasuk: '+longDate(from.value)+'\nKeluar: '+longDate(to.value)+' ('+nights()+' malam)\nTamu: '+document.getElementById('s-people').value+' orang'+(room.value?'\nKamar: '+room.value:'')+'\n\nApakah masih tersedia?');
+});
+})();
+</script>
+</body>
+</html>

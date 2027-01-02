@@ -85,6 +85,8 @@ s+.price,.sale{color:var(--red)}
 .sold .picture img{opacity:.5}
 .sold .button{box-shadow:none;background:var(--tint)!important;color:var(--muted)!important;cursor:default}
 .none{padding:3rem 0;color:var(--muted)}
+.rest{margin:2.5rem auto 0}
+.rest:not([hidden]){display:flex}
 .about{background:var(--tint)}
 .about .wrap{display:grid;padding-left:0;padding-right:0;max-width:none}
 .about img{aspect-ratio:4/3;height:100%;max-height:40rem}
@@ -199,6 +201,7 @@ dialog::backdrop{background:#17183a99}
 </article>
 {{end}}</div>
 <p class="none" hidden>Tidak ada produk yang cocok. Coba kata lain.</p>
+<button class="button rest" type="button" hidden>Tampilkan lebih banyak</button>
 {{else}}<h2>Daftar produk sedang disiapkan</h2>
 <p class="muted" style="margin-top:.75rem">Tanyakan stok dan harga terbaru langsung kepada kami.</p>{{end}}
 </section>
@@ -248,19 +251,22 @@ function rupiah(text){
 function money(n){return 'Rp '+n.toLocaleString('id-ID')}
 function soldOut(card){return /habis/i.test(card.dataset.label)}
 
-var search=$('#search'),names=[];
+var search=$('#search'),names=[],limit=24;
 cards.forEach(function(c){var n=c.dataset.category;if(n&&names.indexOf(n)<0)names.push(n)});
 function filter(){
   var words=search.value.toLowerCase().trim().split(/\s+/),left=0;
   cards.forEach(function(c){
     var text=(c.dataset.name+' '+c.dataset.category+' '+$('.more',c).textContent).toLowerCase();
     c.hidden=!((!category||c.dataset.category===category)&&words.every(function(w){return text.includes(w)}));
-    if(!c.hidden)left++;
+    // A long catalogue opens in parts, so that a phone does not load every photo.
+    if(!c.hidden&&++left>limit)c.hidden=true;
   });
   $('.none').hidden=left>0;
+  $('.rest').hidden=left<=limit;
 }
 $('.search').hidden=cards.length<5;
-search.addEventListener('input',filter);
+search.addEventListener('input',function(){limit=24;filter()});
+$('.rest').addEventListener('click',function(){limit+=24;filter()});
 search.addEventListener('keydown',function(e){if(e.key==='Enter')$('#produk').scrollIntoView()});
 if(names.length>1){
   var tabs=$('.tabs');
@@ -268,7 +274,7 @@ if(names.length>1){
     var b=document.createElement('button');
     b.type='button';b.textContent=n||'Semua';b.setAttribute('aria-pressed',n==='');
     b.addEventListener('click',function(){
-      category=n;
+      category=n;limit=24;
       all('button',tabs).forEach(function(o){o.setAttribute('aria-pressed',o===b)});
       filter();
     });
@@ -276,6 +282,7 @@ if(names.length>1){
   });
   tabs.hidden=false;
 }
+filter();
 
 cards.forEach(function(c){
   if(soldOut(c))c.classList.add('sold');

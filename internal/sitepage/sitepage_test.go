@@ -12,17 +12,17 @@ import (
 
 func TestBuiltinTemplates(t *testing.T) {
 	list, err := Builtin()
-	if err != nil || len(list) != 3 {
+	if err != nil || len(list) != 9 {
 		t.Fatalf("%d templates, %v", len(list), err)
 	}
 	for i, tpl := range list {
-		page, err := Preview(tpl)
+		page, err := Preview(tpl.SiteTemplate)
 		if err != nil || strings.Contains(page, "ZgotmplZ") || strings.Contains(page, "<no value>") {
 			t.Fatalf("%s: %v", tpl.Name, err)
 		}
 		// PREVIEW_DIR=/tmp/x go test ./internal/sitepage writes the pages out.
 		if dir := os.Getenv("PREVIEW_DIR"); dir != "" {
-			empty, _ := Render(tpl, "Toko Baru", "628123456789", nil)
+			empty, _ := Render(tpl.SiteTemplate, "Toko Baru", "628123456789", nil)
 			for name, html := range map[string]string{"full": page, "empty": empty} {
 				if err := os.WriteFile(dir+"/"+string(rune('1'+i))+"-"+name+".html", []byte(html), 0o644); err != nil {
 					t.Fatal(err)
@@ -52,7 +52,7 @@ func TestClean(t *testing.T) {
 	}
 	for _, bad := range []domain.Content{
 		{"title": 5}, {"title": strings.Repeat("a", 201)}, {"link": "http://a.id"}, {"link": "javascript:alert(1)"}, {"rows": "x"}, {"rows": []any{"x"}},
-		{"rows": make([]any, 101)}, {"rows": []any{map[string]any{"name": []any{}}}},
+		{"rows": make([]any, 501)}, {"rows": []any{map[string]any{"name": []any{}}}},
 	} {
 		if _, err := Clean(fields, bad); err == nil {
 			t.Errorf("%v must be refused", bad)
@@ -126,7 +126,7 @@ func TestUpgradeKeepsClientContent(t *testing.T) {
 		}
 		edited.HTML += " "
 		extended.Fields = append(slices.Clone(old.Fields), domain.TemplateField{Key: "ours", Type: "text"})
-		if Upgrade(&edited, builtin) || Upgrade(&extended, builtin) || Upgrade(&builtin[i], builtin) {
+		if Upgrade(&edited, builtin) || Upgrade(&extended, builtin) || Upgrade(&builtin[i].SiteTemplate, builtin) {
 			t.Errorf("%s must stay as staff made it", name)
 		}
 	}
