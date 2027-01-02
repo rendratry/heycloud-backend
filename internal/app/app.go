@@ -58,11 +58,15 @@ func New(cfg *config.Config, store *repository.Store, cipher *crypto.Cipher) (*A
 	}
 	var gateway payment.PaymentGateway
 	var mock *payment.MockGateway
-	if cfg.UseMockPayments() {
+	switch {
+	case cfg.HasIPaymu():
+		gateway = payment.NewIPaymu(cfg.IPaymuEnv, cfg.IPaymuVA, cfg.IPaymuAPIKey, cfg.IPaymuCallbackURL)
+	case cfg.UseMockPayments():
 		mock = &payment.MockGateway{WebURL: cfg.WebURL}
 		gateway = mock
-	} else {
-		gateway = payment.NewIPaymu(cfg.IPaymuEnv, cfg.IPaymuVA, cfg.IPaymuAPIKey, cfg.IPaymuCallbackURL)
+	default:
+		gateway = payment.Manual{}
+		slog.Warn("IPAYMU_VA or IPAYMU_API_KEY is not set: clients cannot pay online, and staff confirms payments at /admin/orders")
 	}
 	var domains registrar.Registrar = &registrar.Mock{}
 	// Nobody may pay for a domain that is not registered for real.

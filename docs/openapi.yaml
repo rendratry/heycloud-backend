@@ -1220,6 +1220,32 @@ paths:
                 required:
                 - data
       security: []
+  /api/v1/payment-options:
+    get:
+      tags:
+      - Catalogue
+      summary: Whether clients can pay online
+      operationId: getApiV1PaymentOptions
+      description: >-
+        online is false while the API has no iPaymu credentials. Staff then confirms every payment by hand.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      online:
+                        type: boolean
+                    required:
+                    - online
+                required:
+                - data
+      security: []
   /api/v1/backup-policy:
     get:
       tags:
@@ -3849,7 +3875,8 @@ paths:
       operationId: postApiV1InvoicesByidPay
       description: Redirect the browser to payment_url. Calling again returns the same session. iPaymu sends the
         buyer back to /dashboard/billing?invoice={invoice_number}; poll the invoice there, because the webhook may
-        arrive a little later.
+        arrive a little later. Without iPaymu credentials, payment_url is /dashboard/billing?manual_payment=1&invoice=…,
+        where the UI tells how to pay by hand.
       parameters:
       - name: id
         in: path
@@ -4082,7 +4109,7 @@ paths:
       - Client
       summary: Confirm a mock payment (development only)
       operationId: postApiV1DevInvoicesByidSimulatePayment
-      description: Only exists while iPaymu credentials are empty. In that mode payment_url points to /dashboard/billing?mock_payment=1&invoice=…,
+      description: Only exists in development while iPaymu credentials are missing. In that mode payment_url points to /dashboard/billing?mock_payment=1&invoice=…,
         where the UI can show a button that calls this.
       parameters:
       - name: id

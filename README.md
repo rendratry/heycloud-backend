@@ -98,6 +98,8 @@ A `deployments` row with `template_type = 'database'` and its `client_databases`
 3. iPaymu calls `POST /api/v1/webhooks/ipaymu`. The API reads the transaction back from iPaymu, marks the invoice `paid` and queues the deployments.
 4. A worker picks a node, deploys, checks its certificate and marks it `active`.
 
+**Without iPaymu.** While `IPAYMU_VA` or `IPAYMU_API_KEY` is empty, the API runs with online payments switched off. Clients can still order. The payment button then leads to a page that asks them to contact you, and nothing is installed until staff marks the invoice as paid at `/admin/orders`, within the 24 hours that an order is open. `GET /api/v1/payment-options` tells the website. Online payments start with the first restart that has both values, also for invoices that are still open.
+
 In development with empty iPaymu credentials, `POST /api/v1/dev/invoices/{id}/simulate-payment` replaces step 3.
 
 **Routing.** The least loaded `active` node that carries the package's `target_node_tag` wins. There is no fallback to other tags. If no node fits, the deployment becomes `failed` with the reason in its log, and a superadmin can choose a node and retry.
@@ -592,7 +594,8 @@ To update, back up the database and the uploads volume, build again and replace 
 Add them under *Settings > Environments > main > Environment secrets*, and limit that environment to the branch `main`. Nothing else is read from a `.env` on the server. `.env.example` explains each setting; write values without quotes.
 
 - **Docker Hub and VPS:** `DOCKER_USERNAME`, `DOCKER_TOKEN` (with write access), `SERVER`, `SERVER_USERNAME`, `SERVER_PASSWORD`, `SERVER_PORT` (22 when empty). The user must be allowed to run Docker.
-- **Required:** `DB_DSN`, `JWT_SECRET`, `ENCRYPTION_MASTER_KEY`, `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD`, `IPAYMU_VA`, `IPAYMU_API_KEY`.
+- **Required:** `DB_DSN`, `JWT_SECRET`, `ENCRYPTION_MASTER_KEY`, `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD` (12 to 72 characters).
+- **Needed for online payments:** `IPAYMU_VA`, `IPAYMU_API_KEY`. Without them you confirm payments by hand.
 - **Needed for emails, client addresses and ZIP uploads:** `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `MAIL_FROM`, `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ZONE_ID`, `CLAMAV_ADDR`.
 - **Optional:** `PORT` (3039 when empty; the proxy on the server must point to the same one), `SMTP_PORT`, `MAIL_REPLY_TO`, `GOOGLE_*`, `RNA_*`, `BACKUP_S3_*`, `ACME_EMAIL`, `ALERT_EMAILS`, `INVOICE_SELLER_*`. To try the iPaymu sandbox first, set `APP_ENV` to `staging` and `IPAYMU_ENV` to `sandbox`.
 
