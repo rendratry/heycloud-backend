@@ -85,8 +85,13 @@ func TestFilesOfAnUploadedFrontend(t *testing.T) {
 func TestFilesMoveWithTheBackend(t *testing.T) {
 	b := newBackupEnv(t)
 	b.exec.setFiles(appNode, "photos")
+	// Live moves are in TestLiveMove. This one repairs a broken service.
+	b.exec.setFail(errors.New("connection lost"))
+	b.admin.want(202, "POST", b.staff()+"/provision", nil)
+	b.admin.awaitStatus(b.id, "failed")
 	b.exec.setFailOnly("move-files@"+appNode, errors.New("connection lost"))
 	b.admin.want(200, "PUT", fmt.Sprintf("/admin/deployments/%d/node", b.id), object{"node_id": 1})
+	b.admin.want(202, "POST", b.staff()+"/provision", nil)
 	b.admin.awaitStatus(b.id, "failed")
 	b.exec.setFail(nil)
 	b.admin.want(202, "POST", fmt.Sprintf("/admin/deployments/%d/provision", b.id), nil)

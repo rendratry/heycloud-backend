@@ -1,3 +1,25 @@
+{{- if .RelayTo -}}
+{{- /* This site moved. Visitors still come here while DNS is cached, or because
+of an A record that only the client can change.
+With Port it is the configuration of a small Caddy that stands in for the
+application on the new server, and sends visitors back when a move failed. */ -}}
+{{- range .Hosts}}
+{{if $.Port}}http://{{.}}:{{$.Port}}{{else}}{{.}}{{end}} {
+	reverse_proxy https://{{$.RelayTo}} {
+		header_up Host {http.request.host}
+{{- if $.Port}}
+		trusted_proxies private_ranges
+{{- else}}
+		header_up X-Hc-Visitor {remote_host}
+{{- end}}
+		lb_try_duration 15s
+		transport http {
+			tls_server_name {{.}}
+		}
+	}
+}
+{{end}}
+{{- else -}}
 {{range $i, $h := .Hosts}}{{if $i}}, {{end}}{{$h}}{{end}} {
 {{- if .Suspended}}
 	header Content-Type "text/html; charset=utf-8"
@@ -26,5 +48,25 @@
 		}
 	}
 	reverse_proxy hc-site-{{.ID}}:{{.Port}}
+{{- if or .Hold .RelayFrom}} {
+{{- if .Hold}}
+		# The application starts in a moment, and visitors wait for it.
+		lb_try_duration 5m
+		lb_try_interval 250ms
+{{- end}}
+{{- if .RelayFrom}}
+		# The server it came from still forwards visitors, and knows their address.
+		trusted_proxies {{.RelayFrom}}
+{{- end}}
+	}
+{{- end}}
+{{- if .Hold}}
+	handle_errors 502 503 504 {
+		header Content-Type "text/html; charset=utf-8"
+		header Retry-After "60"
+		respond "<!doctype html><html lang=id><meta charset=utf-8><meta http-equiv=refresh content=15><meta name=viewport content='width=device-width'><title>Sebentar lagi</title><body style='font-family:system-ui;color:#0f172a;max-width:32rem;margin:20vh auto;padding:0 1.5rem'><h1 style='font-size:1.5rem'>Sebentar lagi</h1><p>Website ini sedang dipindahkan ke server lain. Halaman ini terbuka sendiri setelah selesai.</p>" 503
+	}
+{{- end}}
 {{- end}}
 }
+{{- end}}

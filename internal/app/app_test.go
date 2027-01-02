@@ -47,6 +47,9 @@ type fakeExecutor struct {
 	data     map[string]string // node IP to the content of its database
 	files    map[string]string // node IP to the files of its application
 	filesMB  int               // reported for all files
+	move     orchestrator.Move
+	copying  chan struct{} // when set, the copy of a move waits for it to close
+	pause    time.Duration // reported by the rehearsal of a move
 }
 
 func (f *fakeExecutor) record(name string, t orchestrator.Target) error {
@@ -580,22 +583,27 @@ func TestMigrationAndRevert(t *testing.T) {
 		t.Fatalf("override ignored: %v", d)
 	}
 
-	admin.want(200, "PUT", node, object{"node_id": 1})
-	admin.awaitStatus(id, "active")
+	admin.moved(id, 1)
+	admin.finished(id)
 	if admin.slots(1) != 1 || admin.slots(2) != 0 || e.exec.count("teardown@203.0.113.20") != 1 {
 		t.Fatal("the old node must be cleaned up and released")
 	}
 
-	// A failed migration keeps both slots until it is reverted.
+	// A service that is broken already is installed again on the other node. If
+	// that fails, both slots are kept until it is reverted.
 	e.exec.setFail(errors.New("docker is down"))
+	provision := fmt.Sprintf("/admin/deployments/%d/provision", id)
+	admin.want(202, "POST", provision, nil)
+	admin.awaitStatus(id, "failed")
 	admin.want(200, "PUT", node, object{"node_id": 2})
+	admin.want(202, "POST", provision, nil)
 	d := admin.awaitStatus(id, "failed")
 	if num(d["previous_node_id"]) != 1 || admin.slots(1) != 1 || admin.slots(2) != 1 {
 		t.Fatalf("unexpected state %v", d)
 	}
 	e.exec.setFail(nil)
 	admin.want(200, "PUT", node, object{"node_id": 1})
-	admin.want(202, "POST", fmt.Sprintf("/admin/deployments/%d/provision", id), nil)
+	admin.want(202, "POST", provision, nil)
 	admin.awaitStatus(id, "active")
 	if admin.slots(1) != 1 || admin.slots(2) != 0 {
 		t.Fatal("the revert must release the failed node")

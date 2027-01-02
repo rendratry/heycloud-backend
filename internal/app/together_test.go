@@ -74,6 +74,13 @@ func TestMissedRenewalOfAnUploadedApp(t *testing.T) {
 		budi.upload(201, map[string]string{"index.html": "unused"})
 	}
 
+	// Staff moves it meanwhile, which does not start it.
+	for _, node := range []int{1, 2} {
+		admin.moved(id, node)
+		admin.finished(id)
+	}
+	admin.awaitStatus(id, "suspended")
+
 	budi.pay(next)
 	admin.awaitStatus(id, "active")
 	e.awaitWritable(budi, path+"/database")

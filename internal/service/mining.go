@@ -379,6 +379,11 @@ func (s *Mining) Suspend(ctx context.Context, id, by int64) error {
 			return s.Deployments.Mail.suspendedForMining(ctx, tx, d)
 		})
 	case runs(d):
+		if moving, err := s.Store.IsMoving(ctx, d.ID); err != nil {
+			return err
+		} else if moving {
+			return errMoving
+		}
 		return s.Deployments.enqueue(job{id: d.ID, action: domain.ActionSuspend, miningCase: id, decidedBy: by})
 	default:
 		return domain.E(domain.KindConflict, "invalid_state", "wait until the current deployment finishes")

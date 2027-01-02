@@ -143,18 +143,16 @@ func TestDNSFollowsTheSite(t *testing.T) {
 		t.Fatalf("unexpected client log %s", visible)
 	}
 
-	// A failed migration must leave visitors on the old node.
-	node := fmt.Sprintf("/admin/deployments/%d/node", id)
-	e.exec.setFail(errors.New("docker is down"))
-	admin.want(200, "PUT", node, object{"node_id": 2})
-	admin.awaitStatus(id, "failed")
+	// A failed move must leave visitors on the old node.
+	e.exec.setFailOnly("switch@203.0.113.10", errors.New("docker is down"))
+	admin.startMove(id, 2)
+	admin.awaitMove(id, "failed")
 	if err := e.app.Deployments.SyncDNS(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	expectRecords(t, f, "tokobudi", "203.0.113.10"+owner)
 	e.exec.setFail(nil)
-	admin.want(202, "POST", fmt.Sprintf("/admin/deployments/%d/provision", id), nil)
-	admin.awaitStatus(id, "active")
+	admin.moved(id, 2)
 	expectRecords(t, f, "tokobudi", "203.0.113.20"+owner)
 
 	// Nothing to do means no writes.

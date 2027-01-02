@@ -143,6 +143,83 @@ func (a *API) adminTestNode(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, http.StatusOK, result)
 }
 
+type evacuationView struct {
+	// Services still need the node. None are left when it can be switched off.
+	Services []evacuationItem `json:"services"`
+	// Started and NoRoom are only set by the request that starts the moves.
+	Started int `json:"started"`
+	NoRoom  int `json:"no_room"`
+}
+
+type evacuationItem struct {
+	ID       int64                   `json:"id"`
+	SiteName string                  `json:"site_name"`
+	Host     string                  `json:"host"`
+	Status   domain.DeploymentStatus `json:"status"`
+	State    string                  `json:"state"`
+	Move     *moveView               `json:"move"`
+}
+
+func (a *API) writeEvacuation(w http.ResponseWriter, r *http.Request, status int, nodeID int64, started, noRoom int) error {
+	items, err := a.Deployments.Evacuation(r.Context(), nodeID)
+	if err != nil {
+		return err
+	}
+	view := evacuationView{Services: make([]evacuationItem, len(items)), Started: started, NoRoom: noRoom}
+	for i, item := range items {
+		v := evacuationItem{ID: item.ID, SiteName: item.SiteName, Status: item.Status, State: item.State}
+		if hosts := service.Hosts(item.Deployment, a.Deployments.SitesDomain); len(hosts) > 0 {
+			v.Host = hosts[0]
+		}
+		if item.Move != nil {
+			v.Move = newMoveView(*item.Move)
+		}
+		view.Services[i] = v
+	}
+	return ok(w, status, view)
+}
+
+func (a *API) adminEvacuation(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	return a.writeEvacuation(w, r, http.StatusOK, id, 0, 0)
+}
+
+func (a *API) adminEvacuate(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[struct {
+		// ToNodeID is null to spread the services over the nodes with the right tags.
+		ToNodeID       *int64 `json:"to_node_id"`
+		AllowLongPause bool   `json:"allow_long_pause"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	started, noRoom, err := a.Deployments.Evacuate(r.Context(), id, currentUser(r).ID, in.ToNodeID, in.AllowLongPause)
+	if err != nil {
+		return err
+	}
+	return a.writeEvacuation(w, r, http.StatusAccepted, id, started, noRoom)
+}
+
+func (a *API) adminChangeEvacuation(change func(ctx context.Context, nodeID int64) error) endpoint {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		id, err := pathID(r)
+		if err != nil {
+			return err
+		}
+		if err := change(r.Context(), id); err != nil {
+			return err
+		}
+		return a.writeEvacuation(w, r, http.StatusAccepted, id, 0, 0)
+	}
+}
+
 // --- Deployments -----------------------------------------------------------
 
 type adminDeploymentView struct {
@@ -154,14 +231,60 @@ type adminDeploymentView struct {
 	NodeName       *string `json:"node_name"`
 	NodeIP         *string `json:"node_ip"`
 	PreviousNodeID *int64  `json:"previous_node_id"`
+	// Move is the latest one, also when it is over.
+	Move *moveView `json:"move"`
+}
+
+type moveView struct {
+	ID              int64   `json:"id"`
+	Status          string  `json:"status"`
+	FromNodeID      *int64  `json:"from_node_id"`
+	FromNodeName    *string `json:"from_node_name"`
+	FromNodeIP      *string `json:"from_node_ip"`
+	ToNodeID        *int64  `json:"to_node_id"`
+	ToNodeName      *string `json:"to_node_name"`
+	ToNodeIP        *string `json:"to_node_ip"`
+	AllowLongPause  bool    `json:"allow_long_pause"`
+	CancelRequested bool    `json:"cancel_requested"`
+	FinishRequested bool    `json:"finish_requested"`
+	DomainOnOld     bool    `json:"domain_on_old"`
+	ErrorCode       string  `json:"error_code"`
+	Error           string  `json:"error"`
+	SizeMB          *int    `json:"size_mb"`
+	EstimateMS      *int64  `json:"estimate_ms"`
+	PauseMS         *int64  `json:"pause_ms"`
+	StartedAt       *int64  `json:"started_at"`
+	SwitchedAt      *int64  `json:"switched_at"`
+	KeepUntil       *int64  `json:"keep_until"`
+	FinishedAt      *int64  `json:"finished_at"`
+	CreatedAt       int64   `json:"created_at"`
+}
+
+func newMoveView(m repository.MoveRow) *moveView {
+	return &moveView{ID: m.ID, Status: m.Status, FromNodeID: m.FromNodeID, FromNodeName: m.FromName, FromNodeIP: m.FromIP,
+		ToNodeID: m.ToNodeID, ToNodeName: m.ToName, ToNodeIP: m.ToIP, AllowLongPause: m.AllowLongPause, CancelRequested: m.CancelRequested,
+		FinishRequested: m.FinishRequested, DomainOnOld: m.DomainOnOld, ErrorCode: m.ErrorCode, Error: m.Error, SizeMB: m.SizeMB,
+		EstimateMS: m.EstimateMS, PauseMS: m.PauseMS, StartedAt: m.StartedAt, SwitchedAt: m.SwitchedAt, KeepUntil: m.KeepUntil,
+		FinishedAt: m.FinishedAt, CreatedAt: m.CreatedAt}
 }
 
 func (a *API) adminViews(ctx context.Context, rows []repository.DeploymentRow) ([]adminDeploymentView, error) {
 	views, err := a.views(ctx, rows)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(rows))
+	for i, d := range rows {
+		ids[i] = d.ID
+	}
+	moves, err := a.Store.LatestMoves(ctx, ids)
 	out := make([]adminDeploymentView, len(views))
 	for i, v := range views {
 		d := rows[i]
-		out[i] = adminDeploymentView{v, d.UserID, d.UserName, d.UserEmail, d.NodeID, d.NodeName, d.NodeIP, d.PreviousNodeID}
+		out[i] = adminDeploymentView{v, d.UserID, d.UserName, d.UserEmail, d.NodeID, d.NodeName, d.NodeIP, d.PreviousNodeID, nil}
+		if m, found := moves[d.ID]; found {
+			out[i].Move = newMoveView(m)
+		}
 	}
 	return out, err
 }
@@ -250,14 +373,30 @@ func (a *API) adminAssignNode(w http.ResponseWriter, r *http.Request) error {
 	}
 	in, err := decode[struct {
 		NodeID int64 `json:"node_id" validate:"required"`
+		// AllowLongPause also moves a database that takes minutes to copy.
+		AllowLongPause bool `json:"allow_long_pause"`
 	}](w, r)
 	if err != nil {
 		return err
 	}
-	if err := a.Deployments.AssignNode(r.Context(), id, in.NodeID); err != nil {
+	if err := a.Deployments.AssignNode(r.Context(), id, in.NodeID, currentUser(r).ID, in.AllowLongPause); err != nil {
 		return err
 	}
 	return a.writeAdminDeployment(w, r, http.StatusOK)
+}
+
+// adminMove changes the open move of a deployment.
+func (a *API) adminMove(change func(ctx context.Context, deploymentID int64) error) endpoint {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		id, err := pathID(r)
+		if err != nil {
+			return err
+		}
+		if err := change(r.Context(), id); err != nil {
+			return err
+		}
+		return a.writeAdminDeployment(w, r, http.StatusAccepted)
+	}
 }
 
 func (a *API) adminProvision(w http.ResponseWriter, r *http.Request) error {

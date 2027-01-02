@@ -551,10 +551,8 @@ func (s *Deployments) makeRoom(ctx context.Context, d domain.Deployment, pkg dom
 	if err != nil {
 		return d, err
 	}
-	var database *domain.PackageFeatures
-	if db, err := s.Store.DatabaseOf(ctx, d.ID); err == nil && !d.IsDatabase() && db.Status != domain.DatabasePendingPayment {
-		database = &db.Features
-	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	database, err := s.databaseLimits(ctx, d)
+	if err != nil {
 		return d, err
 	}
 	nodes, err := s.Store.Nodes(ctx)
@@ -564,6 +562,10 @@ func (s *Deployments) makeRoom(ctx context.Context, d domain.Deployment, pkg dom
 	stays, moves := placement(nodes, d, from, pkg, database)
 	if stays {
 		return d, nil
+	}
+	// The old node of an earlier move may be the one it goes to now.
+	if err := s.endRelayOf(ctx, d.ID); err != nil {
+		return d, err
 	}
 	for _, id := range moves {
 		moved := false

@@ -400,3 +400,24 @@ func (m *Mail) accountDeleted(ctx context.Context, tx *repository.Store, u domai
 		Notes: []string{l.Pick("Terima kasih sudah memakai Hey Cloud.", "Thank you for using Hey Cloud.")},
 	}})
 }
+
+// domainOnOldServer asks for a new A record after a service moved. The old
+// server forwards visitors meanwhile.
+func (m *Mail) domainOnOldServer(ctx context.Context, tx *repository.Store, d domain.Deployment, moveID int64, address string) error {
+	if !m.Enabled() || d.CustomDomain == nil {
+		return nil
+	}
+	u, err := tx.UserByID(ctx, d.UserID)
+	if err != nil {
+		return err
+	}
+	l := format.Language(u.Language)
+	name := *d.CustomDomain
+	return m.Queue(ctx, tx, Email{To: u.Email, Key: fmt.Sprintf("move-domain:%d", moveID), Message: mail.Message{Language: l,
+		Subject: l.Pick("Perbarui DNS domain "+name, "Update the DNS of "+name), Greeting: u.Name,
+		Lines: []string{l.Pick("Kami memindahkan layanan ini ke server lain. Semua data ikut pindah dan website Anda tetap bisa dibuka.", "We moved this service to another server. All of its data moved along, and your website still opens."),
+			l.Pick("Domain Anda masih mengarah ke server lama lewat A record. Ubah A record itu ke alamat IP di bawah, karena server lama tidak meneruskan pengunjung selamanya.", "Your domain still leads to the old server through an A record. Change that A record to the IP address below, because the old server will not forward visitors forever.")},
+		Facts:  []mail.Fact{{Label: "Domain", Value: name}, {Label: l.Pick("Alamat IP baru", "New IP address"), Value: address}},
+		Button: &mail.Button{Label: l.Pick("Lihat pengaturan domain", "View domain settings"), URL: m.Link(fmt.Sprintf("/dashboard/services/%d", d.ID))},
+	}})
+}

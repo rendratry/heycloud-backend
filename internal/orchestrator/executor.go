@@ -57,6 +57,9 @@ type Site struct {
 	MoveFilesFrom *Target
 	// RestoreFiles opens the backup that the application starts with.
 	RestoreFiles func(ctx context.Context) (io.ReadCloser, error)
+	// RelayFrom is the address of the server that the site moved away from, while
+	// that one still forwards visitors.
+	RelayFrom string
 	// Project is the checked .tar.gz of a project from a ZIP, only for Provision and Update.
 	Project io.Reader
 }
@@ -176,6 +179,7 @@ type NodeExecutor interface {
 	// ApplyAccess replaces the list of addresses that may reach a public
 	// database, also while it is suspended.
 	ApplyAccess(ctx context.Context, t Target, s Site, log LogFunc) error
+	MoveExecutor
 	// CheckSSL reports whether the node serves a trusted certificate for host.
 	CheckSSL(ctx context.Context, ip, host string) error
 }

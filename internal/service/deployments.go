@@ -71,9 +71,14 @@ type Deployments struct {
 	jobs chan job
 	// databasesDue asks for a check now, instead of at the next interval.
 	databasesDue chan struct{}
-	filesDue     chan struct{} // the same for files
-	updating     sync.Map      // ids of the deployments with a running update
-	locks        sync.Map      // deployment id -> *sync.Mutex
+	movesDue     chan struct{} // the same for moves
+	queuedDue    chan struct{} // and for queued work
+	// moveTrouble holds the last problem of a move that is tried again.
+	moveTrouble sync.Map
+	cancelMoves sync.Map      // move id -> context.CancelCauseFunc
+	filesDue    chan struct{} // the same for files
+	updating    sync.Map      // ids of the deployments with a running update
+	locks       sync.Map      // deployment id -> *sync.Mutex
 	// dataLocks keep a backup from reading a database during a restore.
 	dataLocks   sync.Map // deployment id -> *sync.Mutex
 	backupMu    sync.Mutex
@@ -89,6 +94,11 @@ func (s *Deployments) Start(ctx context.Context) error {
 	s.jobs = make(chan job, 256)
 	s.databasesDue = make(chan struct{}, 1)
 	s.filesDue = make(chan struct{}, 1)
+	s.movesDue = make(chan struct{}, 1)
+	s.queuedDue = make(chan struct{}, 1)
+	if err := s.Store.RecoverMoves(ctx); err != nil {
+		return err
+	}
 	n, err := s.Store.RequeueInterrupted(ctx)
 	if err != nil {
 		return err
@@ -108,7 +118,9 @@ func (s *Deployments) Start(ctx context.Context) error {
 			}
 		})
 	}
-	s.wg.Go(func() { every(ctx, pickupInterval, s.pickUpQueued) })
+	s.wg.Go(func() { everyOr(ctx, pickupInterval, s.queuedDue, s.pickUpQueued) })
+	s.wg.Go(func() { everyOr(ctx, pickupInterval, s.movesDue, s.RunMoves) })
+	s.wg.Go(func() { every(ctx, relayRecheck, s.CheckRelays) })
 	s.wg.Go(func() { every(ctx, sslRecheck, s.recheckSSL) })
 	s.wg.Go(func() { everyOr(ctx, databaseRecheck, s.databasesDue, s.CheckDatabases) })
 	s.wg.Go(func() { everyOr(ctx, databaseRecheck, s.filesDue, s.CheckFiles) })
@@ -215,6 +227,11 @@ func (s *Deployments) Request(ctx context.Context, id int64, action string) erro
 	if action == domain.ActionRestart && d.IsUpdating() {
 		return errUpdating
 	}
+	if moving, err := s.Store.IsMoving(ctx, id); err != nil {
+		return err
+	} else if moving {
+		return errMoving
+	}
 	if action == domain.ActionUnsuspend {
 		// It would be suspended again within minutes.
 		if unpaid, err := s.Store.IsCutOff(ctx, id); err != nil {
@@ -294,7 +311,14 @@ func (s *Deployments) process(ctx context.Context, j job) {
 	if _, busy := s.updating.Load(j.id); busy && (j.action == domain.ActionProvision || j.action == actionUpdate || j.unpaid) {
 		return
 	}
+	if s.waitsForMove(ctx, j) {
+		return
+	}
 	defer lock(&s.locks, j.id)()
+	// One may have started before the lock was free.
+	if s.waitsForMove(ctx, j) {
+		return
+	}
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("deployment job panicked", "deployment_id", j.id, "action", j.action, "panic", p)
@@ -736,6 +760,9 @@ func (s *Deployments) runAction(ctx context.Context, d domain.Deployment, j job)
 		if err := s.Store.Resume(ctx, d.ID, domain.StatusActive); err != nil {
 			return err
 		}
+		if err := s.updateRelay(ctx, d, site, log); err != nil {
+			log(domain.LevelWarn, err.Error(), false)
+		}
 		log(domain.LevelInfo, "Layanan aktif kembali", true)
 		// Its database may have been made read-only before it was suspended.
 		s.recheckDatabases()
@@ -775,7 +802,11 @@ func (s *Deployments) site(ctx context.Context, d domain.Deployment, pkg domain.
 	for i, v := range env {
 		vars[i] = orchestrator.EnvVar{Key: v.Key, Value: v.Value}
 	}
-	return orchestrator.Site{DeploymentID: d.ID, Name: d.SiteName, Hosts: Hosts(d, s.SitesDomain), Template: d.TemplateType,
+	if err != nil {
+		return orchestrator.Site{}, err
+	}
+	relayFrom, err := s.Store.RelayIP(ctx, d.ID)
+	return orchestrator.Site{RelayFrom: relayFrom, DeploymentID: d.ID, Name: d.SiteName, Hosts: Hosts(d, s.SitesDomain), Template: d.TemplateType,
 		RepoOrImage: d.RepoOrImage, Port: d.ContainerPort, WhatsApp: u.Phone, RAMMB: pkg.Features.RAMMB, CPU: pkg.Features.CPU, Env: vars}, err
 }
 

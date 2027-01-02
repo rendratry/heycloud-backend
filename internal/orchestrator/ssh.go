@@ -285,7 +285,7 @@ func (e SSHExecutor) Provision(ctx context.Context, t Target, s Site, log LogFun
 	if err != nil {
 		return err
 	}
-	caddyfile, err := renderConfig("Caddyfile.tmpl", map[string]any{"Email": e.ACMEEmail})
+	caddyfile, err := e.caddyfile()
 	if err != nil {
 		return err
 	}
@@ -779,6 +779,10 @@ func (SSHExecutor) ImportFiles(ctx context.Context, t Target, deploymentID int64
 
 func (SSHExecutor) CheckSSL(ctx context.Context, ip, host string) error {
 	return checkTLS(ctx, net.JoinHostPort(ip, "443"), host)
+}
+
+func (e SSHExecutor) caddyfile() (string, error) {
+	return renderConfig("Caddyfile.tmpl", map[string]any{"Email": e.ACMEEmail})
 }
 
 func (c *connection) uploadCaddy(ctx context.Context, s Site, suspended bool) error {
