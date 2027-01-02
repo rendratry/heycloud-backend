@@ -327,7 +327,7 @@ func newEnvWith(t *testing.T, configure func(*App)) *env {
 	cfg := &config.Config{Env: "development", WebURL: "http://localhost:3000", SitesDomain: "heysite.cloud", AllowedOrigins: []string{"http://localhost:3000"},
 		DBDSN: dsn.FormatDSN(), JWTSecret: bytes.Repeat([]byte("k"), 32), JWTTTL: time.Hour, EncryptionKey: bytes.Repeat([]byte{1}, 32),
 		SuperadminName: "Admin", SuperadminEmail: "admin@heycloud.id", SuperadminPassword: "admin-password", OrchestratorMode: "mock", DeployWorkers: 3, UploadDir: t.TempDir(),
-		BackupRetentionDays: 1, BackupFilesRetentionDays: 7, GoogleClientID: "test-client", GoogleClientSecret: "test-secret", GoogleRedirectURL: "http://localhost:3029" + config.GoogleCallbackPath}
+		BackupRetentionDays: 1, BackupFilesRetentionDays: 7, GoogleClientID: "test-client", GoogleClientSecret: "test-secret", GoogleRedirectURL: "http://localhost:3039" + config.GoogleCallbackPath}
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := repository.Migrate(cfg.DBDSN, migrations.FS); err != nil {
 		t.Fatal(err)

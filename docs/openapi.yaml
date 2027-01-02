@@ -17,7 +17,7 @@ info:
     Everything below /api/v1/admin is open to superadmins. An admin only reaches the operations whose x-features
     name one of their permissions, and gets 403 elsewhere. Operations without x-features are for superadmins only.'
 servers:
-- url: http://localhost:3029
+- url: http://localhost:3039
   description: Local
 - url: https://api.heycloud.id
   description: Production

@@ -113,9 +113,9 @@ func Load() (*Config, error) {
 	var errs []error
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
-	port := get("PORT", "3029")
+	port := get("PORT", "3039")
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-		fail("PORT must be a port number, such as 3029")
+		fail("PORT must be a port number, such as 3039")
 	}
 	local := "http://localhost:" + port
 

@@ -92,14 +92,14 @@ func TestLoadGoogle(t *testing.T) {
 
 func TestLoadPort(t *testing.T) {
 	setValid(t)
-	for value, want := range map[string]string{"": "3029", "4000": "4000"} {
+	for value, want := range map[string]string{"": "3039", "4000": "4000"} {
 		t.Setenv("PORT", value)
 		c, err := Load()
 		if err != nil || c.HTTPAddr != ":"+want || c.APIURL != "http://localhost:"+want {
 			t.Fatalf("PORT=%q: %+v, %v", value, c, err)
 		}
 	}
-	for _, value := range []string{":3029", "0", "70000"} {
+	for _, value := range []string{":3039", "0", "70000"} {
 		t.Setenv("PORT", value)
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PORT") {
 			t.Errorf("PORT=%q must be refused, got %v", value, err)
