@@ -141,7 +141,11 @@ jobs:
             TRUST_PROXY_HEADERS=true
             ORCHESTRATOR_MODE=live
             UPLOAD_DIR=/data/uploads
-            DB_DSN=${{ secrets.DB_DSN }}
+            DB_HOST=${{ secrets.DB_HOST }}
+            DB_PORT=${{ secrets.DB_PORT }}
+            DB_NAME=${{ secrets.DB_NAME }}
+            DB_USER=${{ secrets.DB_USER }}
+            DB_PASSWORD=${{ secrets.DB_PASSWORD }}
             JWT_SECRET=${{ secrets.JWT_SECRET }}
             ENCRYPTION_MASTER_KEY=${{ secrets.ENCRYPTION_MASTER_KEY }}
             SUPERADMIN_EMAIL=${{ secrets.SUPERADMIN_EMAIL }}
@@ -192,6 +196,8 @@ jobs:
             settings=$(mktemp)
             trap 'rm -f "$settings"' EXIT
             printf '%s\n' "$API_ENV" > "$settings"
+            # Inside the container, localhost would be the container itself.
+            sed -i -E 's/^DB_HOST=(localhost|127\.0\.0\.1)[[:space:]]*$/DB_HOST=host.docker.internal/' "$settings"
 
             # Only one API may use the database, so the old one stops first. It is
             # kept until the new one answers.
@@ -220,7 +226,16 @@ jobs:
               echo "The new version is online."
               exit 0
             fi
-            # Anyone can read the output of this workflow, so the logs stay here.
+            # Anyone can read the output of this workflow, so the logs stay here,
+            # and only known causes are named.
+            logs=$(docker logs --tail 50 heycloud-api 2>&1 || true)
+            because() { if printf '%s' "$logs" | grep -qE "$1"; then echo "Cause: $2"; fi; }
+            because 'Access denied for user' 'MySQL refuses DB_USER with DB_PASSWORD, or does not let that user connect from Docker or use DB_NAME.'
+            because 'Unknown database' 'MySQL has no database with the name in DB_NAME.'
+            because 'Host .* is not allowed to connect' 'MySQL does not let any user connect from Docker.'
+            because 'connect to MySQL.*(refused|timeout|deadline|no route)' 'nothing answers at DB_HOST and DB_PORT, or a firewall blocks it.'
+            because 'connect to MySQL.*no such host' 'DB_HOST is not a known address.'
+            printf '%s' "$logs" | grep -oE '[A-Z][A-Z0-9_]+ (is required|must be [a-zA-Z0-9 ]+)' | sort -u | sed 's/^/Cause: /' || true
             docker stop heycloud-api > /dev/null 2>&1 || true
             docker rename heycloud-api heycloud-api-failed > /dev/null 2>&1 || true
             if [ -n "$old_image" ]; then

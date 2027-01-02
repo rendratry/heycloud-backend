@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
+
 	"github.com/rendratry/heycloud-backend/internal/backup"
 )
 
@@ -35,6 +37,7 @@ type Config struct {
 	AllowedOrigins    []string
 	TrustProxyHeaders bool
 
+	// DBDSN is made from DB_HOST, DB_PORT, DB_NAME, DB_USER and DB_PASSWORD.
 	DBDSN         string
 	JWTSecret     []byte
 	JWTTTL        time.Duration
@@ -129,7 +132,6 @@ func Load() (*Config, error) {
 		WebURL:             strings.TrimRight(get("WEB_URL", "http://localhost:3000"), "/"),
 		APIURL:             strings.TrimRight(get("API_URL", local), "/"),
 		SitesDomain:        strings.ToLower(get("SITES_DOMAIN", "heysite.cloud")),
-		DBDSN:              get("DB_DSN", ""),
 		JWTSecret:          []byte(get("JWT_SECRET", "")),
 		SuperadminName:     get("SUPERADMIN_NAME", "Hey Cloud Admin"),
 		SuperadminEmail:    strings.ToLower(get("SUPERADMIN_EMAIL", "")),
@@ -202,8 +204,8 @@ func Load() (*Config, error) {
 	if c.TrustProxyHeaders, err = strconv.ParseBool(get("TRUST_PROXY_HEADERS", "false")); err != nil {
 		fail("TRUST_PROXY_HEADERS must be true or false")
 	}
-	if c.DBDSN == "" {
-		fail("DB_DSN is required")
+	if c.DBDSN, err = databaseDSN(); err != nil {
+		errs = append(errs, err)
 	}
 	if len(c.JWTSecret) < 32 {
 		fail("JWT_SECRET must be at least 32 bytes")
@@ -324,6 +326,35 @@ func Load() (*Config, error) {
 		}
 	}
 	return c, errors.Join(errs...)
+}
+
+// databaseDSN also accepts DB_DSN, which held everything in one line before. It
+// only counts while the separate settings are empty.
+func databaseDSN() (string, error) {
+	host, name, user, password := get("DB_HOST", ""), get("DB_NAME", ""), get("DB_USER", ""), os.Getenv("DB_PASSWORD")
+	if dsn := get("DB_DSN", ""); dsn != "" && host == "" && name == "" && user == "" && password == "" {
+		return dsn, nil
+	}
+	var errs []error
+	for _, s := range [][2]string{{"DB_HOST", host}, {"DB_NAME", name}, {"DB_USER", user}, {"DB_PASSWORD", password}} {
+		if s[1] == "" {
+			errs = append(errs, fmt.Errorf("%s is required", s[0]))
+		}
+	}
+	// A DSN cannot carry this one.
+	if strings.Contains(user, ":") {
+		errs = append(errs, errors.New("DB_USER must not contain a colon"))
+	}
+	port := get("DB_PORT", "3306")
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		errs = append(errs, errors.New("DB_PORT must be a port number, usually 3306"))
+	}
+	c := mysql.NewConfig()
+	c.Net, c.Addr, c.DBName, c.User, c.Passwd = "tcp", net.JoinHostPort(host, port), name, user, password
+	if err := c.Apply(mysql.Charset("utf8mb4", "")); err != nil {
+		errs = append(errs, err)
+	}
+	return c.FormatDSN(), errors.Join(errs...)
 }
 
 // ParseKey accepts 32 bytes encoded as base64 or hex.

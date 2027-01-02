@@ -8,7 +8,7 @@ services:
     environment:
       MYSQL_DATABASE: heycloud
       MYSQL_USER: heycloud
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in .env}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
       MYSQL_RANDOM_ROOT_PASSWORD: "yes"
     ports:
       - "127.0.0.1:3306:3306"
@@ -33,7 +33,11 @@ services:
       dockerfile: deploy/Dockerfile
     env_file: ../.env
     environment:
-      DB_DSN: heycloud:${MYSQL_PASSWORD}@tcp(mysql:3306)/heycloud?charset=utf8mb4
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: heycloud
+      DB_USER: heycloud
+      DB_PASSWORD: ${DB_PASSWORD}
       CLAMAV_ADDR: clamav:3310
       UPLOAD_DIR: /data/uploads
     volumes:
