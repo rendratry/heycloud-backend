@@ -327,8 +327,8 @@ func (a *API) checkProduct(ctx context.Context, id int64, in packageInput) error
 			// Every size offers every engine, and MySQL 8.4 does not start reliably with less.
 			minRAM = 512
 		}
-		if f.StorageGB < 1 {
-			return domain.E(domain.KindInvalid, "storage_required", "every product needs at least 1 GB of storage")
+		if f.StorageGB < 0.1 {
+			return domain.E(domain.KindInvalid, "storage_required", "every product needs at least 0.1 GB of storage")
 		}
 		if f.RAMMB < minRAM || f.CPU < 0.1 {
 			return domain.E(domain.KindInvalid, "limits_too_low", "this product needs at least %d MB RAM and 0.1 CPU", minRAM)

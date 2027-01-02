@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 )
@@ -100,13 +101,23 @@ type Node struct {
 type PackageFeatures struct {
 	// StorageGB is a hard limit for the data of databases, the files that
 	// backends keep and the photos on landing pages. With 0 there is no room for
-	// any. See Deployment.StorageMB for the limit of one service.
-	StorageGB int      `json:"storage_gb" validate:"gte=0,lte=10000"`
+	// any. 0.1 is 100 MB, see StorageMB. Deployment.StorageMB is the limit of one
+	// service.
+	StorageGB float64  `json:"storage_gb" validate:"gte=0,lte=10000"`
 	RAMMB     int      `json:"ram_mb" validate:"gte=0,lte=1048576"`
 	CPU       float64  `json:"cpu" validate:"gte=0,lte=256"`
 	Items     []string `json:"items" validate:"max=20,dive,required,max=120"`
 	// ItemsEN is the English version of Items. Empty shows Items.
 	ItemsEN []string `json:"items_en" validate:"max=20,dive,required,max=120"`
+}
+
+// StorageMB turns the storage of a package into the limit that is enforced.
+// Sizes below 1 GB are sold in round megabytes: 0.1 GB is 100 MB, not 102.
+func StorageMB(gb float64) int {
+	if gb < 1 {
+		return int(math.Round(gb * 1000))
+	}
+	return int(math.Round(gb * 1024))
 }
 
 const (
@@ -224,8 +235,8 @@ type Deployment struct {
 	ResizedFrom *int64 `db:"resized_from"`
 	// StorageGB is what the package offered before it was lowered, ExtraStorageGB
 	// what the client bought on top. Read both through StorageMB.
-	StorageGB      int `db:"storage_gb"`
-	ExtraStorageGB int `db:"extra_storage_gb"`
+	StorageGB      float64 `db:"storage_gb"`
+	ExtraStorageGB int     `db:"extra_storage_gb"`
 	// ExtraStorageEndsAt is set once a renewal without the extra storage is paid.
 	ExtraStorageEndsAt *int64  `db:"extra_storage_ends_at"`
 	InvoiceID          *int64  `db:"invoice_id"` // the order that pays for it
@@ -351,14 +362,14 @@ func SiteType(source string) string {
 // IncludedStorageGB is the storage that comes with the package. A client keeps
 // what was sold when the superadmin lowers a package, and gets more at once when
 // it is raised.
-func (d Deployment) IncludedStorageGB(pkg PackageFeatures) int {
+func (d Deployment) IncludedStorageGB(pkg PackageFeatures) float64 {
 	return max(pkg.StorageGB, d.StorageGB)
 }
 
 // StorageMB is the limit for the files of an application, or for the photos on
 // a landing page.
 func (d Deployment) StorageMB(pkg PackageFeatures) int {
-	return (d.IncludedStorageGB(pkg) + d.ExtraStorageGB) * 1024
+	return StorageMB(d.IncludedStorageGB(pkg)) + d.ExtraStorageGB*1024
 }
 
 // AppUpload is a project that a client sent as a ZIP and that passed the checks.
@@ -500,17 +511,17 @@ type ClientDatabase struct {
 	NodeID *int64 `db:"vps_node_id"`
 	Engine string `db:"engine"`
 	// StorageGB is the least the client gets, see LimitMB of DatabaseRow.
-	StorageGB             int    `db:"storage_gb"`
-	Status                string `db:"status"`
-	EncryptedPassword     string `db:"encrypted_password"`
-	EncryptedRootPassword string `db:"encrypted_root_password"`
-	UsedMB                int    `db:"used_mb"`
-	IsOverLimit           bool   `db:"is_over_limit"`
-	CheckedAt             *int64 `db:"checked_at"`
-	ExpiresAt             *int64 `db:"expires_at"`
-	CreatedAt             int64  `db:"created_at"`
-	UpdatedAt             int64  `db:"updated_at"`
-	LiveDeploymentID      *int64 `db:"live_deployment_id"`
+	StorageGB             float64 `db:"storage_gb"`
+	Status                string  `db:"status"`
+	EncryptedPassword     string  `db:"encrypted_password"`
+	EncryptedRootPassword string  `db:"encrypted_root_password"`
+	UsedMB                int     `db:"used_mb"`
+	IsOverLimit           bool    `db:"is_over_limit"`
+	CheckedAt             *int64  `db:"checked_at"`
+	ExpiresAt             *int64  `db:"expires_at"`
+	CreatedAt             int64   `db:"created_at"`
+	UpdatedAt             int64   `db:"updated_at"`
+	LiveDeploymentID      *int64  `db:"live_deployment_id"`
 	// The rest is only set for a database without a backend.
 	PublicPort      *int        `db:"public_port"`
 	AllowedNetworks NetworkList `db:"allowed_networks"`

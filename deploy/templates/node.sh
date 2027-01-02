@@ -327,7 +327,7 @@ ensure_files() { # <mb>
   if [ ! -f "$image" ]; then
     rm -f "$image.new"
     truncate -s "${size}M" "$image.new"
-    quiet mkfs.ext4 -q -F -m 0 "$image.new"
+    quiet mkfs.ext4 -q -F -m 0 -b 4096 "$image.new"
     mv "$image.new" "$image"
     install_mount_unit
   elif [ "$(stat -c %s "$image")" -lt $((size * 1048576)) ]; then

@@ -23,6 +23,7 @@ import (
 	"github.com/rendratry/heycloud-backend/internal/backup"
 	"github.com/rendratry/heycloud-backend/internal/config"
 	"github.com/rendratry/heycloud-backend/internal/crypto"
+	"github.com/rendratry/heycloud-backend/internal/domain"
 	"github.com/rendratry/heycloud-backend/internal/orchestrator"
 	"github.com/rendratry/heycloud-backend/internal/repository"
 	"github.com/rendratry/heycloud-backend/internal/service"
@@ -298,6 +299,7 @@ type env struct {
 	// backups is the folder of the stored backups.
 	backups string
 	codes   map[string][]string // recovery codes of staff by email
+	sold    []domain.Package    // the default catalogue, see useTestCatalogue
 }
 
 // newEnv runs the whole API on a throwaway database. TEST_DB_DSN needs the
@@ -340,6 +342,10 @@ func newEnvWith(t *testing.T, configure func(*App)) *env {
 	if err := service.Seed(ctx, cfg, store, cipher); err != nil {
 		t.Fatal(err)
 	}
+	sold, err := useTestCatalogue(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
 	a, err := New(cfg, store, cipher)
 	if err != nil {
 		t.Fatal(err)
@@ -361,7 +367,7 @@ func newEnvWith(t *testing.T, configure func(*App)) *env {
 		admin.Exec("DROP DATABASE " + name) //nolint:errcheck
 		admin.Close()
 	})
-	return &env{t: t, url: srv.URL, store: store, exec: exec, app: a, dsn: cfg.DBDSN, backups: backups, codes: map[string][]string{}}
+	return &env{t: t, url: srv.URL, store: store, exec: exec, app: a, dsn: cfg.DBDSN, backups: backups, codes: map[string][]string{}, sold: sold}
 }
 
 type session struct {
