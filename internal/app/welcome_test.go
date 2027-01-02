@@ -249,3 +249,35 @@ func TestFirstMonthFreeNeedsConfirmedEmail(t *testing.T) {
 		t.Error("Google did not confirm the address")
 	}
 }
+
+// The price list only advertises the free month while it can still be claimed.
+func TestPublicOffer(t *testing.T) {
+	e := newEnv(t)
+	offered := func() bool {
+		t.Helper()
+		status, got, text := e.anonymous().do("GET", "/vouchers/offer", nil)
+		if status != 200 {
+			t.Fatal(text)
+		}
+		offer, found := got["data"].(object)
+		if found && (offer["new_user_days"].(float64) != 14 || offer["smallest_only"] != true || offer["code"] != "GRATIS1BULAN") {
+			t.Fatalf("unexpected offer %v", offer)
+		}
+		return found
+	}
+	if !offered() {
+		t.Fatal("no offer")
+	}
+	e.backdate(`UPDATE vouchers SET max_uses = 1 WHERE code = 'GRATIS1BULAN'`)
+	if !offered() {
+		t.Fatal("unused, but not offered")
+	}
+	e.newcomer("first").want(201, "POST", "/orders", free(object{"package_id": 1, "site": site("toko-first", 1)}))
+	if offered() {
+		t.Fatal("offered although used up")
+	}
+	e.backdate(`UPDATE vouchers SET max_uses = NULL, is_active = FALSE WHERE code = 'GRATIS1BULAN'`)
+	if offered() {
+		t.Fatal("offered although stopped")
+	}
+}

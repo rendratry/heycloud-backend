@@ -288,6 +288,42 @@ func offerEndingKey(voucherID, userID int64) string {
 	return key
 }
 
+// PublicOffer is what visitors are told about the voucher for new clients.
+type PublicOffer struct {
+	// Code goes into the order link, so that choosing a package claims the offer.
+	Code           string            `json:"code"`
+	DiscountType   string            `json:"discount_type"`
+	DiscountValue  int64             `json:"discount_value"`
+	MaxDiscountIDR *int64            `json:"max_discount_idr"`
+	Products       domain.StringList `json:"products"`
+	BillingCycle   *string           `json:"billing_cycle"`
+	SmallestOnly   bool              `json:"smallest_only"`
+	NewUserDays    int               `json:"new_user_days"`
+}
+
+// PublicOffer returns the newest voucher for new clients that still has uses
+// left, or nil.
+func (b *Billing) PublicOffer(ctx context.Context) (*PublicOffer, error) {
+	vouchers, err := b.Store.NewUserVouchers(ctx, repository.Now())
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range vouchers {
+		if v.MaxUses != nil {
+			used, err := b.Store.VoucherTotalUses(ctx, v.ID)
+			if err != nil {
+				return nil, err
+			}
+			if used >= *v.MaxUses {
+				continue
+			}
+		}
+		return &PublicOffer{Code: v.Code, DiscountType: v.DiscountType, DiscountValue: v.DiscountValue, MaxDiscountIDR: v.MaxDiscountIDR,
+			Products: v.Products, BillingCycle: v.BillingCycle, SmallestOnly: v.SmallestOnly, NewUserDays: *v.NewUserDays}, nil
+	}
+	return nil, nil
+}
+
 // WelcomeOffer returns the newest voucher for new clients that the client can
 // still use, or nil.
 func (b *Billing) WelcomeOffer(ctx context.Context, user domain.User) (*WelcomeOffer, error) {
