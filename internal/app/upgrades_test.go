@@ -214,8 +214,19 @@ func TestUpgradeBackendAndDatabase(t *testing.T) {
 	if r := budi.renewal(id); num(r["amount_idr"]) != 149_000+99_000 || r["description"] != "Backend Sedang + Database Sedang" {
 		t.Fatalf("unexpected renewal %v", r)
 	}
-	if d, _ := e.store.DeploymentByID(t.Context(), int64(id)); d.ResizedFrom != nil {
-		t.Fatal("the upgrade is still marked as unfinished")
+	// This is saved right after the service is active.
+	for try := 0; ; try++ {
+		d, err := e.store.DeploymentByID(t.Context(), int64(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.ResizedFrom == nil {
+			break
+		}
+		if try == 100 {
+			t.Fatal("the upgrade is still marked as unfinished")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
