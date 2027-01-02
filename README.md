@@ -556,6 +556,7 @@ Without a key, domains are simulated in development and not sold elsewhere.
 - **Registration** starts when the invoice is paid, because it cannot be undone. Until then the name is only held here, and someone else can register it elsewhere. The API looks in the registrar's account before it registers or renews, so an attempt whose answer got lost is not paid twice.
 - **Records.** The A records of `@`, `www` and other names in use point at the server of the service, and follow it to another one. Both the bare name and `www` are served.
 - **DNS management.** Clients manage all other records (A, AAAA, CNAME, MX, TXT) at `/dashboard/domains/{id}`, with one click for Google Workspace email. Records live only at RNA.id. Every change reads the zone and sends it back as a whole, which their API documents as replacing all records. NS and SOA records are left out, and RNA.id sets them.
+- **Nameservers.** Clients can switch a domain to their own nameservers, such as Cloudflare's, and back. Meanwhile the API leaves the records at RNA.id alone, and the domain works like one from elsewhere: the dashboard shows the records that the website needs. Migration 36 remembers which nameservers the registrar had set, for the way back.
 - **Trouble.** A failed attempt is repeated after 1, 2, 4... minutes, at most an hour. Superadmins get an email after the third one, for example when the deposit is empty. When someone else took the name, the client and the superadmins get an email, and staff refunds by hand.
 - **Renewal.** The invoice comes 30 days before the end, with emails then, 7 days and 1 day before, and at the end. Clients pay by hand. An unpaid name is given up 30 days after its end. Until then staff can renew it at the registrar, and the new date is taken over.
 
@@ -611,7 +612,7 @@ Keep in mind:
 
 ### Known limits
 
-- **The RNA.id client has never talked to a real account.** It follows their published API and was tested against a stand-in. Buy one cheap domain yourself before you announce domain sales. Check there that a second TXT record, a DKIM key over 255 characters and an MX record arrive as entered.
+- **The RNA.id client has never talked to a real account.** It follows their published API and was tested against a stand-in. Buy one cheap domain yourself before you announce domain sales. Check there that a second TXT record, a DKIM key over 255 characters and an MX record arrive as entered, and whether the records survive a change of nameservers and back.
 - **Renewals have no recurring charge.** iPaymu payments are one-off, so clients pay each renewal by hand.
 - **Suspended services are never deleted.** They keep their data and their place on the node until someone removes them.
 - **New tickets do not notify staff.** Clients get answers by email, staff sees new messages in the console only. Messages are text without attachments.

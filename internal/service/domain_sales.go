@@ -400,6 +400,10 @@ func (b *Billing) syncRecords(ctx context.Context) error {
 	}
 	var errs []error
 	for _, d := range active {
+		if d.Nameservers != "" {
+			// Saving records could bring the registrar's nameservers back.
+			continue
+		}
 		wanted := websiteHosts(d, hosts)
 		if recordList(wanted) == d.Records || d.NextTryAt > repository.Now() {
 			continue
@@ -410,6 +414,9 @@ func (b *Billing) syncRecords(ctx context.Context) error {
 				return err
 			}
 			defer b.lockZone(d.ID)()
+			if now, err := b.Store.DomainByID(ctx, d.ID); err != nil || now.Nameservers != "" {
+				return err
+			}
 			zone, err := b.Registrar.Records(ctx, d.Name, r)
 			if err != nil {
 				return err

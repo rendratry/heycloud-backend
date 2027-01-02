@@ -189,7 +189,8 @@ type domainView struct {
 	State     string `json:"state"`
 	IsApex    bool   `json:"is_apex"`
 	CheckedAt *int64 `json:"checked_at"`
-	// Bought means that the domain was bought here, so its records are set by themselves.
+	// Bought means that the domain was bought here and uses our nameservers, so
+	// its records are set by themselves.
 	Bought bool `json:"bought"`
 }
 

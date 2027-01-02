@@ -18,14 +18,20 @@ var (
 	ErrNotOurs = errors.New("registrar: the domain is not in this account")
 	// ErrTaken means that someone else owns the name, so retrying is useless.
 	ErrTaken = errors.New("registrar: the domain is already registered")
-	// ErrRefused means that the registrar does not accept the given records.
+	// ErrRefused means that the registrar does not accept the given records or
+	// nameservers.
 	ErrRefused = errors.New("registrar: refused")
 )
+
+// DefaultNameservers are those of RNA.id.
+var DefaultNameservers = []string{"ns1.rdash.id", "ns2.rdash.id"}
 
 // Registration is a domain in our account.
 type Registration struct {
 	Reference string
 	ExpiresAt time.Time
+	// Nameservers are in lowercase.
+	Nameservers []string
 }
 
 // Registrar registers names in our account on behalf of clients. Register and
@@ -42,6 +48,8 @@ type Registrar interface {
 	Renew(ctx context.Context, name string, current Registration) error
 	// Records returns the DNS records of a domain, without NS and SOA.
 	Records(ctx context.Context, name string, current Registration) (domain.Zone, error)
+	// SetNameservers needs at least two.
+	SetNameservers(ctx context.Context, name string, current Registration, nameservers []string) error
 	// SaveRecords replaces all of them.
 	SaveRecords(ctx context.Context, name string, current Registration, zone domain.Zone) error
 }
@@ -102,13 +110,14 @@ func (m *Mock) change(action, name string, fn func()) error {
 
 func (m *Mock) Register(_ context.Context, name string, _ domain.Registrant) error {
 	return m.change("register", name, func() {
-		m.owned[name] = Registration{Reference: "mock-" + name, ExpiresAt: time.Now().AddDate(1, 0, 0)}
+		m.owned[name] = Registration{Reference: "mock-" + name, ExpiresAt: time.Now().AddDate(1, 0, 0), Nameservers: DefaultNameservers}
 	})
 }
 
 func (m *Mock) Renew(_ context.Context, name string, current Registration) error {
 	return m.change("renew", name, func() {
-		m.owned[name] = Registration{Reference: current.Reference, ExpiresAt: current.ExpiresAt.AddDate(1, 0, 0)}
+		current.ExpiresAt = current.ExpiresAt.AddDate(1, 0, 0)
+		m.owned[name] = current
 	})
 }
 
@@ -120,6 +129,13 @@ func (m *Mock) Records(_ context.Context, name string, _ Registration) (domain.Z
 
 func (m *Mock) SaveRecords(_ context.Context, name string, _ Registration, zone domain.Zone) error {
 	return m.change("records", name, func() { m.zones[name] = slices.Clone(zone) })
+}
+
+func (m *Mock) SetNameservers(_ context.Context, name string, current Registration, nameservers []string) error {
+	return m.change("nameservers", name, func() {
+		current.Nameservers = nameservers
+		m.owned[name] = current
+	})
 }
 
 // Record returns where a host of a domain leads.
