@@ -98,6 +98,7 @@ func (a *API) Routes() (http.Handler, error) {
 			r.Use(limit(60, time.Minute))
 			get(r, "/domains/check", a.checkDomain)
 			get(r, "/domains/prices", a.domainPrices)
+			get(r, "/vouchers/offer", a.publicOffer)
 			get(r, "/subdomains/check", a.checkSubdomain)
 		})
 		r.Group(func(r chi.Router) {

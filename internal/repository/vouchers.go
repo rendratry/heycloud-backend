@@ -73,6 +73,11 @@ func (s *Store) NewUserVouchers(ctx context.Context, now int64) (out []domain.Vo
 		AND (starts_at IS NULL OR starts_at <= ?) AND (ends_at IS NULL OR ends_at >= ?) ORDER BY id DESC`, now, now)
 }
 
+// VoucherTotalUses counts the invoices that hold or used a voucher.
+func (s *Store) VoucherTotalUses(ctx context.Context, id int64) (n int, err error) {
+	return n, s.get(ctx, &n, `SELECT COUNT(*) FROM invoices WHERE voucher_id = ? AND status IN ('unpaid','paid')`, id)
+}
+
 // VoucherUses counts all uses, and those of one client. With samePerson, uses
 // of other accounts with the same phone number count as own, and so do paid
 // invoices in the same email address, which outlive a deleted account.
