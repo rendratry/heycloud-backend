@@ -1258,7 +1258,12 @@ case $CMD in
     ;;
   move-open) # <id> <run|create>, on the new server: lets visitors in
     if has_web; then
-      if docker inspect "hc-site-$ID-next" >/dev/null 2>&1; then docker rename "hc-site-$ID-next" "hc-site-$ID"; fi
+      if docker inspect "hc-site-$ID-next" >/dev/null 2>&1; then
+        docker rename "hc-site-$ID-next" "hc-site-$ID"
+        # The visitors who wait are served from here on, as Caddy tries again every
+        # 250 ms. A reload turns away those who still wait, so they go first.
+        if [ "$3" = run ]; then sleep 4; fi
+      fi
       activate_config
     elif [ "$3" = run ]; then
       compose start gate

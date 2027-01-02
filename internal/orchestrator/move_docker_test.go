@@ -179,6 +179,35 @@ func TestLiveMove(t *testing.T) {
 		}
 	})
 
+	// Every move changes the Caddy that the other sites use too.
+	t.Run("whole server", func(t *testing.T) {
+		names := []string{"one.localhost", "two.localhost", "three.localhost"}
+		moves := []Move{}
+		stops := []func() (int, int, time.Duration){}
+		for i, host := range names {
+			moves = append(moves, start(t, Site{DeploymentID: int64(7020 + i), Hosts: []string{host}, Template: domain.TemplatePage, Page: "hello " + host, RAMMB: 64, CPU: 0.5}))
+		}
+		for _, host := range names {
+			stops = append(stops, traffic(t, roots, old.IP, host, false))
+		}
+		for _, m := range moves {
+			if _, err := move(t, m, committed); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(time.Second)
+		for i, stop := range stops {
+			_, failed, longest := stop()
+			t.Logf("%s: longest wait %s", names[i], longest)
+			if failed != 0 || longest > time.Second {
+				t.Errorf("%s: %d requests failed, the longest took %s", names[i], failed, longest)
+			}
+			if body, err := get(roots, next.IP, names[i]); err != nil || body != "hello "+names[i] {
+				t.Errorf("%s on the new node: %q, %v", names[i], body, err)
+			}
+		}
+	})
+
 	t.Run("failure goes back", func(t *testing.T) {
 		m := start(t, app(7003, "back.localhost"))
 		visitors := traffic(t, roots, old.IP, "back.localhost", true)
@@ -296,8 +325,11 @@ func answers(engine, ip string, port int) bool {
 }
 
 func client(roots *x509.CertPool, ip string) *http.Client {
+	// Like a browser. Over HTTP/1.1 every reload of Caddy, also for a normal
+	// deployment, may close an idle connection just when a request is sent on it.
 	return &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: roots},
+		ForceAttemptHTTP2: true,
+		TLSClientConfig:   &tls.Config{RootCAs: roots},
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(ip, "443"))
 		},

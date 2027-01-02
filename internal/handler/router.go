@@ -318,6 +318,10 @@ func (a *API) Routes() (http.Handler, error) {
 				post(nodes, "/nodes/{id}/test", a.adminTestNode)
 				post(nodes, "/nodes/{id}/setup", a.adminSetupNode)
 				get(nodes, "/nodes/{id}/logs", a.adminNodeLogs)
+				get(nodes, "/nodes/{id}/evacuation", a.adminEvacuation)
+				post(nodes, "/nodes/{id}/evacuation", a.adminEvacuate)
+				post(nodes, "/nodes/{id}/evacuation/cancel", a.adminChangeEvacuation(a.Deployments.CancelEvacuation))
+				post(nodes, "/nodes/{id}/evacuation/finish", a.adminChangeEvacuation(a.Deployments.FinishEvacuation))
 
 				get(monitoring, "/monitoring/nodes", a.adminNodeMetrics)
 				get(monitoring, "/monitoring/nodes/{id}", a.adminNodeSeries)

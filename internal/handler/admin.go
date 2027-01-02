@@ -143,6 +143,83 @@ func (a *API) adminTestNode(w http.ResponseWriter, r *http.Request) error {
 	return ok(w, http.StatusOK, result)
 }
 
+type evacuationView struct {
+	// Services still need the node. None are left when it can be switched off.
+	Services []evacuationItem `json:"services"`
+	// Started and NoRoom are only set by the request that starts the moves.
+	Started int `json:"started"`
+	NoRoom  int `json:"no_room"`
+}
+
+type evacuationItem struct {
+	ID       int64                   `json:"id"`
+	SiteName string                  `json:"site_name"`
+	Host     string                  `json:"host"`
+	Status   domain.DeploymentStatus `json:"status"`
+	State    string                  `json:"state"`
+	Move     *moveView               `json:"move"`
+}
+
+func (a *API) writeEvacuation(w http.ResponseWriter, r *http.Request, status int, nodeID int64, started, noRoom int) error {
+	items, err := a.Deployments.Evacuation(r.Context(), nodeID)
+	if err != nil {
+		return err
+	}
+	view := evacuationView{Services: make([]evacuationItem, len(items)), Started: started, NoRoom: noRoom}
+	for i, item := range items {
+		v := evacuationItem{ID: item.ID, SiteName: item.SiteName, Status: item.Status, State: item.State}
+		if hosts := service.Hosts(item.Deployment, a.Deployments.SitesDomain); len(hosts) > 0 {
+			v.Host = hosts[0]
+		}
+		if item.Move != nil {
+			v.Move = newMoveView(*item.Move)
+		}
+		view.Services[i] = v
+	}
+	return ok(w, status, view)
+}
+
+func (a *API) adminEvacuation(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	return a.writeEvacuation(w, r, http.StatusOK, id, 0, 0)
+}
+
+func (a *API) adminEvacuate(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	in, err := decode[struct {
+		// ToNodeID is null to spread the services over the nodes with the right tags.
+		ToNodeID       *int64 `json:"to_node_id"`
+		AllowLongPause bool   `json:"allow_long_pause"`
+	}](w, r)
+	if err != nil {
+		return err
+	}
+	started, noRoom, err := a.Deployments.Evacuate(r.Context(), id, currentUser(r).ID, in.ToNodeID, in.AllowLongPause)
+	if err != nil {
+		return err
+	}
+	return a.writeEvacuation(w, r, http.StatusAccepted, id, started, noRoom)
+}
+
+func (a *API) adminChangeEvacuation(change func(ctx context.Context, nodeID int64) error) endpoint {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		id, err := pathID(r)
+		if err != nil {
+			return err
+		}
+		if err := change(r.Context(), id); err != nil {
+			return err
+		}
+		return a.writeEvacuation(w, r, http.StatusAccepted, id, 0, 0)
+	}
+}
+
 // --- Deployments -----------------------------------------------------------
 
 type adminDeploymentView struct {

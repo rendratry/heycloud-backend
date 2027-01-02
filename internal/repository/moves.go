@@ -83,6 +83,20 @@ func (s *Store) LatestMoves(ctx context.Context, deploymentIDs []int64) (map[int
 	return out, err
 }
 
+// OnNode lists the services that a node still has work for: those that run
+// there, and those that left while it forwards their visitors.
+func (s *Store) OnNode(ctx context.Context, nodeID int64) ([]DeploymentRow, error) {
+	out := []DeploymentRow{}
+	return out, s.list(ctx, &out, deploymentRows+` WHERE d.status <> 'cancelled' AND (? IN (d.vps_node_id, d.previous_node_id)
+		OR EXISTS (SELECT 1 FROM deployment_moves m WHERE m.open_deployment_id = d.id AND m.from_node_id = ?)) ORDER BY d.id`, nodeID, nodeID)
+}
+
+// StopPlacing keeps new services away from a node that is being emptied.
+func (s *Store) StopPlacing(ctx context.Context, nodeID int64) error {
+	_, err := s.exec(ctx, `UPDATE vps_nodes SET status = 'maintenance', updated_at = ? WHERE id = ? AND status <> 'offline'`, Now(), nodeID)
+	return err
+}
+
 // MovesToRun lists the moves with something to do. Services that are not
 // reachable while they wait come first.
 func (s *Store) MovesToRun(ctx context.Context) (ids []int64, err error) {

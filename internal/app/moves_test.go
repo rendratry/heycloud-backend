@@ -319,6 +319,12 @@ func TestMoveOpensInTheEnd(t *testing.T) {
 	b.exec.setFailOnly("open@"+otherNode, errors.New("connection lost"))
 	b.admin.startMove(b.id, 1)
 	b.admin.awaitMove(b.id, domain.MoveOpening)
+	for range 200 { // the status is there before the attempt
+		if b.exec.count("open@"+otherNode) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	b.exec.setFailOnly("relay@"+appNode, errors.New("the old node is down"))
 	b.runMoves()
 	if m := b.admin.awaitMove(b.id, domain.MoveRelaying); m["keep_until"] != nil {

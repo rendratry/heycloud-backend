@@ -4742,6 +4742,163 @@ paths:
           $ref: '#/components/responses/Error'
         '409':
           $ref: '#/components/responses/Error'
+  /api/v1/admin/nodes/{id}/evacuation:
+    get:
+      x-features:
+      - nodes
+      tags:
+      - Admin nodes
+      summary: What still needs this node
+      operationId: getAdminNodesEvacuation
+      description: 'Without services the server can be switched off and the node deleted.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Evacuation'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+    post:
+      x-features:
+      - nodes
+      tags:
+      - Admin nodes
+      summary: Move every service to other nodes
+      operationId: postAdminNodesEvacuation
+      description: 'Sets the node to maintenance and starts a live move of each active or suspended service. They move one after another. Repeat it for services that were left out or failed. Errors: node_unavailable.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                to_node_id:
+                  type:
+                  - integer
+                  - 'null'
+                  format: int64
+                  description: Null spreads the services over the least loaded nodes with the tag of their package.
+                allow_long_pause:
+                  type: boolean
+                  default: false
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Evacuation'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/nodes/{id}/evacuation/cancel:
+    post:
+      x-features:
+      - nodes
+      tags:
+      - Admin nodes
+      summary: Cancel the moves that did not switch yet
+      operationId: postAdminNodesEvacuationCancel
+      description: 'Services that moved already stay on their new node. The node stays in maintenance.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Evacuation'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
+  /api/v1/admin/nodes/{id}/evacuation/finish:
+    post:
+      x-features:
+      - nodes
+      tags:
+      - Admin nodes
+      summary: Remove every old copy now
+      operationId: postAdminNodesEvacuationFinish
+      description: 'Ends the forwarding. Visitors who still have the old address no longer reach the services.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '202':
+          description: Accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Evacuation'
+                required:
+                - data
+        '401':
+          $ref: '#/components/responses/Error'
+        '403':
+          $ref: '#/components/responses/Error'
+        '404':
+          $ref: '#/components/responses/Error'
+        '409':
+          $ref: '#/components/responses/Error'
   /api/v1/admin/nodes/{id}/logs:
     get:
       x-features:
@@ -9908,6 +10065,59 @@ components:
         - node_ip
         - previous_node_id
         - move
+    Evacuation:
+      type: object
+      properties:
+        services:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: integer
+                format: int64
+              site_name:
+                type: string
+              host:
+                type: string
+                description: Empty when the address was given up.
+              status:
+                type: string
+              state:
+                type: string
+                enum:
+                - ready
+                - unpaid
+                - moving
+                - forwarding
+                - arriving
+                - busy
+                - broken
+                description: 'ready: runs here. unpaid: only has a place here. forwarding: moved, this node forwards old
+                  visitors. arriving: came from a node that still forwards here. busy: work is running. broken: needs repair
+                  by hand.'
+              move:
+                description: The latest move away from this node.
+                anyOf:
+                - $ref: '#/components/schemas/Move'
+                - type: 'null'
+            required:
+            - id
+            - site_name
+            - host
+            - status
+            - state
+            - move
+        started:
+          type: integer
+          description: How many moves this request started.
+        no_room:
+          type: integer
+          description: How many services fit on no other node.
+      required:
+      - services
+      - started
+      - no_room
     Move:
       type: object
       properties:

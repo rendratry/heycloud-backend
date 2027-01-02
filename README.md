@@ -448,6 +448,15 @@ Staff moves a running or suspended service in the console, or with `PUT /api/v1/
 
 A service that is queued or failed is not running, so it is installed again on the chosen node instead, and takes its data along from the old one if that still has it.
 
+### Emptying a whole server
+
+`POST /api/v1/admin/nodes/{id}/evacuation`, or *Pindahkan semua* on the node page, moves every service off a node, to one chosen node or spread over the least loaded nodes with the tag of each package. The services move live and one after another, as above. The node is set to *Maintenance* first, so that it gets no new services; this also pauses its outage alerts.
+
+- `GET .../evacuation` lists what still needs the node. When the list is empty, nothing of a client is left there, and the node can be deleted and the server switched off. That is a day after the last move, or right after `POST .../evacuation/finish`.
+- Services that fit nowhere, that failed to move or that are being installed stay. Run it again once there is room or the cause is gone. A failed service has to be repaired, or assigned to another node by hand.
+- It needs a server that still answers. After a crash, restore the services from their backups.
+- It moves what clients have. The API, its database and this website are not part of it.
+
 ## Monitoring
 
 Each node measures itself, and the superadmin console at `/admin/monitoring` draws the charts.
